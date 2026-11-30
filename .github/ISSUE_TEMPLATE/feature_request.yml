@@ -27,3 +27,10 @@ body:
     attributes:
       label: Area
       options: [Proxy / pipeline, Budgets / ledger, Provider adapter, Prices / catalog, SDK / client helpers, Library mode, Admin API / CLI, Configuration, Docker / deployment, Docs, Other]
+  - type: checkboxes
+    id: triage
+    attributes:
+      label: Security check
+      options:
+        - label: I compared this with the scope in SECURITY.md. It is not a security problem (if unsure, report it privately instead).
+          required: true

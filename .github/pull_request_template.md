@@ -26,3 +26,4 @@ ledger schema, default policy, new runtime dependency, raised size limit). Other
 - [ ] CHANGELOG.md updated
 - [ ] No new runtime dependency (or justified in an ADR)
 - [ ] No secrets, real keys or personal data in the diff
+- [ ] Compared with the scope in SECURITY.md: not a security fix, or its advisory is already published
