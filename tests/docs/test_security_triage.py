@@ -23,7 +23,18 @@ def test_agents_md_names_every_category_of_the_security_scope() -> None:
 
 
 def test_agents_md_keeps_an_unsure_finding_private() -> None:
-    assert "**In scope, or unsure: keep it private.**" in _flat("AGENTS.md")
+    rule = (
+        "**In scope, or unsure: keep it private.** Tell the maintainer and wait for their decision."
+    )
+    assert rule in _flat("AGENTS.md")
+
+
+def test_nothing_is_public_before_the_merge_from_the_advisory_page() -> None:
+    triage = _flat("AGENTS.md").partition("## Security triage")[2]
+    merge = "Nothing about it is public before the maintainer merges it from the advisory page"
+    assert f"{merge}, and nothing is added between that merge and the advisory's" in triage
+    release = _flat("docs/releasing.md").partition("## Security release")[2]
+    assert "is public before the maintainer merges its fix from the advisory page" in release
 
 
 def test_every_issue_form_requires_the_security_check() -> None:
@@ -36,4 +47,5 @@ def test_every_issue_form_requires_the_security_check() -> None:
 
 def test_the_pull_request_template_asks_for_the_security_check() -> None:
     template = _flat(".github/pull_request_template.md")
-    assert "- [ ] Compared with the scope in SECURITY.md" in template
+    line = "- [ ] Compared with the scope in SECURITY.md: not a security fix, or its advisory is"
+    assert f"{line} already published" in template

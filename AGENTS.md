@@ -47,9 +47,6 @@ After the security triage, on the final diff (`git diff --stat` against the base
 2. In the description's "Documents" section, say which rows apply, what you updated, and what you checked and
    found not applicable, with why. Claim only checks you made.
 3. If the change needs the security-focused review, say so. Never record your own work as reviewed.
-4. Follow "Who reviews" and "What the maintainer is told first" in CONTRIBUTING section 4: another agent reviews
-   by default, and the maintainer hears about `core/`, `ledger/` and anything high importance or high severity
-   before it merges, even when an agent does the review.
 
 ## Security triage (before anything is public)
 
@@ -61,11 +58,11 @@ line, comment or alert dismissal that mentions it.
 2. **In scope, or unsure: keep it private.** Tell the maintainer and wait for their decision. A low severity,
    a "hardening" label, needing an admin key or an unusual configuration does not make it public.
 3. **Ship the fix privately.** Build and gate it locally and hand it to the maintainer, who ships it through
-   the advisory's private fork (`docs/releasing.md`). Nothing is pushed to a public branch before the
-   advisory is published.
+   the advisory's private fork (`docs/releasing.md`). Nothing about it is public before the maintainer
+   merges it from the advisory page, and nothing is added between that merge and the advisory's publication.
 4. **Out of scope:** say why in the draft, then continue as an ordinary issue.
-5. **Found while working on something public** (a test, a review, another fix): stop, keep it uncommitted,
-   and go to step 1.
+5. **Found while working on something public** (a test, a review, another fix): stop, keep it out of
+   that branch, and go to step 1. Work whose triage is undecided is committed only in a clone that cannot push.
 6. **Already public by mistake:** tell the maintainer at once. Do not edit, delete or add detail on your own;
    they decide on the advisory, the public text and how soon to release.
 
@@ -76,6 +73,8 @@ the triage again before it is published.
 
 - **Say where a fact comes from.** A provider behaviour, code, limit or price written from memory is labelled
   so, and is confirmed against its source before the change is merged.
+- **Before a merge, follow "Review" in CONTRIBUTING.md section 4:** who reviews, what the maintainer is told
+  first (tell them in your session), and where it is recorded.
 - **Before asking for a release or merge decision, list what is still open** from the tracker, not from memory.
 - **Merge, tag, publish an advisory or dismiss an alert only when the maintainer asked for that item.** An
   earlier approval does not cover a new one. Approving a deployment is always the maintainer's own step.

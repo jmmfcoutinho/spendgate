@@ -1,8 +1,8 @@
 # Contributing to spendgate
 
-How spendgate code is written, reviewed and released. Everything here is enforced by a
-command: a rule without a command is a wish. The targets are defined in this file and in the
-`Makefile`.
+How spendgate code is written, reviewed and released. Where a command can check a rule, CI runs
+that command; section 4 lists what no command checks. The targets are defined in this file and in
+the `Makefile`.
 
 ## 1. Code style
 
@@ -37,6 +37,7 @@ Rules:
 - No network. Tests that need a real provider are marked `@pytest.mark.live`, excluded by default (`-m "not live"`) and never run in CI.
 - Injected clock; no `sleep` in tests. Time moves by `clock.advance(...)`.
 - A bug fix starts with a failing test.
+- Anyone (or any agent) testing a command that listens uses only a port the system assigns, and checks that the listener is their own process.
 - Coverage (line and branch, `make test`): >= 90% over all of `src/spendgate`, then per package >= 95% on `core/`, >= 90% on `ledger/` and >= 90% on `pipeline/`. Without a Postgres server the `ledger/` figure counts the Postgres backend at what the other tests reach; `make test-postgres` (CI's integration job) holds `ledger/postgres*.py` to >= 90% on the Postgres run alone. The floors are `COVERAGE_GATES` and `COVERAGE_POSTGRES_FLOOR` in the `Makefile`, compared at two decimals (`precision = 2` in `pyproject.toml`). They are checked on both CI Pythons (3.13 and 3.14); 3.14 reads slightly lower (`ledger/` about 91.9%).
 - `make test-postgres` runs every `postgres`-marked test, including the Postgres load cases (`tests/load`, under coverage): CI has no separate load job, so the integration job is where they run in CI. Locally, `uv run pytest -m "postgres and not load" -q` is the quick Postgres gate and `make load` runs the load suite.
 - Fuzz (`tests/fuzz`, marker `fuzz`): `make fuzz` is the short mode and is not part of `make test`; the pinned regressions (`test_regression_*.py`) are. `.github/workflows/fuzz.yml` runs every target weekly in long mode (`SPENDGATE_FUZZ_SECONDS=60` each, a new seed per run) and uploads one JSON report per target. A failure there is a finding: pin a regression test with its seed, then fix.
@@ -100,33 +101,39 @@ Raising a limit needs an ADR.
 - **ADR** (`docs/adr/NNNN-title.md`) for any public behaviour change: config format, error codes, endpoints, ledger schema, default policy, a new runtime dependency, a raised size limit.
 - **SemVer**: 0.x while the API settles (minor = may break, patch = fixes); 1.0 freezes the SDK, config, error codes and migrations. Migrations are append-only and follow expand/contract ([operations](docs/operations.md#upgrades-and-rollbacks), ADR-0018).
 - **CHANGELOG.md** in Keep a Changelog format (`Added / Changed / Deprecated / Removed / Fixed / Security`), updated in the PR, not at release time.
-- Review: one approval, plus a security-focused review for anything touching `core/`, `ledger/`, auth, key handling or the perimeter. That review is recorded as a comment on the pull request: who or what reviewed, which commit, what was checked, the result. A finding in the scope of [SECURITY.md](SECURITY.md) goes to a private advisory and never in the comment.
-- **Who reviews.** By default an independent reviewer is an assistant session (an agent) that did not write the change and has not read its author's report; a person is always welcome. An author never reviews their own work.
-- **What the maintainer is told first.** Before it merges, and before a decision in it is acted on, the maintainer is told about every change or decision in `core/` or `ledger/`, and about anything anyone flags as high importance or high severity (a design choice with money, security or data consequences, a high or critical finding, a reviewer who says "do not merge"). They are told what it is, why it matters and what is recommended. They then review it or delegate the review to an agent, and that choice is recorded with the review. Silence is not approval. What is in scope of [SECURITY.md](SECURITY.md) is reported to them privately.
+- **Review**: one approval, plus a security-focused review for anything touching `core/`, `ledger/`, auth, key handling or the perimeter.
+  - **Who reviews.** By default an agent: an assistant session that did not write the change and was not given its author's own verdict or review notes (the description is theirs to read). A person is always welcome. Nobody reviews their own work.
+  - **What the maintainer is told first.** Every change or decision in `core/` or `ledger/`, and anything anyone flags as high importance or high severity: a design choice with money, security or data consequences, a high or critical finding, a reviewer who says "do not merge". They are told what it is, why it matters and what is recommended, before it merges and before anyone acts on the decision. They then review it or delegate the review to an agent. Silence is not approval.
+  - **How they are told.** The author names it under "Rule or target affected" in the pull request; an assistant also tells them in its session.
+  - **Where it is recorded.** In one comment on the pull request: who or what reviewed, which commit, what was checked, the result and, for what the maintainer is told first, their answer (reviewed or delegated).
+  - **Never in public.** Anything in the scope of [SECURITY.md](SECURITY.md) is reported to the maintainer privately and is in no public pull request, description or comment before its advisory is published; a security release keeps its record as [releasing.md](docs/releasing.md#security-release) says.
 
 ### What a change must update
 
 Walk this table before opening the pull request and follow every row that matches. **T** marks what
-CI already fails on when it is forgotten; the rest depends on you and the reviewer.
+CI fails on when it is forgotten, and only the part named after it; the rest depends on you and the
+reviewer.
 
 | Kind of change | Update |
 |---|---|
-| Anything a user, operator or client developer can notice: package, images, defaults, messages, documented procedures | `CHANGELOG.md` (**T** for `src/`); an upgrade note when they may have to act or something that worked may stop |
-| Public behaviour (the ADR list above) | An ADR; its line in [architecture.md](docs/architecture.md) section 6 (**T**); the status line of an ADR it amends |
-| Config key or default | [configuration.md](docs/configuration.md), from `scripts/gen_config_docs.py` (**T**); [examples/](examples/); [operations.md](docs/operations.md) |
-| Endpoint, header or error code | [protocol.md](docs/protocol.md) (**T** for codes); [admin-openapi.yaml](docs/admin-openapi.yaml) for the admin API (**T**); [data-model.md](docs/data-model.md) for `calls.error_code` (**T**) |
-| CLI command, flag or exit code | operations.md; README quickstart and [local.md](docs/deploy/local.md) (**T** for the commands they run) |
+| Anything a user, operator or client developer can notice: package, images, defaults, messages, documented procedures | `CHANGELOG.md` (**T** for an entry when `src/` changes); an upgrade note when they may have to act or something that worked may stop |
+| Public behaviour (the ADR list above) | An ADR; its line in [architecture.md](docs/architecture.md) section 6 (**T** once the ADR exists); the status line of an ADR it amends |
+| Config key or default | [configuration.md](docs/configuration.md), from `scripts/gen_config_docs.py` (**T** for keys, types and defaults); [examples/](examples/); [operations.md](docs/operations.md) |
+| Endpoint, header or error code | [protocol.md](docs/protocol.md) (**T** for codes); [admin-openapi.yaml](docs/admin-openapi.yaml) for the admin API (**T** for paths, methods and scopes); [data-model.md](docs/data-model.md) for `calls.error_code` (**T** for its values) |
+| CLI command, flag or exit code | operations.md; README quickstart and [local.md](docs/deploy/local.md) (**T** for the commands they run); where they show it, [deploy/compose/README.md](deploy/compose/README.md), [library-mode.md](docs/library-mode.md) and [catalog-how-to.md](docs/catalog-how-to.md) |
 | Ledger schema, migration or reservation state | data-model.md; [ledger-state-machine.md](docs/ledger-state-machine.md); an upgrade note saying whether `spendgate migrate` is needed |
-| Money rule: hold, charge, budget, session, price lookup | Section 7; [how-money-is-protected.md](docs/how-money-is-protected.md) (**T**); ledger-state-machine.md |
-| Threat or control: auth, keys, secrets, logging, limits, network, abuse | [threat-model.md](docs/threat-model.md): row, control, test id (**T** for the ids) |
-| Model or price | The catalog, with its source; [catalog-how-to.md](docs/catalog-how-to.md) when the procedure changes |
+| Money rule: hold, charge, budget, session, price lookup | Section 7; [how-money-is-protected.md](docs/how-money-is-protected.md) (**T** for a row per rule and for cited tests that exist); ledger-state-machine.md |
+| Threat or control: auth, keys, secrets, logging, limits, network, abuse | [threat-model.md](docs/threat-model.md): row, control, test id (**T** for the form of the rows and the ids they cite, not for a missing row) |
+| Model or price | The catalog, with its source; `CHANGELOG.md` (the price watch's line comes with the release commit, [releasing.md](docs/releasing.md#price-updates)); counts and lists of models in the README and catalog-how-to.md; `scripts/price_diff_accepted.yaml` and `scripts/bedrock_models.yaml` when they apply |
 | Catalog format | `schema.json`; [catalog-schema.md](docs/catalog-schema.md); [catalog-example.yaml](docs/catalog-example.yaml) |
 | Provider adapter | [provider-how-to.md](docs/provider-how-to.md); protocol.md; operations.md (credentials, failures); README feature matrix |
 | Image, Compose or perimeter | [deploy/compose/](deploy/compose/); local.md (**T** for its commands); operations.md; threat-model.md |
 | Metric, log field, trace or alert | operations.md |
-| Library mode or SDK helper | [library-mode.md](docs/library-mode.md); README quickstart |
+| Library mode or SDK helper | library-mode.md; README quickstart |
 | Package, import rule or runtime dependency | architecture.md sections 2, 4 and 5 |
 | A guarantee or comparison made to readers | README; [litellm-comparison.md](docs/litellm-comparison.md) |
+| Security scope, supported versions or reporting | [SECURITY.md](SECURITY.md); the triage in [AGENTS.md](AGENTS.md) (**T** for the scope's categories); issues-and-prs.md |
+| Project decision, or what the design promises | [decisions.md](docs/decisions.md); [design-summary.md](docs/design-summary.md) |
 | New page under `docs/` | [docs/README.md](docs/README.md) |
 | Gate, workflow or release step | Sections 3 and 6; [releasing.md](docs/releasing.md) |
 | Planned work started, finished or dropped; anything left undone | [ROADMAP.md](ROADMAP.md) and issues, by [issues-and-prs.md](docs/issues-and-prs.md#issues-and-the-roadmap) |
@@ -158,23 +165,29 @@ fixed. Example (0.5.0):
 > A security release. Upgrade every gateway: four advisories are fixed (below), and budget-warning
 > webhooks are delivered again.
 
-**Pull request description.** Example: [#138](https://github.com/jmmfcoutinho/spendgate/pull/138) gives
-the defect and its limits before the fix, says what a reviewer would otherwise have to find out, names
-tests that fail on the old code, reports the one gate failure and why it is not the change's, and
-gives a reason with its "n/a".
+**Pull request description.** Example: [#130](https://github.com/jmmfcoutinho/spendgate/pull/130)
+(older than the "Documents" section and the security line). It gives the failure as a user sees it,
+then the change and what else it costs, credits who reported it, says exactly what was run, and says
+what could not be tested before the next release.
 
 ### What CI checks here, and what it does not
 
 - `tests/docs/test_change_process.py`: every ADR is in the index, and the changelog is well formed.
 - `scripts/check_pull_request.py`, in the `commit-messages` job: the description has every section of the
-  template filled in and every checklist line ticked or `(n/a: <reason>)`; a change under `src/` adds
-  to the changelog or says on that line why not. Descriptions by Dependabot and the price watch are
-  not checked, and the price watch may change its catalog file without a changelog entry.
+  template filled in; every checklist line is ticked or ends with `(n/a: <reason>)`, three words or more
+  on the same line, and the secrets and security lines are ticked; a change under `src/` adds a changelog
+  entry or says on that line why not. Descriptions by Dependabot and the price watch are not checked,
+  and the price watch may change its catalog file without an entry.
 
-Not enforced: that any of it is true, complete or well written; table rows without a **T**; the upgrade
-note; issues and the roadmap; that a review was done. The description is read when the branch is pushed
-or the pull request reopened, not when it is edited afterwards. CI does not run in a security advisory's
-private fork, and a direct push has no description to check.
+These are reminders: someone who wants to can satisfy them falsely. Not enforced:
+
+- that any of it is true, complete or well written; table rows beyond their **T**; the upgrade note;
+  issues and the roadmap;
+- that a review was done, or that the maintainer was told and answered;
+- a description edited after the last push or reopen, which is when CI reads it;
+- a `workflow_dispatch` run, which skips the description check and still reports `CI gate` on the commit;
+- a pull request that changes the script, the template or the workflow: CI uses its own copy;
+- an advisory's private fork, where CI does not run, and a direct push, which has no description.
 
 ## Issues and pull requests
 

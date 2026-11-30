@@ -40,7 +40,7 @@ Issues are problems and started work; the [roadmap](../ROADMAP.md) is larger wor
 - **Opening.** A defect found and not fixed in the same pull request, or a step left for later, gets an issue; a
   line in a description or a changelog is not enough.
 - **Closing.** "Closes #N" only when all of it is resolved; otherwise "Part of #N" and a comment on what is left.
-  Closed without a change: say why, as "not planned". Example: #123, closed by #130, which credits the reporter.
+  Example: #123, closed by #130, which credits the reporter. Closed without a change: say why, as "not planned".
 - **Starting a roadmap item.** Open an issue and link it from the item.
 - **Finishing one.** The pull request that finishes it moves the item to "Done"; the release pull request adds the
   version. What remains stays in place, reworded. Example: "Soft-threshold webhook alerts before a cap is reached
