@@ -101,6 +101,8 @@ Raising a limit needs an ADR.
 - **SemVer**: 0.x while the API settles (minor = may break, patch = fixes); 1.0 freezes the SDK, config, error codes and migrations. Migrations are append-only and follow expand/contract ([operations](docs/operations.md#upgrades-and-rollbacks), ADR-0018).
 - **CHANGELOG.md** in Keep a Changelog format (`Added / Changed / Deprecated / Removed / Fixed / Security`), updated in the PR, not at release time.
 - Review: one approval, plus a security-focused review for anything touching `core/`, `ledger/`, auth, key handling or the perimeter. That review is recorded as a comment on the pull request: who or what reviewed, which commit, what was checked, the result. A finding in the scope of [SECURITY.md](SECURITY.md) goes to a private advisory and never in the comment.
+- **Who reviews.** By default an independent reviewer is an assistant session (an agent) that did not write the change and has not read its author's report; a person is always welcome. An author never reviews their own work.
+- **What the maintainer is told first.** Before it merges, and before a decision in it is acted on, the maintainer is told about every change or decision in `core/` or `ledger/`, and about anything anyone flags as high importance or high severity (a design choice with money, security or data consequences, a high or critical finding, a reviewer who says "do not merge"). They are told what it is, why it matters and what is recommended. They then review it or delegate the review to an agent, and that choice is recorded with the review. Silence is not approval. What is in scope of [SECURITY.md](SECURITY.md) is reported to them privately.
 
 ### What a change must update
 

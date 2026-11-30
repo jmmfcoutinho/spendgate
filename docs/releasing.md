@@ -28,6 +28,8 @@ met is written as not met, and nothing is tagged before the maintainer has read 
 - [ ] **Security-focused reviews** (CONTRIBUTING section 4): each pull request since the last tag that
   needs one is listed with a link to its comment, or as missing. `git log --oneline vX.Y.Z..HEAD --
   src/spendgate deploy Dockerfile` lists the candidates.
+- [ ] **Told the maintainer:** every `core/` or `ledger/` change and every high-importance or high-severity item
+  since the last tag, each with the maintainer's answer (reviewed, or delegated to an agent).
 - [ ] **Independent code and security reviews** (CONTRIBUTING section 6) of everything since the last tag,
   not by the author: linked, as a file in [reviews/](reviews/) or a comment on the release pull request
   that names the reviewer, the commit and the result. Findings in the scope of

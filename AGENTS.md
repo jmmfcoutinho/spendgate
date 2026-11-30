@@ -47,6 +47,9 @@ After the security triage, on the final diff (`git diff --stat` against the base
 2. In the description's "Documents" section, say which rows apply, what you updated, and what you checked and
    found not applicable, with why. Claim only checks you made.
 3. If the change needs the security-focused review, say so. Never record your own work as reviewed.
+4. Follow "Who reviews" and "What the maintainer is told first" in CONTRIBUTING section 4: another agent reviews
+   by default, and the maintainer hears about `core/`, `ledger/` and anything high importance or high severity
+   before it merges, even when an agent does the review.
 
 ## Security triage (before anything is public)
 
