@@ -63,7 +63,7 @@ test-postgres:
 secrets:
 	git ls-files -z | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline  # pragma: allowlist secret
 
-# Audit the locked set, not whatever happens to be installed; the project itself is not on PyPI.
+# Audit the locked set, not whatever happens to be installed; the project itself is left out.
 audit:
 	uv export --frozen --format requirements-txt --no-emit-project 2>/dev/null \
 		| uv run pip-audit -r /dev/stdin --no-deps --disable-pip --strict

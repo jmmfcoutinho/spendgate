@@ -1,6 +1,6 @@
 # Roadmap
 
-What may come after v0.1. Nothing here is a promise or a date. Items move when someone needs them;
+What may come next. Nothing here is a promise or a date. Items move when someone needs them;
 open a [feature request](.github/ISSUE_TEMPLATE/feature_request.yml) to argue for one. Anything that
 would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
@@ -11,7 +11,7 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - More dedicated providers where the OpenAI shape does not fit, such as Mistral.
 - OpenAI Realtime speech adapter, with its catalog entries.
 - Batch APIs and image-generation pricing.
-- Cross-model fallback (hold on the union of budgets at the dearest price). v0.1 fails over only
+- Cross-model fallback (hold on the union of budgets at the dearest price). Failover today is only
   between deployments of the same catalog id.
 - Image ceilings per `detail` level (low, high, original), so a low-detail image is not held at
   the highest-detail cost.
@@ -25,11 +25,11 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - Per-end-user budgets keyed on `X-Spendgate-User`, so a product can cap each of its customers
   without minting a key per customer. Today the header is a label for reports only.
 - Weekly and rolling budget windows (for example the last 7 days), for spend that is planned per
-  week or must not burst at a period boundary. v0.1 has lifetime, daily and monthly budgets.
+  week or must not burst at a period boundary. Today budgets are lifetime, daily or monthly.
 - A public hold and settle API, so another gateway (for example a LiteLLM hook) can use the ledger
   for its holds and settlements without sending calls through the proxy.
 - A shared limiter store (for example Redis) so RPM and TPM limits are exact across several
-  instances. Limits are per process in v0.1; budgets are already exact in the ledger.
+  instances. Limits are per process today; budgets are already exact in the ledger.
 - A bounded wait queue per model group, to smooth provider throttling instead of failing fast.
 - Email for soft-threshold alerts, beside the webhook.
 - Reconciliation against provider billing and usage APIs (a drift report).
@@ -64,8 +64,12 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - Soft-threshold webhook alerts before a cap is reached (0.2.0).
 - OpenTelemetry tracing as an extra (0.2.0).
 - Fewer PostgreSQL round trips per call: 5 instead of about 46 (0.2.0).
+- Cloud identity for Vertex AI and the PostgreSQL ledger (0.2.0) and, from config, for Azure OpenAI
+  and Azure Speech (0.6.0).
+- Regional prices and a daily price watch that proposes catalog updates (0.4.0).
+- Container images for arm64 (0.6.0).
 
-## Known limitations in v0.1
+## Known limitations
 
 - Limits (RPM, TPM, concurrency) are per process.
 - Usage covers the retention window only (default 90 days).

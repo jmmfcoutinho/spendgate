@@ -5,13 +5,13 @@
 [![Python](https://img.shields.io/pypi/pyversions/spendgate)](https://pypi.org/project/spendgate/)
 
 **Status: pre-1.0.** The configuration format, error codes and ledger schema may change between
-minor versions. v0.1 targets local deployments: one machine, Docker Compose, SQLite or Postgres.
+minor versions. spendgate targets local deployments: one machine, Docker Compose, SQLite or Postgres.
 
 spendgate is a small, auditable guard for LLM spending: an OpenAI- and Anthropic-compatible proxy
 plus a Python SDK and a no-server library mode. Before a call is forwarded it holds the worst-case
 cost in every budget the call belongs to, refuses anything it cannot price, and settles the real
-cost exactly once afterwards. Small means about 16.9k formatted product lines today, provider
-adapters not counted, as measured by `scripts/lightweight_report.py`.
+cost exactly once afterwards. Small means modules of at most 400 formatted lines, functions of at
+most 50 and at most six runtime dependencies, all checked by `scripts/lightweight_report.py`.
 
 ## What it guarantees
 
@@ -146,7 +146,7 @@ streams and the stream is settled from its usage.
 | Provider | Chat completions | Responses | Messages | Embeddings | Transcription | Speech |
 |---|---|---|---|---|---|---|
 | OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked |
-| Azure OpenAI | yes, stream | yes, stream | | yes | yes | |
+| Azure OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked |
 | Anthropic | | | yes, stream | | | |
 | AWS Bedrock | yes, stream (translated) | | | | | |
 | Google (Gemini API, Vertex AI) | yes, stream (translated) | | | | | |
@@ -158,7 +158,7 @@ Endpoints are the OpenAI paths (`/v1/chat/completions`, `/v1/responses`, `/v1/em
 allowlist are refused rather than forwarded; see the [wire protocol](https://github.com/jmmfcoutinho/spendgate/blob/main/docs/protocol.md). Realtime
 and hosted tools are not supported. Backends: SQLite (one host) and Postgres (shared).
 
-The bundled catalog ships about 26 priced models across these providers. A model you have not
+The bundled catalog ships priced models for each of these providers. A model you have not
 routed in `models:` is refused with `model_not_allowed`, and routing a catalog id with no price in
 force fails `check-config` and `serve` ("has no price in the catalog"); `model_not_priced` is the
 request-time refusal when an entry cannot price that particular request. To use another model,

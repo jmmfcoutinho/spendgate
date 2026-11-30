@@ -1,8 +1,8 @@
 # spendgate wire protocol
 
-Status: implemented in v0.1. Provider shapes checked 2026-11-13: Anthropic error page (platform.claude.com/docs/en/api/errors) fetched; OpenAI reference pages returned HTTP 403 to the fetch tool, so OpenAI field lists below come from the allowlist of a private tool that predates spendgate, plus prior knowledge, and were re-checked against recorded fixtures. Admin API: [admin-openapi.yaml](./admin-openapi.yaml).
+Status: implemented. Provider shapes checked 2026-11-13: Anthropic error page (platform.claude.com/docs/en/api/errors) fetched; OpenAI reference pages returned HTTP 403 to the fetch tool, so OpenAI field lists below come from the allowlist of a private tool that predates spendgate, plus prior knowledge, and were re-checked against recorded fixtures. Admin API: [admin-openapi.yaml](./admin-openapi.yaml).
 
-**Additions to the glossary error codes:** `invalid_request` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404, admin only), `conflict` (409, admin only; on the data plane a ledger `conflict` on a gateway-generated request id maps to `internal_error`), `internal_error` (500). Nothing else is added.
+**Additions to the glossary error codes:** `invalid_request` (400), `unauthorized` (401), `forbidden` (403), `not_found` (404), `conflict` (409, admin only; on the data plane a ledger `conflict` on a gateway-generated request id maps to `internal_error`), `internal_error` (500). Nothing else is added.
 
 ## 1. Principles
 
@@ -19,16 +19,16 @@ Status: implemented in v0.1. Provider shapes checked 2026-11-13: Anthropic error
 | `POST /v1/chat/completions` | OpenAI chat | SSE | Providers: `openai`, `azure_openai`, `bedrock`, `google` (translated, see 2.7) |
 | `POST /v1/responses` | OpenAI Responses | SSE | `openai`, `azure_openai` only |
 | `POST /v1/embeddings` | OpenAI | no | `openai`, `azure_openai` (Gemini embeddings deferred) |
-| `POST /v1/audio/transcriptions` | OpenAI, multipart | no (v0.1) | `openai`, `azure_openai`, `azure_speech` |
-| `POST /v1/audio/speech` | OpenAI, JSON in, audio bytes out | chunked audio | `elevenlabs`, `openai` |
+| `POST /v1/audio/transcriptions` | OpenAI, multipart | no | `openai`, `azure_openai`, `azure_speech` |
+| `POST /v1/audio/speech` | OpenAI, JSON in, audio bytes out | chunked audio | `elevenlabs`, `openai`, `azure_openai` |
 | `GET /v1/models`, `GET /v1/models/{id}` | OpenAI list; Anthropic list if request has `anthropic-version` | no | Only models priced **and** allowed for the calling key |
-| `POST /v1/messages` | Anthropic Messages | SSE | `anthropic` only (v0.1: no translation) |
+| `POST /v1/messages` | Anthropic Messages | SSE | `anthropic` only (no translation) |
 
-No Realtime endpoint in v0.1 (see the [roadmap](../ROADMAP.md)). Provider slugs are adapter module names.
+No Realtime endpoint (see the [roadmap](../ROADMAP.md)). Provider slugs are adapter module names.
 
 Other paths under `/v1/` return 404 `not_found`. Ops endpoints (no auth, no body): `GET /livez`, `GET /readyz` (ledger + catalog loaded, a kill switch never fails it; the status code and `{"status"}` only, details at `GET /admin/v1/readiness`), `GET /metrics` (Prometheus; served by the admin app only, see 6).
 
-**`model` field.** A gateway model name from `spendgate.yaml` (`models:` alias, which maps to an ordered list of deployments of **one** catalog id, or the catalog id itself such as `openai/gpt-5-mini`). Fallback in v0.1 is between deployments of the same catalog id only (regions, resources, keys); cross-model fallback is on the roadmap. Not listed for the key: `model_not_allowed` (403). Listed but no current catalog price: `model_not_priced` (404). Sent to an endpoint its catalog entry's `mode` does not serve: `invalid_request` (400, `param` `model`), for example a chat model on `/v1/embeddings` or a speech model on `/v1/chat/completions`; the text modes (chat, responses, messages) are one family, and each provider adapter refuses the text endpoints it cannot carry ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)). All three are checked before any upstream call. The name is rewritten to the provider's model or deployment name upstream; the response `model` field is returned as the provider sent it.
+**`model` field.** A gateway model name from `spendgate.yaml` (`models:` alias, which maps to an ordered list of deployments of **one** catalog id, or the catalog id itself such as `openai/gpt-5-mini`). Fallback is between deployments of the same catalog id only (regions, resources, keys); cross-model fallback is on the roadmap. Not listed for the key: `model_not_allowed` (403). Listed but no current catalog price: `model_not_priced` (404). Sent to an endpoint its catalog entry's `mode` does not serve: `invalid_request` (400, `param` `model`), for example a chat model on `/v1/embeddings` or a speech model on `/v1/chat/completions`; the text modes (chat, responses, messages) are one family, and each provider adapter refuses the text endpoints it cannot carry ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)). All three are checked before any upstream call. The name is rewritten to the provider's model or deployment name upstream; the response `model` field is returned as the provider sent it.
 
 ### 2.1 Common request rules
 
@@ -50,7 +50,7 @@ Other paths under `/v1/` return 404 `not_found`. Ops endpoints (no auth, no body
 | `model`, `messages` | Roles system, developer, user, assistant, tool. Content parts: `text`, `image_url` (image data URL only, see Inline media). `input_audio`, `file`: refused |
 | `max_tokens`, `max_completion_tokens` | Ceiling rule above; both set: the smaller applies, and only it is forwarded (as `max_completion_tokens`) |
 | `temperature`, `top_p`, `stop`, `seed`, `presence_penalty`, `frequency_penalty`, `logit_bias`, `logprobs`, `top_logprobs` | Passed through |
-| `n` | Must be 1 (v0.1: cost estimation) |
+| `n` | Must be 1 (cost estimation) |
 | `response_format` | `text`, `json_object`, `json_schema` |
 | `tools`, `tool_choice`, `parallel_tool_calls` | Function tools only (keys `type`, `function{name,description,parameters,strict}`) |
 | `reasoning_effort`, `verbosity` | Passed through |
@@ -82,11 +82,11 @@ Allowed: `model`, `input` (string, or array of strings/token arrays; max `defaul
 
 ### 2.5 `POST /v1/audio/transcriptions`
 
-`multipart/form-data`. Allowed: `file` (required; one part; size cap; container must be parseable so the gateway can **measure the duration itself**, which is what is priced: `invalid_request`, `param=file` if unmeasurable. The duration is counted from what a decoder decodes, never read from the container's header, and a declared length can only raise it (M-16, [ADR-0029](adr/0029-audio-duration-is-counted.md)). Accepted: WAV (PCM, IEEE float, A-law, mu-law, with consistent `fmt` fields), MP3, MP4/M4A with AAC audio, Ogg (Opus, Vorbis), FLAC, WebM/Matroska with Opus or Vorbis audio. Refused as unmeasurable: other codecs, files whose bytes the counted packets or sample tables do not account for, and files holding more audio than their counted length can carry at the codec's highest bitrate), `model`, `language` (ISO 639-1), `prompt`, `response_format` (`json`, `text`, `srt`, `verbose_json`, `vtt`), `temperature`, `timestamp_granularities[]`. Refused: `stream`, `chunking_strategy`, `include[]`, unknown parts. Response: provider shape and content type.
+`multipart/form-data`. Allowed: `file` (required; one part; size cap; container must be parseable so the gateway can **measure the duration itself**, which is what is priced: `invalid_request`, `param=file` if unmeasurable. The duration is counted from what a decoder decodes, never read from the container's header, and a declared length can only raise it (M-16, [ADR-0029](adr/0029-audio-duration-is-counted.md)). Accepted: WAV (PCM, IEEE float, A-law, mu-law, with consistent `fmt` fields), MP3, MP4/M4A with AAC audio, Ogg (Opus, Vorbis), FLAC, WebM/Matroska with Opus or Vorbis audio. Refused as unmeasurable: other codecs, files whose bytes the counted packets or sample tables do not account for, and files holding more audio than their counted length can carry at the codec's highest bitrate), `model`, `language` (two or three lower-case letters), `prompt`, `response_format` (`json`, `text`, `srt`, `verbose_json`, `vtt`), `temperature`, `timestamp_granularities[]`. Refused: `stream`, `chunking_strategy`, `include[]`, unknown parts. Response: provider shape and content type.
 
 ### 2.6 `POST /v1/audio/speech`
 
-Allowed: `model`, `input` (max 4096 characters), `voice` (string; provider voice id validated by the adapter regex/allowlist), `instructions`, `response_format` (`mp3`, `opus`, `aac`, `flac`, `wav`, `pcm`), `speed`, `stream_format` (`audio` only; `sse` refused in v0.1). Response: `200` with raw audio bytes and the matching `Content-Type` (`audio/mpeg`, ...), chunked. ElevenLabs is reached through this same shape (`model` = `elevenlabs/eleven_multilingual_v2`, `voice` = provider voice id); OpenAI speech is the other provider. ElevenLabs only: `language_code` (ISO 639-1, exactly two lowercase letters such as `pt`; forwarded as ElevenLabs' `language_code` to enforce the language; absent or `null` lets ElevenLabs infer it; any other value is `invalid_request`, `param=language_code`. It has an effect only on models that support it, such as the v2.5 Turbo and Flash models: ElevenLabs ignores it otherwise, including on `eleven_multilingual_v2`, and spendgate does not check which model gets it); OpenAI speech refuses it ([ADR-0026](adr/0026-elevenlabs-language-code.md)). Billing is by characters, known before the first byte, so the cost header **is** sent (see 5).
+Allowed: `model`, `input` (max 4096 characters), `voice` (string; provider voice id validated by the adapter regex/allowlist), `instructions`, `response_format` (`mp3`, `opus`, `aac`, `flac`, `wav`, `pcm`), `speed`, `stream_format` (`audio` only; `sse` refused). Response: `200` with raw audio bytes and the matching `Content-Type` (`audio/mpeg`, ...), chunked. ElevenLabs is reached through this same shape (`model` = `elevenlabs/eleven_multilingual_v2`, `voice` = provider voice id); OpenAI and Azure OpenAI are the other providers. ElevenLabs only: `language_code` (ISO 639-1, exactly two lowercase letters such as `pt`; forwarded as ElevenLabs' `language_code` to enforce the language; absent or `null` lets ElevenLabs infer it; any other value is `invalid_request`, `param=language_code`. It has an effect only on models that support it, such as the v2.5 Turbo and Flash models: ElevenLabs ignores it otherwise, including on `eleven_multilingual_v2`, and spendgate does not check which model gets it); the other providers refuse it ([ADR-0026](adr/0026-elevenlabs-language-code.md)). Billing is by characters, known before the first byte, so the cost header **is** sent (see 5).
 
 ### 2.7 `POST /v1/messages` and chat translation
 
@@ -148,7 +148,7 @@ Anthropic-shaped (`/v1/messages`), same codes plus the request id as the Anthrop
 ```
 
 * `code` is the stable contract: client logic switches on `code`, never on `message` or `type`. `message` is human text and may change; it contains no secrets or prompt text.
-* `param` is the offending field or header name or `null`. `details` is optional and typed per code: `scope`, `remaining` (decimal string + currency), `hold` (the refused call's worst-case hold, same format as `remaining`; set when a budget had no room for the hold, not on `reason = overrun_review`), `limit` (`budget`/`steps`/`time`/`new_sessions`/`rpm`/`tpm`/`concurrency`), `reason` (`overrun_review` on `budget_exhausted`: a breach overrun awaits `POST /admin/v1/budgets/{id}/ack-overrun`), `period_resets_at` (RFC 3339 UTC), `retry_after_seconds`, `provider`.
+* `param` is the offending field or header name or `null`. `details` is optional and typed per code: `scope`, `remaining` (decimal string + currency), `hold` (the refused call's worst-case hold, same format as `remaining`; set when a budget had no room for the hold, not on `reason = overrun_review`), `limit` (`budget`/`steps`/`time`/`new_sessions`/`rpm`/`tpm`/`concurrency`), `reason` (`overrun_review` on `budget_exhausted`: a breach overrun awaits `POST /admin/v1/budgets/{id}/ack-overrun`; `no_budget` or `scope_disabled` on `forbidden`), `period_resets_at` (RFC 3339 UTC), `retry_after_seconds`, `provider`.
 * Every error response carries `X-Spendgate-Request-Id`. For non-retryable errors the gateway also sends `x-should-retry: false`, which the OpenAI and Anthropic SDKs honour, so their automatic retries do not repeat a refused call.
 
 ### 4.2 Code table
@@ -162,11 +162,11 @@ Anthropic-shaped (`/v1/messages`), same codes plus the request id as the Anthrop
 | `budget_exhausted` | 402 | no | `budget_error` / `billing_error` | A budget with `period: none` (or any cap) has no room for the worst-case hold, or `strict_overrun` holds it for review (`details.reason = overrun_review`); `details.scope` is the tightest scope. With `details.remaining` above zero the budget is not spent: the message says the worst-case hold (`details.hold`) exceeds what remains and suggests setting or lowering `max_tokens` (or `max_output_tokens`) or raising the cap; with nothing left it says the budget is exhausted |
 | `budget_period_exhausted` | 402 | yes: seconds to next UTC period start | `budget_error` / `billing_error` | Same (including the hold-aware message), for a `day` or `month` budget; `details.period_resets_at` set |
 | `session_limit_reached` | 402 | no | `budget_error` / `billing_error` | The session's own budget, step limit, time limit or new-session rate reached, or a session already closed by one of them; `details.limit` says which |
-| `forbidden` | 403 | no | `permission_error` / same | Key lacks the endpoint or admin scope |
+| `forbidden` | 403 | no | `permission_error` / same | Admin key lacks the scope, no budget on a non-session scope of the key's chain applies (`details.reason` `no_budget`), or a scope of the chain is disabled (`details.reason` `scope_disabled`) |
 | `model_not_allowed` | 403 | no | `permission_error` / same | Model not in the key's allow list or not in config |
 | `model_not_priced` | 404 | no | `invalid_request_error` / `not_found_error` | In config but no current catalog price (or price expired); refused before upstream |
-| `not_found` | 404 | no | `invalid_request_error` / `not_found_error` | Unknown path or admin object |
-| `conflict` | 409 | no | `invalid_request_error` / `conflict_error` | Admin: duplicate or stale update |
+| `not_found` | 404 | no | `invalid_request_error` / `not_found_error` | Unknown path, model (`GET /v1/models/{id}`) or admin object |
+| `conflict` | 409 | no | `invalid_request_error` / `conflict_error` | Admin: duplicate or stale update, or clearing or extending the expiry of a rotated-out or expired key |
 | `request_too_large` | 413 | no | `invalid_request_error` / `request_too_large` | Body over limit, or requested output above the ceiling |
 | `rate_limited` | 429 | yes (token-bucket refill / concurrency: 1-2 s) | `rate_limit_error` / same | **Our** RPM, TPM or concurrency limit for the key or scope (concurrency is 16 calls in flight per key unless configured); `details.limit` says which |
 | `upstream_throttled` | 429 | yes (provider `Retry-After`, else cooldown remaining) | `rate_limit_error` / same | Every candidate (up to `routing.max_attempts`) answered with a `free_statuses` status (429; 529 for `anthropic`), or every candidate is still cooling after such an answer and none came back within the gateway's wait (at most 1 s, inside the request deadline; ADR-0021). `details.provider` set |
@@ -212,7 +212,7 @@ Other headers: `Retry-After` per 4.2; `x-should-retry` (above). Provider headers
 * Errors use the OpenAI shape and codes of 4.2 (`unauthorized`, `forbidden`, `invalid_request`, `not_found`, `conflict`, `ledger_unavailable`). Every write is stored in `admin_audit` (who, what, before/after, request id).
 * Scope ids are ULIDs; every endpoint taking a scope also accepts its unique human path (`org:acme/project:app/service:api`). Kill-switch targets: `global`, `scope`, `key`, `provider`, `model`.
 * Money: `{"amount": "12.500000000", "currency": "EUR"}` (decimal string, up to 9 decimals, caps non-negative; stored as integer nano-units, never floats). Per-attempt `Call` records are an audit view and expose raw `_nano` integers. Times RFC 3339 UTC. Pagination: `limit` (default 50, max 500) and opaque `cursor`; responses `{"data": [...], "next_cursor": null|"..."}`.
-* No `Idempotency-Key` in v0.1 (it needs a store); clients check before retrying a POST.
+* No `Idempotency-Key` (it needs a store); clients check before retrying a POST.
 
 ## 7. Versioning and compatibility
 

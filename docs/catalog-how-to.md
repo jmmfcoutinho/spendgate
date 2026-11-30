@@ -35,6 +35,9 @@ The rules that trip people up:
   `output_per_mtok`; embedding needs `input_per_mtok`; transcription needs
   `audio_input_per_minute` or `audio_input_per_mtok`; speech needs `per_1k_characters` or
   `audio_output_per_mtok`.
+- **Mode decides the endpoints.** A model is sent only to the endpoints its mode serves, and any
+  other is refused at request time (`invalid_request`, `param` `model`). chat, responses and messages
+  count as one mode here, and each adapter still refuses the ones it cannot carry ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)).
 - **`limits.max_output_tokens` is the last-resort output ceiling.** The worst-case hold uses it when
   neither the request nor the key sets one. Without it a chat entry is invalid, because the guard
   refuses to guess the largest possible bill. A transcription entry with an output meter (a

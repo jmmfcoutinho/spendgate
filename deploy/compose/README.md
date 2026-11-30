@@ -141,4 +141,5 @@ and the scraper's pods. This is not yet a tested pattern (see the [roadmap](../.
 - Publishing a port to the host (see the comments in `compose.yaml`) lets host processes call the guard.
 - It is a single-host setup: a kernel or Docker daemon compromise defeats it (R-02).
 
-Perimeter tests will assert the guarantees above against this file.
+The perimeter tests (`tests/perimeter`, run in CI) check the network, credential and admin-port guarantees
+and the guard container's hardening, on `compose.yaml` and `compose.admin.yaml`.

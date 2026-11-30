@@ -30,7 +30,7 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | Group | Field | Type / values | Required | Meaning |
 |---|---|---|---|---|
 | Identity | `id` | `provider/model` | yes | Lookup key |
-| | `mode` | chat, responses, messages, embedding, transcription, speech | yes | Endpoint family; decides which meters are mandatory |
+| | `mode` | chat, responses, messages, embedding, transcription, speech | yes | Endpoint family; decides which meters are mandatory and which endpoints the model may be sent to ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)) |
 | Price | `currency` | USD, EUR | yes | Currency of all meters |
 | | `effective_from` | date | yes | First day this entry applies |
 | | `source_url` | https URL | yes | Provider's official page |
@@ -42,7 +42,7 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | | `price_multiplier` | decimal > 0, default `"1"` | no | Applied to every meter, for example Data Zone over Global |
 | Meters | `meters` | object, at least one | yes | See below; all members optional, subject to mode rules |
 | Long context | `long_context` | `threshold_input_tokens`, `input_multiplier`, `output_multiplier` | no | Per model, never global |
-| Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription is held at this value alone: no transcription request field bounds the transcript, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19). The Alpha/Terra/Sol seed uses the guard's `MAX_OUTPUT_TOKENS_LIMIT` (64000) as the documented ceiling, `verified: false` |
+| Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription is held at this value alone: no transcription request field bounds the transcript, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19). |
 | | `limits.context_window` | int | no | Request validation |
 | | `limits.max_image_tokens` | int | no | Input tokens the hold assumes for each image part: the most the model bills for one image at any detail level a client can request, plus a margin. Unset means the conservative default of 61,000 (the largest per-image cost a provider documents, 48,169, plus 25 percent). Set it only to lower the hold, citing the provider page and the date it was read in the entry's `note` or a comment above the entry (M-14). `tests/unit/test_catalog.py` keeps a per-provider minimum table that every bundled entry must meet |
 | Lifecycle | `deprecation_date` | date | no | First day the model is refused (set it to the provider's shutdown date) |
@@ -111,7 +111,9 @@ neither is set).
 1. Candidates: entries with the requested `id` and `effective_from <= today` (UTC date of the call).
 2. Region tier: if any candidate lists the deployment's Region in `regions`, only those candidates count.
    Otherwise only the candidates without `regions` count. A deployment without a Region matches only
-   entries without `regions`; a Region-scoped entry is never used for a Region it does not list.
+   entries without `regions`; a Region-scoped entry is never used for a Region it does not list. A route
+   with a Vertex AI deployment (`google` with `auth: bearer_token`) never takes an entry without `regions`
+   ([ADR-0034](adr/0034-vertex-unlisted-region.md)).
 3. The **newest** `effective_from` among the counted candidates wins. Older entries stay for history and replay.
 4. If the winner has `deprecation_date <= today`, the model is **refused** (no fallback to an older entry).
 5. No candidate, or an expired winner: error code **`model_not_priced`**, no upstream call.
@@ -167,9 +169,10 @@ Not prices, so not in the catalog (they belong to estimation): `REALTIME_SESSION
 `billed_characters` (max of text length and the provider's reported cost).
 
 Every price of the earlier guard is expressible; the one conceptual change is the Azure OpenAI deployment-zone models, which move from
-"final rate" to "Global rate x multiplier" (same product, exact in Decimal). Seed provenance: entries with a
-URL in the earlier guard's code (ElevenLabs) are `verified: true`; every other price keeps the earlier guard's
-number with the provider's official page and `verified: false` until it is re-checked.
+"final rate" to "Global rate x multiplier" (same product, exact in Decimal). Provenance of
+[catalog-example.yaml](catalog-example.yaml) only: entries with a URL in the earlier guard's code (ElevenLabs)
+are `verified: true`; every other price keeps the earlier guard's number with the provider's official page and
+`verified: false`.
 
 ## 5. Cost formula and worked examples
 

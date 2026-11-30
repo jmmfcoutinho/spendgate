@@ -138,6 +138,8 @@ rollback-safe ships at most one migration, and marks it compatible.
   that would create a key exits 2 before writing any bootstrap row and names the keys; a run that
   creates no key (only scopes and budgets, or every key already there) needs neither, so a Job can
   run `migrate --bootstrap` on every deploy and needs the file only the first time.
+- **Update** limits or the model list: `spendgate keys update KEY_ID --rpm 60 --models gpt-6-luna`.
+  Limits you do not name keep their value; `--models` replaces the list.
 - **Rotate** with no downtime: `spendgate keys rotate KEY_ID --grace-seconds 3600`. It issues a
   replacement with the same settings; the old key keeps working for the grace period (default one
   hour, at most seven days), so you can roll the new one out first. A key kill switch on the old
@@ -213,10 +215,12 @@ may not have the new route yet.
 ```bash
 spendgate usage --by service,model --since 7d
 spendgate usage --scope org:acme --by day,user --since 2026-11-01T00:00:00Z
-spendgate usage --by tag --tag import --basis usage
+spendgate usage --by tag --tag import=1 --basis usage
 ```
 
-`--by` takes a comma list (`scope`, `service`, `user`, `model`, `provider`, `day`, `key`, `tag`).
+`--by` takes a comma list of at most six of `scope`, `project`, `service`, `user`, `session`, `key`,
+`model`, `provider`, `deployment`, `outcome`, `tag` and `day`. A tag filter is `name=value`; a tag
+from `X-Spendgate-Tags` is stored as `<tag>=1`.
 `--basis charged` (default) sums the money booked to budgets; `usage` sums the cost of the usage the provider reported, so a call with no reported usage adds 0 and the total is a lower bound. The same
 data is `GET /admin/v1/usage`; one call is `GET /admin/v1/calls/{request_id}` (a streaming reply
 carries its request id in `X-Spendgate-Request-Id`). Both need an admin key with `usage:read`
@@ -619,8 +623,8 @@ path (`unknown` if it could not be read). Names:
 | `spendgate_holds_in_flight` | Pending holds right now |
 | `spendgate_overruns_total{scope}` | Settlements above the hold (alert on any increase) |
 | `spendgate_usage_review_required_total{model}` | Absurd provider usage, booked in full and flagged |
-| `spendgate_throttles_total`, `spendgate_cooldowns_total` | Provider 429s and deployment cooldowns |
-| `spendgate_upstream_latency_ms`, `spendgate_time_to_first_token_ms` | Latency histograms |
+| `spendgate_throttles_total{model,deployment}`, `spendgate_cooldowns_total{deployment}` | Provider 429s and deployment cooldowns |
+| `spendgate_upstream_latency_ms{model,deployment}`, `spendgate_time_to_first_token_ms{model,deployment}` | Latency histograms |
 | `spendgate_tokens_total{kind}` | Tokens by kind |
 | `spendgate_catalog_age_seconds`, `spendgate_catalog_info{sha}` | Age and checksum of the price catalog |
 | `spendgate_alert_webhooks_total{result}` | Budget-warning webhook posts: `delivered`, `failed` (gave up after retries), `dropped` (queue full or server stopping); only with `alerts.webhook` |
@@ -684,7 +688,8 @@ groups:
 
 **Traces** are optional. Install the extra (`pip install "spendgate[otel]"`) and set
 `observability.otel.enabled: true`; without the extra `serve` prints a warning at start and
-traces nothing. Spans go out over OTLP/HTTP, configured only by the standard variables
+traces nothing. The published images do not include it: to trace from a container, build your own
+image with `--extra otel` in the Dockerfile's `uv sync`. Spans go out over OTLP/HTTP, configured only by the standard variables
 (`OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `..._HEADERS`,
 `..._TIMEOUT`, `..._CERTIFICATE`; `OTEL_TRACES_SAMPLER` for sampling); the default endpoint is
 `http://localhost:4318`. Each call gives at most three spans: `spendgate.hold`,
@@ -739,7 +744,7 @@ turns away writes one `spendgate.internal` event at level `ERROR`:
 | `where` | What the client sees | Money |
 |---|---|---|
 | `steps.prepare` | `400 invalid_request` | Nothing held |
-| `pipeline.handle` | `500 internal_error` | A hold that was not closed is left to the sweeper; one closed before the fault keeps its charge; `charged` is `false` (not known) |
+| `pipeline.handle` | `500 internal_error` | One closed before the fault keeps its charge; a hold whose close the ledger did not answer is retried by the heartbeat, or left to the sweeper; any other open hold is left to the sweeper; `charged` is `false` (not known) |
 | `pipeline.forward` | `500 internal_error` | Full hold if the request was sent, else released |
 | `pipeline.watch` | A stream's kill-switch and session facts could not be read after the hold. The first failed read is retried at once and the stream goes on if that works; a second failure, or no answer within the hold's 10 s, gives `503 ledger_unavailable` (stream not started) | Never sent: released |
 | `routing.translate` | `500 internal_error` | Never sent: released |

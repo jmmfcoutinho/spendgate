@@ -31,7 +31,7 @@ paths:
       tags: [status]
       operationId: getStatus
       summary: Gateway status
-      description: Version, ledger backend and health, catalog version, active kill switches, budget alerts. Needs `usage:read`.
+      description: Version, ledger backend and health, catalog (entry count, newest effective date, expired or deprecated ids), active kill switches, budget alerts. Needs `usage:read`.
       x-required-scope: usage:read
       responses:
         '200':
@@ -432,7 +432,7 @@ paths:
         - {name: until, in: query, schema: {type: string}}
         - {name: scope_id, in: query, description: Restrict to a scope (id or path) and its descendants, schema: {type: string}}
         - {name: model, in: query, schema: {type: string}}
-        - {name: tag, in: query, schema: {type: string}}
+        - {name: tag, in: query, description: 'One label as `name=value`; a tag from `X-Spendgate-Tags` is stored as `<tag>=1`', schema: {type: string}}
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Cursor'}
       responses:
@@ -526,7 +526,7 @@ components:
     BudgetId: {name: budget_id, in: path, required: true, schema: {type: string}}
   responses:
     Error:
-      description: Error (OpenAI shape). Codes unauthorized 401, forbidden 403, invalid_request 400, not_found 404, conflict 409, ledger_unavailable 503, internal_error 500. Budget refusals carry `details.reason` (e.g. `overrun_review`).
+      description: Error (OpenAI shape). Codes unauthorized 401, forbidden 403, invalid_request 400, not_found 404, conflict 409, request_too_large 413 (body over 1 MiB), ledger_unavailable 503, internal_error 500. Budget refusals carry `details.reason` (e.g. `overrun_review`).
       headers:
         X-Spendgate-Request-Id: {schema: {type: string}}
         Retry-After: {schema: {type: integer}}
@@ -549,7 +549,7 @@ components:
             details:
               type: object
               additionalProperties: true
-              description: 'Typed per code: scope, remaining, hold, limit, period_resets_at, retry_after_seconds, provider, reason (overrun_review).'
+              description: 'Typed per code: scope, remaining, hold, limit, period_resets_at, retry_after_seconds, provider, reason (overrun_review; no_budget or scope_disabled on forbidden).'
     ErrorCode:
       type: string
       enum: [invalid_request, unauthorized, forbidden, not_found, conflict, internal_error, ledger_unavailable,
@@ -642,7 +642,7 @@ components:
         next_cursor: {type: [string, 'null']}
     KeyLimits:
       type: object
-      description: Stored as keys.limits JSON; money is integer nano-units. RPM, TPM and concurrency are per gateway process in v0.1.
+      description: Stored as keys.limits JSON; money is integer nano-units. RPM, TPM and concurrency are per gateway process.
       additionalProperties: false
       properties:
         rpm: {type: integer, minimum: 1}
@@ -656,7 +656,7 @@ components:
       properties:
         scope_id: {type: string, description: Scope ULID or path}
         name: {type: string, maxLength: 120}
-        allowed_models: {type: array, items: {type: string}, description: Empty or absent means the models listed in config}
+        allowed_models: {type: [array, 'null'], minItems: 1, items: {type: string}, description: Absent or null means every routed model; an empty list is refused.}
         limits: {$ref: '#/components/schemas/KeyLimits'}
         session_defaults: {$ref: '#/components/schemas/SessionDefaults'}
         session_required:
@@ -671,7 +671,7 @@ components:
       type: object
       properties:
         name: {type: string, maxLength: 120}
-        allowed_models: {type: array, items: {type: string}}
+        allowed_models: {type: [array, 'null'], minItems: 1, items: {type: string}, description: Replaces the list; null removes it (every routed model); an empty list is refused.}
         limits: {$ref: '#/components/schemas/KeyLimits'}
         session_defaults: {$ref: '#/components/schemas/SessionDefaults'}
         session_required: {type: boolean, description: Absent keeps the stored value. Needs session_defaults (sent or stored).}
@@ -690,7 +690,7 @@ components:
         session_required: {type: boolean}
         created_at: {type: string, format: date-time}
         expires_at: {type: [string, 'null'], format: date-time}
-        last_used_at: {type: [string, 'null'], format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time, description: Always null (not tracked)}
         revoked: {type: boolean}
     KeyWithSecret:
       allOf:
@@ -717,8 +717,7 @@ components:
         model_filter: {type: [string, 'null'], description: 'Case-sensitive glob over the catalog id (provider/model, such as openai/gpt-6-*), never over aliases; null means all models. A filter that matches no routed catalog id is refused with invalid_request (param model_filter).'}
         strict_overrun:
           type: boolean
-          default: true
-          description: Block (`budget_exhausted`, `details.reason = overrun_review`) after an overrun leaves spent + held above the effective cap, until ack-overrun.
+          description: 'Block (`budget_exhausted`, `details.reason = overrun_review`) after an overrun leaves spent + held above the effective cap, until ack-overrun. Absent: `defaults.strict_overrun` (true unless configured).'
         note: {type: string, maxLength: 500}
     BudgetUpdate:
       type: object
@@ -782,9 +781,10 @@ components:
             cleared_at: {type: [string, 'null'], format: date-time}
     UsageResult:
       type: object
-      required: [currency, rows, total, next_cursor]
+      required: [currency, basis, rows, total, total_calls, tags_overlap, next_cursor]
       properties:
         currency: {type: string}
+        basis: {type: string, enum: [charged, usage]}
         rows:
           type: array
           items:
@@ -803,6 +803,8 @@ components:
               characters: {type: integer}
               cost: {$ref: '#/components/schemas/Money'}
         total: {$ref: '#/components/schemas/Money'}
+        total_calls: {type: integer}
+        tags_overlap: {type: boolean, description: 'True when `tag` is a dimension: a call with several tags is in several rows, so rows do not add up to `total`'}
         next_cursor: {type: [string, 'null']}
     Call:
       type: object
@@ -891,15 +893,6 @@ components:
             entries: {type: integer}
             newest_effective_from: {type: string, format: date}
             expired_or_deprecated: {type: array, items: {type: string}}
-        deployments:
-          type: array
-          items:
-            type: object
-            required: [id, state]
-            properties:
-              id: {type: string}
-              state: {type: string, enum: [ok, cooling_down, circuit_open]}
-              cooldown_seconds: {type: integer}
         kill_switches:
           type: array
           items: {$ref: '#/components/schemas/KillSwitch'}
@@ -910,4 +903,5 @@ components:
             type: object
             properties:
               scope_id: {type: string}
+              budget_id: {type: string}
               kind: {type: string, enum: [soft_threshold, exhausted, overrun_review]}

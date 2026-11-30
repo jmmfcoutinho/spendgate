@@ -71,7 +71,7 @@ the cap only when calls already admitted settle above their holds. Once a budget
 no new hold fits, so the overrun past the cap at a crossing is at most the sum, over the calls in
 flight at that moment, of `actual - hold` (counting only calls that settle above their hold). The
 number of calls in flight is what bounds it: each key admits at most its concurrency limit (its
-own, else `defaults.limits.concurrency`, 16 unless configured; counted per process in v0.1), so a
+own, else `defaults.limits.concurrency`, 16 unless configured; counted per process), so a
 budget has at most the sum of the limits of the keys that spend from it, times the number of
 processes (gateways and library-mode scripts) using the ledger, in flight. Setting
 `defaults.limits.concurrency: null` removes that bound. The bound covers usage above the hold

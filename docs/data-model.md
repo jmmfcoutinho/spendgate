@@ -1,6 +1,6 @@
 # spendgate data model
 
-Status: implemented in v0.1. Companion: [ledger-state-machine.md](ledger-state-machine.md).
+Status: implemented. Companion: [ledger-state-machine.md](ledger-state-machine.md).
 
 ## Additions to the glossary tables (justified)
 
@@ -15,7 +15,7 @@ Status: implemented in v0.1. Companion: [ledger-state-machine.md](ledger-state-m
 ## Conventions (both dialects)
 
 - **Money:** `BIGINT` integer **nano**-units of the ledger currency (1 EUR = 10^9); every money field ends in `_nano` and is non-negative (CHECK). Ceiling rounding in `core`, never in SQL. Max 9.2e9 EUR per cell. No floats, no `NUMERIC`, no `REAL` anywhere. FX is an integer: `fx_rate_nano` = ledger units per 1 native unit x 10^9, from the `fx` config (required when a catalog currency differs from the ledger currency; in library mode the ledger currency follows the cap's currency).
-- **Time:** `BIGINT` UTC epoch milliseconds, supplied by the application (`now` is a parameter from the injected application clock; SQL never calls `now()`; `/readyz` warns on skew against the database clock). Period starts are UTC midnight (day) or first of the month midnight (month) in epoch ms; `0` for period `none`.
+- **Time:** `BIGINT` UTC epoch milliseconds, supplied by the application (`now` is a parameter from the injected application clock; SQL never calls `now()`; the admin readiness detail warns on skew against the database clock). Period starts are UTC midnight (day) or first of the month midnight (month) in epoch ms; `0` for period `none`.
 - **Ids:** `TEXT`, ULID or UUIDv7, lowercase. Lock ordering sorts ids **in the application** (plain string sort), so DB collation is irrelevant. `reservations.id` is the request id; a hold on an existing id is a `conflict`, never an idempotent replay.
 - **Booleans:** nullable timestamp (`revoked_at`) or `INTEGER` 0/1 with `CHECK`. **JSON:** `TEXT`, validated by the application (PostgreSQL migration may use `JSONB` later without changing queries).
 - **Hierarchy:** org > project > service > user > session, validated in the application (parent kind rank); depth <= 5, walked with `WITH RECURSIVE` (both dialects).
@@ -37,7 +37,9 @@ erDiagram
   keys ||--o{ admin_audit : actor
 ```
 
-## DDL (SQLite and PostgreSQL, one file)
+## DDL (SQLite and PostgreSQL)
+
+The migrations are in `src/spendgate/ledger/migrations/`, one directory per database.
 
 ```sql
 CREATE TABLE ledger_meta (
@@ -170,7 +172,7 @@ CREATE TABLE calls (
   provider            TEXT   NOT NULL,               -- slug = module name
   deployment          TEXT   NOT NULL,
   model               TEXT   NOT NULL,               -- catalog id
-  price_id            TEXT   NOT NULL,               -- catalog entry id + effective_from used
+  price_id            TEXT   NOT NULL,               -- catalog entry used: <id>@<effective_from>, plus ~<region> if Region-scoped
   catalog_sha         TEXT   NOT NULL,               -- sha256 of the catalog files loaded
   tokens_in           BIGINT NOT NULL DEFAULT 0 CHECK (tokens_in >= 0),
   tokens_out          BIGINT NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
