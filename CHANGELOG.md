@@ -6,26 +6,40 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading:** a Vertex AI route (`google` with `auth: bearer_token`) whose `region` no catalog entry
-of its model lists now stops `check-config` and `serve` (exit 3) instead of starting with a warning.
-Use a Region the error lists (`global`, `us` or `eu` for Gemini 4 Carbon, for example) or price
-yours in a `catalog.paths` file (ADR-0034).
+## [0.6.0] - 2026-11-30
 
-**Upgrading:** with tracing on (`observability.otel.enabled`), a caller's `traceparent` is no
-longer continued: each call starts its own trace, the sampler alone decides whether it is traced,
-and the provider sees the gateway's trace id, not the caller's. To keep the gateway's spans inside
-your callers' traces as before, set `observability.otel.trust_inbound_context: true` (ADR-0036).
-Nothing changes with tracing off.
+A hardening release with fixes from the penetration test of 0.4.0. Several defaults get stricter.
+Known issues from that test that are not fixed here: #124, #125, #126 and #127.
 
-**Upgrading:** a `spendgate migrate --bootstrap` run without a terminal on stderr (a Kubernetes Job,
-CI, a Compose service) whose config declares a key that does not exist yet now exits 2 and creates
-nothing. Add `--secrets-file PATH` on a volume only the operator reads, or create the keys once
-from a terminal. Runs that create no key are unchanged (ADR-0032).
+**Upgrading from 0.5.0:** no migration is needed, but seven things can change what a running gateway
+does.
 
-**Upgrading:** an `azure_speech` provider or deployment with `auth: bearer_token` and a secret
-reference as its `credential` now stops `check-config` and `serve` (exit 3), naming the field. That
-credential was never used (Azure Speech always signed in with `DefaultAzureCredential`): replace it
-with `credential: entra` and the gateway behaves as before (ADR-0035).
+- **A model only on its own endpoints.** A chat model sent to `/v1/embeddings` or `/v1/audio/speech`,
+  an embedding, speech or transcription model sent to chat or Responses, and the like, are refused
+  `invalid_request` (400, `param` `model`) instead of being forwarded (ADR-0033).
+- **What opens the circuit breaker.** A provider 403 or 404 counts only when its error code says the
+  gateway's key, account or model is wrong. A misconfiguration reported without such a code fails
+  each call with `502 upstream_unavailable` instead of opening the breaker (ADR-0033).
+- **Vertex Regions must be priced.** A Vertex AI route (`google` with `auth: bearer_token`) whose
+  `region` no catalog entry of its model lists now stops `check-config` and `serve` (exit 3) instead
+  of starting with a warning. Use a Region the error lists (`global`, `us` or `eu` for Gemini 4
+  Carbon, for example) or price yours in a `catalog.paths` file (ADR-0034).
+- **Bootstrap without a terminal.** A `spendgate migrate --bootstrap` run without a terminal on
+  stderr (a Kubernetes Job, CI, a Compose service) whose config declares a key that does not exist
+  yet now exits 2 and creates nothing. Add `--secrets-file PATH` on a volume only the operator reads,
+  or create the keys once from a terminal. Runs that create no key are unchanged (ADR-0032).
+- **Azure Speech credentials.** An `azure_speech` provider or deployment with `auth: bearer_token`
+  and a secret reference as its `credential` now stops `check-config` and `serve` (exit 3), naming
+  the field. That credential was never used (Azure Speech always signed in with
+  `DefaultAzureCredential`): replace it with `credential: entra` and the gateway behaves as before
+  (ADR-0035).
+- **Trace context.** With tracing on (`observability.otel.enabled`), a caller's `traceparent` is no
+  longer continued: each call starts its own trace, the sampler alone decides whether it is traced,
+  and the provider sees the gateway's trace id, not the caller's. To keep the gateway's spans inside
+  your callers' traces as before, set `observability.otel.trust_inbound_context: true` (ADR-0036).
+- **Expiry of replaced keys.** `PATCH /admin/v1/keys/{key_id}` can no longer clear or extend the
+  expiry of a key that was rotated out or has expired (409 `conflict`). Keys revived that way before
+  upgrading keep working: find and revoke them (see Fixed).
 
 ### Added
 
@@ -103,7 +117,6 @@ with `credential: entra` and the gateway behaves as before (ADR-0035).
   within the hold's 10-second bound; if it still fails the call is refused `ledger_unavailable`
   (503, `Retry-After: 5`) before any provider contact and its hold is released at 0. Each failed
   read is logged as an internal error with `where=pipeline.watch` (pen test H-34, T-BLK-07).
-
 - A Vertex AI deployment in a Region the catalog does not list was held and booked at the Gemini API
   price, about 10% below what Vertex bills (`gemini-4-carbon` in `us-central1`: 4.00 / 20.00 instead
   of 4.40 / 22.00 USD per million tokens). For `google` ids the region-less entries are the Gemini API
@@ -124,7 +137,6 @@ with `credential: entra` and the gateway behaves as before (ADR-0035).
   before writing any bootstrap row (ADR-0032).
 - Bootstrap checks every configured key before it writes any row, so an error in a later key no
   longer leaves earlier keys created with secrets nobody saw.
-
 - One key could cut every other key and org off a shared deployment, for free. Every provider 401,
   403 or 404 counted towards the deployment's circuit breaker, and a caller could cause a 403 on
   purpose: a chat alias sent to `/v1/embeddings` was forwarded, and OpenAI answers it with an
