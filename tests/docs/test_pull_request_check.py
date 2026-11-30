@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / "scripts/check_pull_request.py"
@@ -69,34 +69,85 @@ def test_the_template_as_it_comes_fails_on_every_section_and_item() -> None:
 
 
 @pytest.mark.parametrize("heading", HEADINGS)
-@pytest.mark.parametrize("text", ["", "<!-- a comment -->", "TODO", "*TBD*", "..."])
+@pytest.mark.parametrize(
+    "text",
+    [
+        *("", "<!-- a comment -->", "<!-- two\nlines -->", "TODO.", "*TBD*", "...", "x", "—"),
+        *("&nbsp;", "&#8203;", "\u200b", "<br>", "[//]: # (x)", "```\n```", "```text\n\n```"),
+    ],
+)
 def test_a_section_left_unfilled_fails(heading: str, text: str) -> None:
     assert problems(body(**{heading: text}))
 
 
 def test_text_hidden_by_an_unclosed_comment_does_not_count() -> None:
     assert problems(body(Tests="<!-- " + TEXT))
+    assert problems(body(Tests=f"`` ` `` <!-- {TEXT}\n{TEXT} -->"))[0].endswith("is not filled in")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Strips `<!--` from its input.",
+        "Strips `` ` <!-- `` too, and `<!-- x -->`.",
+        "An unclosed ` backtick, then <!-- a comment --> and more.",
+        "<!--> is a whole comment, and so is <!-- this --> one.",
+        "```html\n<!-- start\n```\nWorks.",
+        "```make check``` passes.",
+        "1. First:\n\n   ```\n   make check\n     ```\n\n2. Second.",
+        "~~~ `x`\n## ADR\n~~~\nPasses.",
+    ],
+)
+def test_comment_and_fence_marks_in_code_hide_nothing(text: str) -> None:
+    assert problems(body(**{"What and why": text})) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "shown"),
+    [
+        ("a <!--> b", "a  b"),
+        ("a <!-- b --> c", "a  c"),
+        ("`a `` <!-- b` c", "`a `` <!-- b` c"),
+        ("`a ``` <!-- b` c", "`a ``` <!-- b` c"),
+        ("<!--\n```\n-->\nText", "\n\n\nText"),
+        ("```x\n<!-- a\n```\nText", "\n<!-- a\n\nText"),
+        ("1. a\n\n    ```\n    <!-- b\n    ```\nText", "1. a\n\n\n    <!-- b\n\nText"),
+    ],
+)
+def test_what_a_reader_sees(text: str, shown: str) -> None:
+    assert "\n".join(line for line, _ in pr.visible(text)) == shown
+
+
+def test_a_heading_may_be_written_as_markdown_allows() -> None:
+    for heading in (" ## Tests", "##  Tests", "## Tests ##", "## TESTS"):
+        assert problems(body().replace("## Tests\n", heading + "\n")) == []
 
 
 @pytest.mark.parametrize("heading", HEADINGS)
 def test_a_missing_or_renamed_section_fails(heading: str) -> None:
     missing = f'section "## {heading}" is missing'
-    assert missing in problems(body().replace(f"## {heading}\n", f"## Not {heading}\n"))
-    assert missing in problems(body().replace(f"## {heading}\n", f"### {heading}\n"))
+    for other in (f"## Not {heading}", f"### {heading}", f"# {heading}", f"    ## {heading}"):
+        found = problems(body().replace(f"## {heading}\n", f"{other}\n"))
+        assert any(problem.startswith(missing) for problem in found), other
 
 
 @pytest.mark.parametrize("heading", [h for h in HEADINGS if h not in {"ADR", "Checklist"}])
 def test_only_the_adr_section_may_say_just_not_applicable(heading: str) -> None:
-    assert problems(body(**{heading: "n/a"}))
-    assert problems(body(**{heading: "None."}))
+    for text in ("n/a", "N/A.", "None.", "`n/a`", "not applicable", "> n/a", "n / a"):
+        assert problems(body(**{heading: text})), text
+        assert problems(body(ADR=text)) == []
     assert problems(body(**{heading: "None: no code change in this commit."})) == []
 
 
 def test_a_heading_quoted_in_a_code_fence_is_text() -> None:
     assert problems(body(Tests="```\n## Tests\n```")) == []
-    quoted = "````\n```\n## Documents\n\nNone.\n```\n````\n\n## Other\n"
-    text = body().replace("## Documents\n", quoted)
-    assert problems(text) == ['section "## Documents" is missing']
+    for quoted in (
+        "````\n```\n## Documents\n\nNone.\n```\n````",
+        "```\n```text\n## Documents\n\nNone.\n```",  # "```text" closes nothing
+        "~~~\n```\n## Documents\n\nNone.\n~~~",
+    ):
+        found = problems(body().replace("## Documents\n", f"{quoted}\n\n## Other\n"))
+        assert [p.partition(" is missing")[0] for p in found] == ['section "## Documents"'], quoted
 
 
 @pytest.mark.parametrize("item", ITEMS)
@@ -107,12 +158,34 @@ def test_a_checklist_item_is_ticked_or_says_why_not(item: str) -> None:
 
     assert answered(f"- [X] {item}") == []
     assert answered(f"- [x] {item} (with an upgrade note)") == []
-    assert answered(f"- [ ] {item} (n/a: contribution rules only)") == []
-    assert answered(f"- [ ] {item}")
-    assert answered(f"- [ ] {item} (n/a)")
-    assert answered(f"- [ ] {item} (n/a: no)")
+    assert answered(f"* [x] **{item}**") == []
+    assert answered(f"+ [x] `{item}`") == []
+    always = item.startswith(pr.MUST_BE_TICKED)
+    for reason in ("(n/a: contribution rules only)", "(N/A: a b c"):
+        assert bool(answered(f"- [ ] {item} {reason}")) is always, reason
+    for reason in ("", "(n/a)", "(n/a: no)", "(n/a: docs only)", "(n/a: . . .)", "(n/a, a b c)"):
+        assert answered(f"- [ ] {item} {reason}"), reason
     assert answered(f"<!-- - [x] {item} -->")
     assert answered("- [x] Something else")
+    assert answered(f"- [x] Not yet: {item}")
+
+
+def test_the_items_own_text_is_not_a_reason() -> None:
+    template = "## Checklist\n\n- [ ] Docs (n/a: only when nothing changes)\n"
+    assert pr.body_problems(template, template)
+    assert pr.body_problems(template.replace("[ ]", "[x]"), template) == []
+
+
+def test_the_hint_of_the_template_is_not_a_reason() -> None:
+    hint = re.search(r"\(n/a: .*?\)", TEMPLATE)
+    assert hint is not None
+    assert not pr.has_reason(hint[0])
+
+
+def test_the_secrets_and_security_lines_are_the_ones_that_must_be_ticked() -> None:
+    always = [item for item in ITEMS if item.startswith(pr.MUST_BE_TICKED)]
+    assert len(always) == len(pr.MUST_BE_TICKED) == 2
+    assert not any(item.startswith(("CHANGELOG", "No new runtime")) for item in always)
 
 
 BEFORE = (
@@ -145,10 +218,29 @@ def test_a_source_change_without_a_changelog_entry_fails() -> None:
         ("- Old.\n", "- Old.\n<!-- - New. -->\n"),  # a comment
         ("- X.\n", "- X.\n- New.\n"),  # in a released section
         ("- Old.\n", ""),  # a removal
+        ("- Old.\n", "- Old.\n- .\n- TODO\n- \n"),  # entries that say nothing
+        ("- Old.\n", "- Old.\n  More words of it.\n"),  # not an entry of its own
+        ("## [1.0.0]", "## Notes\n\n- Words.\n\n## [1.0.0]"),  # no version
     ],
 )
 def test_an_edit_that_adds_no_unreleased_entry_does_not_count(old: str, new: str) -> None:
     assert changelog(SRC, BEFORE.replace(old, new))
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "- Alpha. <!-- why -->",
+        "- Strip `<!--` now.",
+        "- Alpha. <!-- why\nmore --> tail",
+        "- Alpha.",
+    ],
+)
+def test_an_unchanged_changelog_has_no_new_entry_whatever_it_contains(entry: str) -> None:
+    text = BEFORE.replace("- Old.\n", entry + "\n")
+    assert pr.new_changelog_entries(text, text) == []
+    added = text.replace(entry, entry + "\n- New one.")
+    assert pr.new_changelog_entries(text, added) == ["- New one."]
 
 
 def test_an_entry_under_a_version_the_pull_request_adds_counts() -> None:
@@ -231,13 +323,16 @@ def test_the_script_passes_a_complete_pull_request_only(repo: Path) -> None:
     head = merged(repo, CODE | {"CHANGELOG.md": ADDED})
     done = run(repo, head)
     assert (done.returncode, done.stderr) == (0, "")
-    assert run(repo, head, text="").returncode == 1
+    for missing in ("What and why", "Documents", "Checklist"):
+        done = run(repo, head, body().replace(f"## {missing}\n", "\n"))
+        assert done.returncode == 1
+        assert f'"## {missing}" is missing' in done.stderr
 
 
 def test_the_script_fails_a_source_change_without_an_entry(repo: Path) -> None:
     done = run(repo, merged(repo, CODE))
     assert done.returncode == 1
-    assert "CHANGELOG.md gains nothing" in done.stderr
+    assert "CHANGELOG.md gains no entry" in done.stderr
 
 
 def test_another_pull_requests_entry_on_main_does_not_count(repo: Path) -> None:
@@ -256,6 +351,11 @@ def test_a_file_moved_out_of_src_is_a_source_change(repo: Path) -> None:
     assert run(repo, merged(repo, {})).returncode == 1
 
 
+def test_a_source_file_with_an_undecodable_name_is_a_source_change(repo: Path) -> None:
+    Path(os.fsdecode(os.fsencode(repo) + b"/src/spendgate/\xe9.py")).write_text("A = 1\n")
+    assert run(repo, merged(repo, {})).returncode == 1
+
+
 def test_the_bots_descriptions_are_not_checked(repo: Path) -> None:
     head = merged(repo, {pr.PRICE_FILE: "x\n", "uv.lock": "x\n"})
     assert run(repo, head, "", "github-actions[bot]").returncode == 0
@@ -266,7 +366,7 @@ def test_the_bots_descriptions_are_not_checked(repo: Path) -> None:
 def test_dependabot_passes_and_a_person_with_its_text_does_not(repo: Path) -> None:
     head = merged(repo, {"uv.lock": "x\n"})
     assert run(repo, head, "Bumps x from 1 to 2.", "dependabot[bot]").returncode == 0
-    for person in ("ada", "dependabot", "ada-bot", ""):
+    for person in ("ada", "dependabot", "ada-bot", "renovate[bot]", ""):
         assert run(repo, head, "Bumps x from 1 to 2.", person).returncode == 1
 
 
@@ -283,15 +383,3 @@ def test_the_description_is_never_run(repo: Path) -> None:
     hostile = f"$(touch {marker}) `touch {marker}`; touch {marker} || ${{IFS}}"
     assert run(repo, head, hostile + "\n" + body()).returncode == 0
     assert not marker.exists()
-
-
-def test_ci_passes_the_description_by_environment_only() -> None:
-    flow = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text("utf-8"))
-    job = flow["jobs"]["commit-messages"]
-    assert job["permissions"] == {"contents": "read"}
-    assert "commit-messages" in flow["jobs"]["gate"]["needs"]
-    checkout, *_, step = job["steps"]
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
-    assert step["run"] == "python3 -I scripts/check_pull_request.py"
-    assert step["if"] == "github.event_name == 'pull_request'"
-    assert set(step["env"]) == {"HEAD_SHA", "PR_AUTHOR", "PR_BODY"}

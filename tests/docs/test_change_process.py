@@ -1,4 +1,5 @@
-"""CONTRIBUTING.md section 4: every ADR is in the index, and CHANGELOG.md is well formed."""
+"""CONTRIBUTING.md section 4: every ADR is in the index, CHANGELOG.md is well formed, and CI runs
+the pull request check."""
 
 import re
 import tomllib
@@ -6,18 +7,24 @@ from datetime import date
 from pathlib import Path
 
 import pytest
+import yaml
 
 REPO = Path(__file__).resolve().parents[2]
 CHANGELOG = (REPO / "CHANGELOG.md").read_text("utf-8")
 VERSION: str = tomllib.loads((REPO / "pyproject.toml").read_text("utf-8"))["project"]["version"]
 ORDER = ["Added", "Changed", "Deprecated", "Removed", "Fixed", "Security"]
-RELEASE = re.compile(r"\[(\d+)\.(\d+)\.(\d+)\] - (\d{4}-\d{2}-\d{2})")
+# Pre-releases as release.yml takes them: 0.2.0a1, 0.2.0b2, 0.2.0rc1.
+RELEASE = re.compile(r"\[((\d+)\.(\d+)\.(\d+)(?:(a|b|rc)(\d+))?)\] - (\d{4}-\d{2}-\d{2})")
+STAGES = {"a": 0, "b": 1, "rc": 2, None: 3}
+COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+FENCED = re.compile(r"^```.*?^```", re.DOTALL | re.MULTILINE)
 ADRS = sorted(path.name for path in (REPO / "docs/adr").glob("*.md"))
 INDEX = (REPO / "docs/architecture.md").read_text("utf-8").partition("\n## 6. Decisions\n")[2]
 
 
 def adr_index_problems(files: list[str], index: str) -> list[str]:
-    listed = re.findall(r"^- \[ADR-(\d{4})\]\(adr/([^)]+)\): \S", index, re.M)
+    shown = FENCED.sub("", COMMENT.sub("", index))
+    listed = re.findall(r"^- \[ADR-(\d{4})\]\(adr/([^)]+)\): \S", shown, re.M)
     names = [name for _, name in listed]
     numbers = [name[:4] for name in files]
     problems = [f"{name} is not in the index" for name in files if name not in names]
@@ -48,6 +55,8 @@ def test_a_wrong_index_line_is_caught() -> None:
         line.replace("ADR-0001", "ADR-0002"),
         line.replace("ports-and-adapters.md", "gone.md"),
         line.replace(": ports and adapters.", ""),
+        f"<!-- hidden\n{line}-->\n",
+        f"```text\n{line}```\n",
     ):
         assert adr_index_problems(ADRS, INDEX.replace(line, doctored)), doctored
     assert adr_index_problems(ADRS, INDEX.replace(line, "") + line)
@@ -68,25 +77,39 @@ def section_problems(heading: str, text: str) -> list[str]:
         problems.append(f"{heading}: a heading has no entry")
     if heading != "[Unreleased]" and not entries:
         problems.append(f"{heading}: no entries")
+    if heading != "[Unreleased]" and len(re.findall(r"^\*\*Upgrading", text, re.M)) > 1:
+        problems.append(f"{heading}: more than one upgrade note")
     return problems
 
 
+def release_day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def changelog_problems(text: str, version: str) -> list[str]:
-    parts = re.split(r"^## (.+)$", text, flags=re.M)
+    parts = re.split(r"^## (.+)$", FENCED.sub("", text), flags=re.M)
     headings, texts = parts[1::2], parts[2::2]
     if headings[:1] != ["[Unreleased]"]:
         return ["the first section is not [Unreleased]"]
+    if re.search(r"^(- |#{2,} )", parts[0], re.M):
+        return ["something stands above [Unreleased]"]
     found = [RELEASE.fullmatch(heading) for heading in headings[1:]]
     if not all(found):
         return ["a section after [Unreleased] is not `[X.Y.Z] - YYYY-MM-DD`"]
-    versions = [tuple(map(int, match.groups()[:3])) for match in found if match]
-    days = [date.fromisoformat(match[4]) for match in found if match]
+    versions = [(int(m[2]), int(m[3]), int(m[4]), STAGES[m[5]], int(m[6] or 0)) for m in found if m]
+    days = [release_day(m[7]) for m in found if m]
     problems = []
     if versions != sorted(set(versions), reverse=True):
         problems.append("the versions are not in descending order, or one has two sections")
-    if days != sorted(days, reverse=True):
+    real = [day for day in days if day]
+    if len(real) != len(days):
+        problems.append("a section has a date that does not exist")
+    if real != sorted(real, reverse=True):
         problems.append("the dates are not in descending order")
-    if versions[:1] != [tuple(map(int, version.split(".")))]:
+    if [m[1] for m in found[:1] if m] != [version]:
         problems.append(f"the newest section is not the project version {version}")
     for heading, body in zip(headings, texts, strict=True):
         problems += section_problems(heading, body)
@@ -135,6 +158,12 @@ GOOD = """# Changelog
         ("### Security", "### Added"),  # twice in one version
         ("- A thing.", ""),
         ("### Added\n\n- The first thing.\n", ""),
+        ("## [Unreleased]", "- Lost.\n\n## [Unreleased]"),
+        ("## [Unreleased]", "### Fixed\n\n- Lost.\n\n## [Unreleased]"),
+        ("### Security", "**Upgrading from 1.0.0:** a\n\n**Upgrading:** b\n\n### Security"),
+        ("2026-02-01", "2026-02-31"),
+        ("## [1.1.0]", "## [1.1.0rc1]"),  # not the project version
+        ("## [1.0.0]", "## [1.1.1rc1]"),  # newer than 1.1.0
     ],
 )
 def test_a_malformed_changelog_is_caught(old: str, new: str) -> None:
@@ -143,5 +172,53 @@ def test_a_malformed_changelog_is_caught(old: str, new: str) -> None:
     assert changelog_problems(GOOD.replace(old, new, 1), "1.1.0")
 
 
+def test_pre_releases_are_versions_and_sort_before_their_release() -> None:
+    text, version = GOOD, "1.1.0"
+    for newer in ("1.2.0a1", "1.2.0a2", "1.2.0b1", "1.2.0rc1", "1.2.0rc10", "1.2.0"):
+        section = f"## [{newer}] - 2026-03-01\n\n### Added\n\n- A thing.\n\n"
+        text, version = text.replace(f"## [{version}]", section + f"## [{version}]"), newer
+        assert changelog_problems(text, newer) == [], newer
+    assert changelog_problems(text.replace("[1.2.0rc10]", "[1.2.0rc0]"), "1.2.0")
+    for bad in ("1.2.0dev1", "1.2.0-rc1", "1.2.0rc"):
+        assert changelog_problems(GOOD.replace("1.1.0", bad), bad), bad
+
+
+def test_a_heading_quoted_in_a_code_fence_is_text() -> None:
+    quoted = GOOD.replace("- A thing.", "- A thing:\n\n```text\n### Other\n## Other\n```")
+    assert changelog_problems(quoted, "1.1.0") == []
+
+
 def test_a_release_whose_section_was_left_unreleased_is_caught() -> None:
     assert changelog_problems(GOOD, "1.2.0")
+
+
+def test_ci_runs_the_check_exactly_so() -> None:
+    flow = yaml.safe_load((REPO / ".github/workflows/ci.yml").read_text("utf-8"))
+    triggers = flow.get("on", flow.get(True))  # PyYAML reads a bare `on` as True
+    assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
+    assert triggers["pull_request"] is None
+    job = flow["jobs"]["commit-messages"]
+    assert {k: v for k, v in job.items() if k != "steps"} == {
+        "runs-on": "ubuntu-24.04",
+        "timeout-minutes": 5,
+        "permissions": {"contents": "read"},
+    }
+    checkout, messages, check = job["steps"]
+    assert checkout["uses"].startswith("actions/checkout@")
+    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    assert set(messages) == {"name", "env", "run"}
+    assert check == {
+        "name": "The description is filled in, and a change under src/ has its CHANGELOG entry",
+        "if": "github.event_name == 'pull_request'",
+        "env": {
+            "HEAD_SHA": "${{ github.event.pull_request.head.sha }}",
+            "PR_AUTHOR": "${{ github.event.pull_request.user.login }}",
+            "PR_BODY": "${{ github.event.pull_request.body }}",
+        },
+        "run": "python3 -I scripts/check_pull_request.py",
+    }
+    gate = flow["jobs"]["gate"]
+    assert (gate["name"], gate["if"]) == ("CI gate", "always()")
+    assert "commit-messages" in gate["needs"]
+    assert 'if [ "$result" = success ]; then' in gate["steps"][0]["run"]
+    assert gate["steps"][0]["run"].rstrip().endswith('exit "$failed"')

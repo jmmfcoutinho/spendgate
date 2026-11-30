@@ -4,8 +4,8 @@
 
 ## Rule or target affected
 
-<!-- Money rule, threat-model row or size target this touches. If it needs the security-focused
-review (CONTRIBUTING.md section 4), say so. -->
+<!-- Money rule, threat-model row or size target this touches. Say so if it needs the security-focused
+review, or is something the maintainer is told first (CONTRIBUTING.md section 4). -->
 
 ## Tests
 
@@ -28,7 +28,8 @@ you checked and found not applicable, with why. -->
 
 ## Checklist
 
-<!-- Tick each line, or end it with "(n/a: why, in a few words)". CI checks this. -->
+<!-- Tick each line, or end it with "(n/a: reason)", three words or more on the same line. The last
+two lines are always ticked. CI checks this. -->
 
 - [ ] CHANGELOG.md updated
 - [ ] No new runtime dependency (or justified in an ADR)
