@@ -12,9 +12,11 @@ How to report a problem or suggest an improvement, and how changes come back as 
 
 ## Security problems
 
-A way to bypass a budget or a limit, reach a provider without a hold, leak a key or bypass auth is a
-**vulnerability**: report it privately through a GitHub security advisory, never as a public issue. See
-[SECURITY.md](../SECURITY.md).
+A way to bypass a budget or a limit, send an unpriced or unknown model to a provider, leak a key, bypass
+auth, escape the perimeter or corrupt the ledger is a **vulnerability**, whatever its severity: report it
+privately through a GitHub security advisory, never as a public issue. If you are not sure, report it
+privately. See the scope in [SECURITY.md](../SECURITY.md). Coding assistants follow the security triage in
+[AGENTS.md](../AGENTS.md).
 
 ## Opening an issue
 

@@ -53,3 +53,10 @@ body:
     attributes:
       label: Logs
       description: Short excerpts only; remove keys, prompts and personal data first.
+  - type: checkboxes
+    id: triage
+    attributes:
+      label: Security check
+      options:
+        - label: I compared this with the scope in SECURITY.md. It is not a security problem (if unsure, report it privately instead).
+          required: true

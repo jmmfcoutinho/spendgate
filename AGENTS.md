@@ -34,10 +34,36 @@ Planned work is in [ROADMAP.md](ROADMAP.md).
 - **Open issues only when the user asks.** Show the draft first unless the user already asked you to open it.
 - Never put secrets (API keys, `sg-`/`sga-` keys, the pepper, database URLs), prompts, model outputs or personal
   data in issues, PRs, commits or tests. Use obviously fake values.
-- A security problem (budget bypass, key leak, auth bypass) is never a public issue: tell the user and point to
-  `SECURITY.md` (private advisory).
-- A security fix is never pushed to a public branch, issue or PR before its advisory is published: build and
-  gate it locally and hand it to the maintainer, who ships it through the advisory's private fork
-  (`docs/releasing.md`).
+- Every finding goes through the security triage below before anything about it is public.
 - One issue or small group per branch from `main`; the PR uses `.github/pull_request_template.md` and says
   "Closes #N"; merge only with CI green.
+
+## Security triage (before anything is public)
+
+Do this for every finding, before the first issue, pull request, pushed branch, commit message, changelog
+line, comment or alert dismissal that mentions it.
+
+1. **Compare it with the scope in [SECURITY.md](SECURITY.md):** bypass of a budget or limit, unpriced or
+   unknown model reaching upstream, key leakage, auth bypass, perimeter escape, ledger corruption.
+2. **In scope, or unsure: keep it private.** Tell the maintainer and wait for their decision. A low severity,
+   a "hardening" label, needing an admin key or an unusual configuration does not make it public.
+3. **Ship the fix privately.** Build and gate it locally and hand it to the maintainer, who ships it through
+   the advisory's private fork (`docs/releasing.md`). Nothing is pushed to a public branch before the
+   advisory is published.
+4. **Out of scope:** say why in the draft, then continue as an ordinary issue.
+5. **Found while working on something public** (a test, a review, another fix): stop, keep it uncommitted,
+   and go to step 1.
+6. **Already public by mistake:** tell the maintainer at once. Do not edit, delete or add detail on your own;
+   they decide on the advisory, the public text and how soon to release.
+
+Work handed to another assistant or agent carries these rules in its instructions, and its result goes through
+the triage again before it is published.
+
+## Reporting and shipping
+
+- **Say where a fact comes from.** A provider behaviour, code, limit or price written from memory is labelled
+  so, and is confirmed against its source before the change is merged.
+- **Before asking for a release or merge decision, list what is still open** from the tracker, not from memory.
+- **Merge, tag, publish an advisory or dismiss an alert only when the maintainer asked for that item.** An
+  earlier approval does not cover a new one. Approving a deployment is always the maintainer's own step.
+- **Keep evidence you cite** (scripts, inputs, logs) somewhere that lasts, never only in a temporary folder.
