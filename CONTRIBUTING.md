@@ -96,11 +96,83 @@ Raising a limit needs an ADR.
 
 - **Conventional Commits**: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:`, `chore:`; `!` or a `BREAKING CHANGE:` footer for breaking changes. Small commits in logical blocks.
 - **Commit as yourself.** Commit messages, pull request titles and descriptions carry no assistant trailers, session links or generated-content markers, and a commit's author and committer are people, never a coding assistant's own git identity. `scripts/check-commit-message.sh` and `scripts/check-commit-identity.sh` enforce this in CI and as commit-msg hooks.
-- **Pull requests** use `.github/pull_request_template.md`: what and why; the rule or target affected; tests added (named for the rule); gate output (including the lightweight report delta); ADR link if public behaviour changed; checklist (docs, CHANGELOG, no new runtime dependency without justification).
+- **Pull requests** use `.github/pull_request_template.md`: what and why; the rule or target affected; tests added (named for the rule); gate output (including the lightweight report delta, and whatever failed or was not run); ADR link if public behaviour changed; documents (the change table below); checklist (CHANGELOG, no new runtime dependency without justification, no secrets, the security scope).
 - **ADR** (`docs/adr/NNNN-title.md`) for any public behaviour change: config format, error codes, endpoints, ledger schema, default policy, a new runtime dependency, a raised size limit.
 - **SemVer**: 0.x while the API settles (minor = may break, patch = fixes); 1.0 freezes the SDK, config, error codes and migrations. Migrations are append-only and follow expand/contract ([operations](docs/operations.md#upgrades-and-rollbacks), ADR-0018).
 - **CHANGELOG.md** in Keep a Changelog format (`Added / Changed / Deprecated / Removed / Fixed / Security`), updated in the PR, not at release time.
-- Review: one approval, plus a security-focused review for anything touching `core/`, `ledger/`, auth, key handling or the perimeter.
+- Review: one approval, plus a security-focused review for anything touching `core/`, `ledger/`, auth, key handling or the perimeter. That review is recorded as a comment on the pull request: who or what reviewed, which commit, what was checked, the result. A finding in the scope of [SECURITY.md](SECURITY.md) goes to a private advisory and never in the comment.
+
+### What a change must update
+
+Walk this table before opening the pull request and follow every row that matches. **T** marks what
+CI already fails on when it is forgotten; the rest depends on you and the reviewer.
+
+| Kind of change | Update |
+|---|---|
+| Anything a user, operator or client developer can notice: package, images, defaults, messages, documented procedures | `CHANGELOG.md` (**T** for `src/`); an upgrade note when they may have to act or something that worked may stop |
+| Public behaviour (the ADR list above) | An ADR; its line in [architecture.md](docs/architecture.md) section 6 (**T**); the status line of an ADR it amends |
+| Config key or default | [configuration.md](docs/configuration.md), from `scripts/gen_config_docs.py` (**T**); [examples/](examples/); [operations.md](docs/operations.md) |
+| Endpoint, header or error code | [protocol.md](docs/protocol.md) (**T** for codes); [admin-openapi.yaml](docs/admin-openapi.yaml) for the admin API (**T**); [data-model.md](docs/data-model.md) for `calls.error_code` (**T**) |
+| CLI command, flag or exit code | operations.md; README quickstart and [local.md](docs/deploy/local.md) (**T** for the commands they run) |
+| Ledger schema, migration or reservation state | data-model.md; [ledger-state-machine.md](docs/ledger-state-machine.md); an upgrade note saying whether `spendgate migrate` is needed |
+| Money rule: hold, charge, budget, session, price lookup | Section 7; [how-money-is-protected.md](docs/how-money-is-protected.md) (**T**); ledger-state-machine.md |
+| Threat or control: auth, keys, secrets, logging, limits, network, abuse | [threat-model.md](docs/threat-model.md): row, control, test id (**T** for the ids) |
+| Model or price | The catalog, with its source; [catalog-how-to.md](docs/catalog-how-to.md) when the procedure changes |
+| Catalog format | `schema.json`; [catalog-schema.md](docs/catalog-schema.md); [catalog-example.yaml](docs/catalog-example.yaml) |
+| Provider adapter | [provider-how-to.md](docs/provider-how-to.md); protocol.md; operations.md (credentials, failures); README feature matrix |
+| Image, Compose or perimeter | [deploy/compose/](deploy/compose/); local.md (**T** for its commands); operations.md; threat-model.md |
+| Metric, log field, trace or alert | operations.md |
+| Library mode or SDK helper | [library-mode.md](docs/library-mode.md); README quickstart |
+| Package, import rule or runtime dependency | architecture.md sections 2, 4 and 5 |
+| A guarantee or comparison made to readers | README; [litellm-comparison.md](docs/litellm-comparison.md) |
+| New page under `docs/` | [docs/README.md](docs/README.md) |
+| Gate, workflow or release step | Sections 3 and 6; [releasing.md](docs/releasing.md) |
+| Planned work started, finished or dropped; anything left undone | [ROADMAP.md](ROADMAP.md) and issues, by [issues-and-prs.md](docs/issues-and-prs.md#issues-and-the-roadmap) |
+
+### How to write it
+
+**Changelog entry.** For the person running spendgate, not the reviewer: what happened or is new, what
+happens now, the effect on money, and the issue, ADR or test id. The headings above, in that order (a
+security release may put `Security` first), once per version. Example (0.1.1):
+
+> `X-Spendgate-Budget-Remaining`, `X-Spendgate-Budget-Scope` and the `spendgate_budget_remaining_nano`
+> gauge now consider only the budgets the call's hold took. A budget whose `model_filter` does not match
+> the call's model was reported as the call's tightest budget. Reporting only: holds, refusals and
+> charges were already correct.
+
+**Upgrade note.** One per version, above its first heading: `**Upgrading from X.Y.Z:**`, whether a
+migration is needed, then one bullet per change saying who is affected, what they will see, what to do
+and what stays the same. A pull request adds its bullet under Unreleased. Example (0.6.0):
+
+> **Bootstrap without a terminal.** A `spendgate migrate --bootstrap` run without a terminal on stderr
+> (a Kubernetes Job, CI, a Compose service) whose config declares a key that does not exist yet now
+> exits 2 and creates nothing. Add `--secrets-file PATH` on a volume only the operator reads, or create
+> the keys once from a terminal. Runs that create no key are unchanged (ADR-0032).
+
+**Release notes** are the version's changelog section, word for word. The release pull request opens the
+section with what kind of release it is, who should upgrade, and which public issues are known and not
+fixed. Example (0.5.0):
+
+> A security release. Upgrade every gateway: four advisories are fixed (below), and budget-warning
+> webhooks are delivered again.
+
+**Pull request description.** Example: [#138](https://github.com/jmmfcoutinho/spendgate/pull/138) gives
+the defect and its limits before the fix, says what a reviewer would otherwise have to find out, names
+tests that fail on the old code, reports the one gate failure and why it is not the change's, and
+gives a reason with its "n/a".
+
+### What CI checks here, and what it does not
+
+- `tests/docs/test_change_process.py`: every ADR is in the index, and the changelog is well formed.
+- `scripts/check_pull_request.py`, in the `commit-messages` job: the description has every section of the
+  template filled in and every checklist line ticked or `(n/a: <reason>)`; a change under `src/` adds
+  to the changelog or says on that line why not. Descriptions by Dependabot and the price watch are
+  not checked, and the price watch may change its catalog file without a changelog entry.
+
+Not enforced: that any of it is true, complete or well written; table rows without a **T**; the upgrade
+note; issues and the roadmap; that a review was done. The description is read when the branch is pushed
+or the pull request reopened, not when it is edited afterwards. CI does not run in a security advisory's
+private fork, and a direct push has no description to check.
 
 ## Issues and pull requests
 
@@ -120,7 +192,7 @@ and the image scan run on every PR and weekly on `main`. Releases, security rele
 - Workflow `permissions: {}` by default; each job grants only what it needs (`contents: read`; `id-token: write` only in the release job; `packages: write` only for GHCR push; `contents: write` only in the job that creates the GitHub Release and, with `pull-requests: write`, in the daily price watch's job that pushes `prices/daily-watch` and opens its pull request; `actions: write` only in the price watch's job that dispatches CI on that branch). No `pull_request_target` with untrusted code; no long-lived secrets.
 - Tools pinned by exact version in `uv.lock` (dev tools in the `dev` dependency group); CI installs with `uv sync --frozen`.
 - Base images pinned by digest (`python:3.13-slim@sha256:...`), refreshed by Dependabot; final image is non-root, read-only root filesystem, no shell tools beyond need.
-- Release: PyPI through trusted publishing (OIDC, no token); GHCR image with SBOM and keyless signature (cosign); a GitHub Release whose notes are the tag's CHANGELOG section, created after both publish; built in CI from a tagged commit; tag only after the independent code and security reviews pass.
+- Release: PyPI through trusted publishing (OIDC, no token); GHCR image with SBOM and keyless signature (cosign); a GitHub Release whose notes are the tag's CHANGELOG section, created after both publish; built in CI from a tagged commit; tag only after the independent code and security reviews pass ([releasing.md](docs/releasing.md#before-the-tag) says where they are recorded).
 - Base install stays at <= 6 runtime dependencies; each addition needs an ADR entry naming why and what was considered.
 - Releases are reproducible from the tag: `uv build` and the Dockerfile use pinned inputs only.
 

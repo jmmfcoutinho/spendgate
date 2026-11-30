@@ -4,7 +4,8 @@
 
 ## Rule or target affected
 
-<!-- Money rule, threat-model row or size target this touches. -->
+<!-- Money rule, threat-model row or size target this touches. If it needs the security-focused
+review (CONTRIBUTING.md section 4), say so. -->
 
 ## Tests
 
@@ -20,9 +21,15 @@
 <!-- Link the ADR if public behaviour changed (config format, error codes, endpoints,
 ledger schema, default policy, new runtime dependency, raised size limit). Otherwise "n/a". -->
 
+## Documents
+
+<!-- The rows of the change table (CONTRIBUTING.md section 4) that apply, what you updated, and what
+you checked and found not applicable, with why. -->
+
 ## Checklist
 
-- [ ] Docs updated
+<!-- Tick each line, or end it with "(n/a: why, in a few words)". CI checks this. -->
+
 - [ ] CHANGELOG.md updated
 - [ ] No new runtime dependency (or justified in an ADR)
 - [ ] No secrets, real keys or personal data in the diff

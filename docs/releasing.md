@@ -8,15 +8,46 @@ covers changes and pull requests.
 1. **Release commit.** A pull request that bumps `version` in `pyproject.toml`, runs `uv lock` (the
    lock records the project version) and turns `## [Unreleased]` in `CHANGELOG.md` into
    `## [X.Y.Z] - YYYY-MM-DD` with a fresh empty `## [Unreleased]` above it. Merge it once CI is green.
-2. **Tag, do not draft a release.** Push the tag on the merged commit:
-   `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` (the tag ruleset lets only the maintainer create
-   `v*` tags). Do not create the GitHub Release by hand: the release workflow creates it from the
-   CHANGELOG section once everything is published, and a Release that already exists makes that last
-   step fail.
+2. **Tag, do not draft a release.** Once [before the tag](#before-the-tag) is answered, push the tag
+   on the merged commit: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` (the tag ruleset lets only
+   the maintainer create `v*` tags). Do not create the GitHub Release by hand: the release workflow
+   creates it from the CHANGELOG section once everything is published, and a Release that already
+   exists makes that last step fail.
 3. **Approve the `release` environment** twice in the workflow run: the image job and the PyPI job
    each wait for it. The `check` job first verifies that the tag matches the project version and that
    the CHANGELOG has a non-empty section for it.
-4. **Check** that the version is on PyPI and the image on GHCR, and that the GitHub Release exists.
+4. **Check** what was published, by [after the release](#after-the-release).
+
+### Before the tag
+
+Copy this list into the release pull request and answer every line there, with links. A line that is not
+met is written as not met, and nothing is tagged before the maintainer has read it.
+
+- [ ] **Open work**, read from the tracker now (`gh issue list`, `gh pr list`), never from memory: what
+  is open, and which public issues the release notes name as known and not fixed.
+- [ ] **Security-focused reviews** (CONTRIBUTING section 4): each pull request since the last tag that
+  needs one is listed with a link to its comment, or as missing. `git log --oneline vX.Y.Z..HEAD --
+  src/spendgate deploy Dockerfile` lists the candidates.
+- [ ] **Independent code and security reviews** (CONTRIBUTING section 6) of everything since the last tag,
+  not by the author: linked, as a file in [reviews/](reviews/) or a comment on the release pull request
+  that names the reviewer, the commit and the result. Findings in the scope of
+  [SECURITY.md](../SECURITY.md) are in an advisory, not here.
+- [ ] **Docs sweep:** the change table (CONTRIBUTING section 4) walked over the whole diff since the last
+  tag; versions, counts and "not yet" statements in the pages it names still hold.
+- [ ] **Upgrade note:** one, and every `Changed` and `Security` entry, and every `Fixed` entry that makes
+  something stop working, is either in it or needs nothing from anyone.
+- [ ] **Version:** the number fits what the section contains (SemVer, CONTRIBUTING section 4).
+- [ ] **CI** is green on the merged release commit on `main`.
+
+### After the release
+
+- [ ] **PyPI** has the version, and it installs and starts in a clean environment (`spendgate --version`).
+- [ ] **Images:** `docker buildx imagetools inspect ghcr.io/jmmfcoutinho/spendgate:X.Y.Z`, and the same
+  for `X.Y.Z-full`, each list `linux/amd64` and `linux/arm64`.
+- [ ] **GitHub Release** exists and its text is the changelog section.
+- [ ] **Advisories** that name this version as patched are published, after PyPI has it and not before.
+- [ ] **Roadmap and issues:** finished items are under "Done" with the version; the issues the release
+  fixes are closed.
 
 ## Price updates
 

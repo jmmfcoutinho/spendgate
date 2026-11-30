@@ -38,6 +38,16 @@ Planned work is in [ROADMAP.md](ROADMAP.md).
 - One issue or small group per branch from `main`; the PR uses `.github/pull_request_template.md` and says
   "Closes #N"; merge only with CI green.
 
+## Before opening a pull request
+
+After the security triage, on the final diff (`git diff --stat` against the base):
+
+1. Walk the change table in CONTRIBUTING.md section 4 row by row and update what each matching row names.
+   Write the changelog entry, upgrade note and description by the standards under it.
+2. In the description's "Documents" section, say which rows apply, what you updated, and what you checked and
+   found not applicable, with why. Claim only checks you made.
+3. If the change needs the security-focused review, say so. Never record your own work as reviewed.
+
 ## Security triage (before anything is public)
 
 Do this for every finding, before the first issue, pull request, pushed branch, commit message, changelog
