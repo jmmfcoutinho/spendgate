@@ -56,9 +56,9 @@ import json
 import os
 import re
 import sys
-import urllib.error
+import time
 import urllib.request
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from html.parser import HTMLParser
@@ -66,6 +66,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import Any, NamedTuple
 
+import price_download
 import yaml
 
 from spendgate.core.catalog import parse
@@ -717,7 +718,7 @@ def api_key() -> str:
     return key
 
 
-def fetch(url: str, key: str | None) -> bytes:
+def fetch(url: str, key: str | None, sleep: Callable[[float], None] = time.sleep) -> bytes:
     headers = {"User-Agent": "spendgate-price-importer", "Accept": "application/json"}
     if not url.startswith("https://"):
         raise InputError("only https URLs are fetched")
@@ -725,12 +726,16 @@ def fetch(url: str, key: str | None) -> bytes:
     request = urllib.request.Request(  # noqa: S310 - https only, checked above
         url, headers=headers | ({"X-Goog-Api-Key": key} if key else {})
     )
-    try:
+
+    def read() -> bytes:
         with opener.open(request, timeout=60) as response:
             body: bytes = response.read(MAX_BYTES + 1)
-    except (urllib.error.URLError, TimeoutError) as exc:
-        code = getattr(exc, "code", type(exc).__name__)
-        raise InputError(f"download failed ({code}): {url.split('?', maxsplit=1)[0]}") from None
+            return body
+
+    try:
+        body = price_download.get(read, sleep=sleep)
+    except price_download.DownloadFailed as exc:
+        raise InputError(f"download failed ({exc}): {url.split('?', maxsplit=1)[0]}") from None
     if len(body) > MAX_BYTES:
         raise InputError(f"download too large: {url.split('?', maxsplit=1)[0]}")
     return body

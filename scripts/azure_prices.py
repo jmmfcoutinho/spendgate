@@ -46,17 +46,20 @@ import re
 import sys
 import tempfile
 import textwrap
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections import defaultdict
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
 from email.message import Message
 from pathlib import Path
 from typing import IO, Any
+
+import price_download
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
@@ -846,14 +849,17 @@ def check_page_url(url: str) -> str:
     return url
 
 
-def download(opener: urllib.request.OpenerDirector | None = None) -> list[Mapping[str, Any]]:
+def download(
+    opener: urllib.request.OpenerDirector | None = None,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[Mapping[str, Any]]:
     opener = opener or urllib.request.build_opener(_NoRedirects)
     url: str | None = first_page_url()
     items: list[Mapping[str, Any]] = []
     for _ in range(MAX_PAGES):
         if url is None:
             return items
-        page = _fetch(opener, check_page_url(url))
+        page = _fetch(opener, check_page_url(url), sleep)
         items += load_items(page)
         if len(items) > MAX_ITEMS:
             raise ImportFailure(f"more than {MAX_ITEMS} items; refusing the price list")
@@ -862,13 +868,20 @@ def download(opener: urllib.request.OpenerDirector | None = None) -> list[Mappin
     raise ImportFailure(f"more than {MAX_PAGES} pages; refusing the price list")
 
 
-def _fetch(opener: urllib.request.OpenerDirector, url: str) -> bytes:
+def _fetch(
+    opener: urllib.request.OpenerDirector, url: str, sleep: Callable[[float], None]
+) -> bytes:
     request = urllib.request.Request(url, headers={"User-Agent": "spendgate-price-import"})  # noqa: S310
-    try:
+
+    def read() -> bytes:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as resp:
             body: bytes = resp.read(MAX_PAGE_BYTES + 1)
-    except OSError as exc:
-        raise ImportFailure(f"cannot download a price-list page ({type(exc).__name__})") from None
+            return body
+
+    try:
+        body = price_download.get(read, sleep=sleep)
+    except price_download.DownloadFailed as exc:
+        raise ImportFailure(f"cannot download a price-list page ({exc})") from None
     if len(body) > MAX_PAGE_BYTES:
         raise ImportFailure(f"a price-list page is larger than {MAX_PAGE_BYTES} bytes")
     return body
