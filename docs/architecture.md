@@ -1,6 +1,6 @@
 # spendgate architecture
 
-Status: current (first written 2026-11-13). Decisions: [decisions.md](./decisions.md). ADRs: [adr/](adr/).
+Status: current (first written 2026-11-13). Decisions: [decisions.md](./decisions.md). ADRs: [section 6](#6-decisions).
 
 ## 1. Components
 
@@ -177,6 +177,8 @@ Starlette, uvicorn, httpx, Pydantic, PyYAML. One slot stays free. Postgres (`psy
 
 ## 6. Decisions
 
+Every ADR in [adr/](adr/), by number. 0020, 0023 and 0024 were not used.
+
 - [ADR-0001](adr/0001-ports-and-adapters.md): ports and adapters.
 - [ADR-0002](adr/0002-starlette-over-fastapi.md): Starlette over FastAPI.
 - [ADR-0003](adr/0003-fail-closed.md): fail closed.
@@ -198,11 +200,16 @@ Starlette, uvicorn, httpx, Pydantic, PyYAML. One slot stays free. Postgres (`psy
 - [ADR-0019](adr/0019-otel-extra.md): ledger health metrics and the optional OpenTelemetry extra (`otel`).
 - [ADR-0021](adr/0021-short-throttle-cooldown.md): short jittered throttle cooldown and a bounded wait for a cooling deployment.
 - [ADR-0022](adr/0022-stable-error-codes.md): `calls.error_code` holds stable, documented codes.
+- [ADR-0025](adr/0025-hold-and-usage-hardening.md): holds cover what the provider can bill, and usage is trusted only when complete.
 - [ADR-0026](adr/0026-elevenlabs-language-code.md): ElevenLabs speech accepts a validated ISO 639-1 `language_code`.
 - [ADR-0027](adr/0027-admin-network.md): the admin API on its own Compose network, which only the operator service joins.
 - [ADR-0028](adr/0028-price-coverage-and-regional-prices.md): price coverage, Region-scoped catalog entries (`regions`), one price per route, and how the catalog stays current.
 - [ADR-0029](adr/0029-audio-duration-is-counted.md): audio duration is counted from the packets a decoder decodes, never read from the container header; a size floor backs the count.
+- [ADR-0030](adr/0030-session-budgets-only-narrow.md): a session's own budget only narrows the shared ones, `keys:write` alone cannot hand out spend room, and a key kill switch survives rotation.
+- [ADR-0031](adr/0031-transcription-output-ceiling.md): a token-billed transcription holds the model's output limit.
 - [ADR-0032](adr/0032-bootstrap-secrets-file.md): `migrate --bootstrap` prints key secrets only to a terminal; unattended runs write them to a new 0600 `--secrets-file` or refuse before creating a key.
 - [ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md): a model is sent only to endpoints of its catalog mode, and a provider 403 or 404 opens the shared circuit breaker only when its code says our key or deployment is wrong.
+- [ADR-0034](adr/0034-vertex-unlisted-region.md): a Vertex AI deployment is never priced by a region-less entry; a Region no entry lists is refused.
+- [ADR-0035](adr/0035-azure-entra-from-config.md): `credential: entra` signs the Azure adapters in with the host's Entra identity.
 - [ADR-0036](adr/0036-otel-inbound-trace-context.md): a caller's `traceparent` is continued only when `observability.otel.trust_inbound_context` is on (off by default).
 - [ADR-0037](adr/0037-cost-after-a-sweep.md): the cost of a call whose hold was swept is the charge the ledger kept; no cost-basis header.
