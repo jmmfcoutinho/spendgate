@@ -80,6 +80,12 @@ does.
 
 ### Fixed
 
+- A call that finished after a sweeper had charged its hold (its gateway lost the ledger for longer
+  than the lease, for example) reported its usage cost in `X-Spendgate-Cost` and in a stream's cost
+  comment, while the ledger kept the larger swept hold; a call that would have been free reported
+  zero. The header, the comment, library mode's reply, the `call` log line and
+  `spendgate_spend_nano_total` now report the charge the ledger kept. What is booked has not changed
+  (#124, pen test SG-PT-06, M-04).
 - Azure OpenAI could not use Entra ID from the config file, and Azure Speech ignored its bearer
   `credential` (#141, pen test SG-PT-16). `azure_openai` with `auth: bearer_token` and no
   credential was refused at load, and with one the value was sent as a static token, so `serve`

@@ -95,17 +95,20 @@ class Decision:
 
 @dataclass(frozen=True, slots=True)
 class Closed:
-    """The result of closing a request: the decision, whether the ledger took it, what is left."""
+    """The result of closing a request: the decision, what the ledger booked, what is left."""
 
     decision: Decision
-    booked: bool  # False: the ledger could not be reached; the sweeper charges the hold
+    # What the ledger holds as this request's charge: not always `decision.charge`, as a hold the
+    # sweeper already charged stays charged (M-04). None: the ledger could not be reached; the
+    # sweeper charges the hold.
+    cost: Money | None
     remaining: tuple[Money, str] | None = None  # tightest budget room and its scope path
 
     @property
     def charged(self) -> bool:
-        """The call is charged: a settle, not a release, was decided. Booked or not: when the
-        ledger did not take it, the sweeper charges the full hold."""
-        return not self.decision.release
+        """The call is charged: a settle was decided (booked or not: when the ledger did not take
+        it, the sweeper charges the full hold), or the hold was swept before its release."""
+        return not self.decision.release or (self.cost is not None and self.cost.nano > 0)
 
 
 def ledger_usage(usage: Usage) -> LedgerUsage:

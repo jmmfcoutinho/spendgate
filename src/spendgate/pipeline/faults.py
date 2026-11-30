@@ -34,7 +34,9 @@ class InternalEvent:
 
     request_id: str
     fault: Fault
-    charged: bool = False  # the call was decided charged (settled, not released); else unknown
+    charged: bool = (
+        False  # the call is charged (settled, or swept before its release); else unknown
+    )
 
 
 def fault_of(where: str, exc: BaseException) -> Fault:
