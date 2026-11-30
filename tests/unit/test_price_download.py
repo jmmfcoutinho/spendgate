@@ -59,7 +59,7 @@ def test_a_passing_failure_is_tried_again(failure: Exception) -> None:
 
 
 def test_a_failure_that_stays_fails_after_four_attempts_and_names_the_status() -> None:
-    reader = Reader(*(answer(503) for _ in range(9)))
+    reader = Reader(*(answer(503) for _ in range(4)))
     with pytest.raises(price_download.DownloadFailed, match=r"^HTTP 503$"):
         reader.get()
     assert (reader.calls, reader.waits) == (4, [2.0, 4.0, 8.0])
