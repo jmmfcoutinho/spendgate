@@ -211,6 +211,9 @@ class Settlement:
     review_flagged: tuple[str, ...] = ()  # budgets that a breach overrun just flagged
     alerts: tuple[BudgetAlert, ...] = ()  # cap crossings and blocks this settlement made
     rooms: tuple[BudgetRoom, ...] = ()  # each enabled budget it booked; empty when not applied
+    # The request's whole charge in the ledger after this call, whoever booked it: after a sweep
+    # the swept hold plus any overrun, whatever was asked for. None: not terminal, nothing booked.
+    total_nano: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
