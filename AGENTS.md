@@ -59,7 +59,8 @@ line, comment or alert dismissal that mentions it.
    a "hardening" label, needing an admin key or an unusual configuration does not make it public.
 3. **Ship the fix privately.** Build and gate it locally and hand it to the maintainer, who ships it through
    the advisory's private fork (`docs/releasing.md`). Nothing about it is public before the maintainer
-   merges it from the advisory page, and nothing is added between that merge and the advisory's publication.
+   merges it from the advisory page, and nothing is added between that merge and the advisory's publication
+   beyond what `docs/releasing.md` allows.
 4. **Out of scope:** say why in the draft, then continue as an ordinary issue.
 5. **Found while working on something public** (a test, a review, another fix): stop, keep it out of
    that branch, and go to step 1. Work that is in scope or undecided is committed only in a separate clone

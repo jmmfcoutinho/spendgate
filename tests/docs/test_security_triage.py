@@ -33,6 +33,7 @@ def test_nothing_is_public_before_the_merge_from_the_advisory_page() -> None:
     triage = _flat("AGENTS.md").partition("## Security triage")[2]
     merge = "Nothing about it is public before the maintainer merges it from the advisory page"
     assert f"{merge}, and nothing is added between that merge and the advisory's" in triage
+    assert "publication beyond what `docs/releasing.md` allows" in triage
     listed = _flat("docs/releasing.md")
     assert "Public items only: until its advisory is published, what is in the" in listed
     release = listed.partition("## Security release")[2]
