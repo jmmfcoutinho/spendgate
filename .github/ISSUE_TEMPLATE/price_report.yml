@@ -40,3 +40,10 @@ body:
         - Model retired or retiring (deprecation date)
     validations:
       required: true
+  - type: checkboxes
+    id: triage
+    attributes:
+      label: Security check
+      options:
+        - label: I compared this with the scope in SECURITY.md. It is not a security problem (if unsure, report it privately instead).
+          required: true

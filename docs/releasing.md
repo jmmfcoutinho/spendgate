@@ -7,16 +7,55 @@ covers changes and pull requests.
 
 1. **Release commit.** A pull request that bumps `version` in `pyproject.toml`, runs `uv lock` (the
    lock records the project version) and turns `## [Unreleased]` in `CHANGELOG.md` into
-   `## [X.Y.Z] - YYYY-MM-DD` with a fresh empty `## [Unreleased]` above it. Merge it once CI is green.
-2. **Tag, do not draft a release.** Push the tag on the merged commit:
-   `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` (the tag ruleset lets only the maintainer create
-   `v*` tags). Do not create the GitHub Release by hand: the release workflow creates it from the
-   CHANGELOG section once everything is published, and a Release that already exists makes that last
-   step fail.
+   `## [X.Y.Z] - YYYY-MM-DD` with a fresh empty `## [Unreleased]` above it. It also adds the `Changed`
+   lines of [price updates](#price-updates). Merge it once CI is green.
+2. **Tag, do not draft a release.** Once [before the tag](#before-the-tag) is answered, push the tag
+   on the merged commit: `git tag vX.Y.Z <sha> && git push origin vX.Y.Z` (the tag ruleset lets only
+   the maintainer create `v*` tags). Do not create the GitHub Release by hand: the release workflow
+   creates it from the CHANGELOG section once everything is published, and a Release that already
+   exists makes that last step fail.
 3. **Approve the `release` environment** twice in the workflow run: the image job and the PyPI job
    each wait for it. The `check` job first verifies that the tag matches the project version and that
    the CHANGELOG has a non-empty section for it.
-4. **Check** that the version is on PyPI and the image on GHCR, and that the GitHub Release exists.
+4. **Check** what was published, by [after the release](#after-the-release).
+
+### Before the tag
+
+Copy this list into the release pull request and answer every line there, with links (a security release
+keeps it [private](#security-release)). A line that is not met is written as not met, and nothing is tagged
+before the maintainer has read it. Public items only: until its advisory is published, what is in the
+scope of [SECURITY.md](../SECURITY.md) is not listed, counted or hinted at here.
+
+- [ ] **Open work**, read from the tracker now (`gh issue list`, `gh pr list`), never from memory: what
+  is open, and which public issues the release notes name as known and not fixed.
+- [ ] **Reviews** (CONTRIBUTING sections 4 and 6), one row per pull request since the last tag that needs
+  a security-focused review or that the maintainer is told first, from `git log --oneline vX.Y.Z..HEAD`.
+  Every cell is a link, "not needed" or "missing"; a release review is a comment on the release pull
+  request or a file in [reviews/](reviews/).
+
+  | Change | Review, not by its author | Maintainer's answer (reviewed, delegated) |
+  |---|---|---|
+  | #N | security-focused review | |
+  | everything since the last tag | code review; security review | |
+
+- [ ] **Price watch:** each of its pull requests since the last tag has its `Changed` line.
+- [ ] **Docs sweep:** the change table (CONTRIBUTING section 4) walked over the whole diff since the last
+  tag; versions, counts and "not yet" statements in the pages it names still hold.
+- [ ] **Upgrade note:** one, and every `Changed` and `Security` entry, and every `Fixed` entry that makes
+  something stop working, is either in it or needs nothing from anyone.
+- [ ] **Version:** the number fits what the section contains (SemVer, CONTRIBUTING section 4).
+- [ ] **CI** is green on the merged release commit on `main`.
+
+### After the release
+
+- [ ] **PyPI** has the version, and it installs and starts in a clean environment (`spendgate --version`).
+- [ ] **Images:** `docker buildx imagetools inspect ghcr.io/jmmfcoutinho/spendgate:X.Y.Z`, and the same
+  for `X.Y.Z-full`, each list `linux/amd64` and `linux/arm64`, and the signature of each verifies
+  ([local.md](deploy/local.md#container-image)).
+- [ ] **GitHub Release** exists and its text is the changelog section.
+- [ ] **Advisories** that name this version as patched are published, once PyPI has it.
+- [ ] **Roadmap and issues:** finished items are under "Done" with the version; the issues the release
+  fixes are closed.
 
 ## Price updates
 
@@ -36,8 +75,20 @@ pull request from `prices/daily-watch`, authored by `github-actions[bot]`.
 
 ## Security release
 
-A fix for a vulnerability (see [SECURITY.md](../SECURITY.md)) never appears in a public issue, pull
-request, branch or commit message before the advisory is published.
+Nothing about a vulnerability (see [SECURITY.md](../SECURITY.md)) is public before the maintainer merges
+its fix from the advisory page (step 4): no issue, pull request, branch, commit message or comment. The
+merge makes the fix, its commit messages and its changelog section public. From there until the advisory
+is published (step 6), nothing is added to them beyond the tag and the release made from it. If CI on
+`main` fails, the correction goes through the advisory page again, or is a commit that says only what CI
+reported; the maintainer decides. Be ready to tag and approve at once: until step 6 the fix is public and
+the advisory is not.
+
+The answers to [before the tag](#before-the-tag) and the review record are kept in a private file of the
+maintainer's, with the evidence, and never only in the temporary fork: "Publishing a security advisory deletes
+the temporary private fork" ([GitHub's documentation][publish], read 2026-11-30). Whether the advisory's
+own comments outlast publication is not documented there, so do not rely on them.
+
+[publish]: https://docs.github.com/en/code-security/security-advisories/working-with-repository-security-advisories/publishing-a-repository-security-advisory
 
 1. **Draft the advisory** on the Security tab (New draft security advisory): title, summary, details,
    proof of concept, impact, affected and patched versions, CVSS and CWEs. Check every statement

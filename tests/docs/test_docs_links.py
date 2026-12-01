@@ -9,6 +9,8 @@ REPO = Path(__file__).resolve().parents[2]
 PAGES = [
     REPO / "README.md",
     REPO / "ROADMAP.md",
+    REPO / "AGENTS.md",
+    REPO / "CONTRIBUTING.md",
     *(
         REPO / "docs" / name
         for name in (
@@ -17,7 +19,10 @@ PAGES = [
             "configuration.md",
             "catalog-how-to.md",
             "provider-how-to.md",
+            "architecture.md",
+            "issues-and-prs.md",
             "operations.md",
+            "releasing.md",
             "litellm-comparison.md",
         )
     ),
