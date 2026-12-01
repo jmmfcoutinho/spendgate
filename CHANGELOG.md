@@ -6,8 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading from 0.6.0:** no migration and no config change is needed. With Entra ID, set
-`AZURE_TOKEN_CREDENTIALS` (see Changed): until then `check-config` and `serve` print a warning.
+## [0.6.1] - 2026-12-01
+
+A patch release: it fixes a regression of 0.6.0 for Azure with Entra ID. Known issues that are not
+fixed here: #125, #126, #147 and #155.
+
+**Upgrading from 0.6.0:** no migration and no config change is needed. Three things can be noticed:
+
+- With Entra ID, set `AZURE_TOKEN_CREDENTIALS` to the one kind of credential the host uses (see
+  Changed): until then `check-config` and `serve` print a warning.
+- If you read `X-Spendgate-Cost` as the usage cost, it can now be higher after a sweep, and an error
+  reply can carry a cost above zero (see Fixed, #124).
+- To change the cloud identity of a running gateway on purpose (another service account, another AWS
+  source), restart it: except with Entra ID, the identity first used is kept (ADR-0038).
 
 ### Changed
 
