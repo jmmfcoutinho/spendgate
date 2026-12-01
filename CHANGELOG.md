@@ -881,6 +881,9 @@ else on 0.6.0 when convenient. Known issues that are not fixed here: #125, #126,
   sentence of SECURITY.md (an alert webhook or OTLP export you configure does send data) and stale
   versions and counts. Three tests hold commands quoted in the guides, quoted metrics and two
   admin responses to the code.
+- The Docker tests used fixed names: two checkouts running them at once could remove each other's
+  containers and test each other's image. Each run now has its own. Tests only; the package and the
+  documented commands are unchanged.
 
 ## [0.6.0] - 2026-11-30
 
