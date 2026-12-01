@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A call that was still running when a sweeper charged its hold reported its usage cost in
+  `X-Spendgate-Cost` and in a stream's cost comment, while the ledger kept the larger swept hold; a
+  call that would have been free reported zero. When the ledger answers the close, the header, the
+  comment, library mode's reply, the `call` log line and `spendgate_spend_nano_total` now report the
+  charge the ledger kept, `charged` on a `spendgate.internal` line is `true` for a hold swept before
+  its release, and `SettledEvent.released` and the settle span's `spendgate.released` are `False` for
+  it. When the ledger does not answer, there is still no header and no comment, and the log line and
+  the metric still carry what the gateway decided to charge. What is booked has not changed.
+  **If you read the header as the usage cost** (to bill usage through, for example), it can now be
+  higher after a sweep, and an error reply (a 4xx or 429) can carry a cost above zero: use
+  `usage_cost_nano` in `GET /admin/v1/calls/{request_id}` (null when no usage was reported), or
+  `spendgate usage --basis usage`; both need an admin key with `usage:read` (#124, pen test
+  SG-PT-06, M-04, ADR-0037).
+
 ## [0.6.0] - 2026-11-30
 
 A hardening release with fixes from the penetration test of 0.4.0. Several defaults get stricter.

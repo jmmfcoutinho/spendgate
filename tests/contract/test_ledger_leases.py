@@ -2,8 +2,11 @@
 
 import asyncio
 
+import pytest
+
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome, ReservationState, charge
+from spendgate.ledger.port import Settlement
 from tests.contract.rig import LEASE_MS, SECOND, T0, E, Rig, attempt
 from tests.contract.test_ledger import assert_i1, figures, spend
 
@@ -257,3 +260,73 @@ def test_late_settle_with_attempts_rewrites_the_sweeper_row_as_the_consuming_att
         (2, Outcome.OK, E("1.50"), "sweeper"),
     ]
     assert figures(rig.totals(w)) == (E("1.50"), 0, E("0.50"), 0)
+
+
+# --- what a closing call reports as the request's charge (issue 124) -------------------------
+
+
+def _booked(rig: Rig, rid: str) -> int | None:
+    row = rig.run(rig.ledger.get_reservation(rid))
+    assert row is not None
+    return row.charged_nano
+
+
+@pytest.mark.parametrize(("usage", "kept"), [("0.40", "1"), ("1", "1"), ("1.80", "1.80")])
+def test_m04_a_late_settle_reports_the_charge_the_ledger_kept(
+    rig: Rig, usage: str, kept: str
+) -> None:
+    """The swept hold, or the usage when it is larger: never the smaller usage."""
+    w = rig.world("10")
+    rig.hold_ok(w, "A", "1")
+    rig.sweep(T0 + 60_100)
+    late = rig.settle("A", usage, T0 + 61 * SECOND, usage=usage)
+    assert late.late and late.total_nano == E(kept) == _booked(rig, "A")
+
+
+def test_m04_a_repeated_late_settle_reports_what_the_first_one_kept(rig: Rig) -> None:
+    """The reply to the first late settle was lost: the retry reports the same charge."""
+    w = rig.world("10")
+    rig.hold_ok(w, "A", "1")
+    rig.sweep(T0 + 60_100)
+    rig.settle("A", "1.80", T0 + 61 * SECOND, usage="1.80")
+    again = rig.settle("A", "0.40", T0 + 62 * SECOND, usage="0.40")
+    assert (again.applied, again.total_nano) == (False, E("1.80"))
+
+
+def test_m04_concurrent_late_settles_both_report_what_the_ledger_kept(rig: Rig) -> None:
+    """Whichever wins, the loser reports the winner's charge, not its own."""
+    w = rig.world("1000")
+    for n in range(10):
+        rid, now = f"late-{n}", T0 + 61 * SECOND
+        rig.hold_ok(w, rid, "1")
+        rig.sweep(now)
+
+        async def both(rid: str = rid, now: int = now) -> tuple[Settlement, Settlement]:
+            one, two = ((attempt(1, Outcome.OK, E(a), now),) for a in ("1.80", "2.50"))
+            return await asyncio.gather(
+                rig.ledger.settle(rid, E("1.80"), one, now),
+                rig.ledger.settle(rid, E("2.50"), two, now),
+            )
+
+        first, second = rig.run(both())
+        assert {first.applied, second.applied} == {True, False}
+        assert first.total_nano == second.total_nano == _booked(rig, rid)
+
+
+def test_a_settle_reports_its_charge_and_a_repeat_reports_the_first_one(rig: Rig) -> None:
+    w = rig.world("10")
+    rig.hold_ok(w, "A", "1")
+    assert rig.settle("A", "0.40").total_nano == E("0.40")
+    again = rig.settle("A", "0.70")
+    assert (again.applied, again.total_nano) == (False, E("0.40"))
+
+
+def test_a_release_reports_zero_and_one_after_a_sweep_reports_the_charged_hold(rig: Rig) -> None:
+    w = rig.world("10")
+    rig.hold_ok(w, "freed", "1")
+    assert rig.release("freed").total_nano == 0
+    rig.hold_ok(w, "swept", "1")
+    rig.sweep(T0 + 60_100)
+    late = rig.release("swept", T0 + 61 * SECOND)
+    assert (late.applied, late.state) == (False, ReservationState.EXPIRED)
+    assert late.total_nano == E("1") == _booked(rig, "swept")

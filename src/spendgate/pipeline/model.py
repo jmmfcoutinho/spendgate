@@ -142,11 +142,13 @@ class SettledEvent:
     model: str
     deployment: str
     outcome: Outcome
-    charged: Money
+    charged: Money  # what the ledger kept; the gateway's decision if it did not answer
     hold: Money
     usage: Usage | None
     latency_ms: int
-    released: bool  # True: the hold was given back (every attempt was not_processed)
+    # True: a release was decided (every attempt was not_processed) and no sweeper had charged the
+    # hold before it, as far as the ledger answered.
+    released: bool
     remaining: Money | None = None  # room left in the tightest budget after this settlement
     scope_path: str | None = None
     review_required: bool = False  # C-22: absurd reported usage, booked in full and flagged

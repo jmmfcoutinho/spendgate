@@ -11,7 +11,7 @@ that did not answer) falls back to a lock-free read.
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spendgate.config import Settings
 from spendgate.core.limits import Admit, LimitStore
@@ -80,14 +80,22 @@ class Closer:
             done = await self._book(call.id, decision)
             span.set("spendgate.outcome", decision.outcome.value)
             span.set("spendgate.deployment", decision.deployment)
-            span.set("spendgate.released", decision.release)
+            closed = Closed(decision, self._cost(done))
+            span.set("spendgate.released", not closed.charged)
             span.set("spendgate.booked", done is not None)
         if done is None:
             self._unsettled[call.id] = (decision, self._now())
         await self._finish_limits(call, book, decision)
         left = await self.left_after(call.principal.scope_id, done, book.budget_ids)
-        self._settled(call, book, decision, left, ttft_ms)
-        return Closed(decision, done is not None, left)
+        closed = replace(closed, remaining=left)
+        self._settled(call, book, closed, ttft_ms)
+        return closed
+
+    def _cost(self, done: Settlement | None) -> Money | None:
+        """The request's charge as the ledger has it, the sweeper's included; None: not known."""
+        if done is None or done.total_nano is None:
+            return None
+        return Money(done.total_nano, self._settings.ledger_currency)
 
     async def release_unsent(self, request_id: str, book: Book) -> None:
         """Best-effort free end of a hold that may exist though nothing was sent (NF-03).
@@ -159,11 +167,10 @@ class Closer:
         self,
         call: Call,
         book: Book,
-        decision: Decision,
-        left: tuple[Money, str] | None,
+        closed: Closed,
         ttft_ms: int | None,
     ) -> None:
-        now = self._now()
+        now, decision, left = self._now(), closed.decision, closed.remaining
         cached = self._chains.get(call.principal.scope_id)  # just refreshed by `remaining`
         chain = cached[1] if cached else None
         event = SettledEvent(
@@ -174,11 +181,11 @@ class Closer:
             call.prepared.route.catalog_id,
             decision.deployment,
             decision.outcome,
-            decision.charge,
+            decision.charge if closed.cost is None else closed.cost,
             book.pricing.worst,
             book.usage,
             max(now - call.started, 0),
-            decision.release,
+            not closed.charged,
             left[0] if left else None,
             chain[0][1] if chain else None,
             any(a.review_required for a in decision.attempts),

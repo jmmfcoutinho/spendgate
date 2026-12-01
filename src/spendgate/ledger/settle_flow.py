@@ -24,6 +24,7 @@ from spendgate.ledger.common import (
     call_params,
     i,
     lock_budget,
+    oi,
     period_state,
     s,
 )
@@ -59,10 +60,10 @@ def settle_flow(
         *_item_reads(request_id),
     )
     if not settled:
-        state = yield from _state_of(request_id)
-        if state is ReservationState.EXPIRED:
+        kept = yield from _kept(request_id)
+        if kept.state is ReservationState.EXPIRED:
             return (yield from _late_settle(request_id, charge, attempts, now))
-        return Settlement(False, state)
+        return kept
     locked = _locked_items(reads)
     held = max((lk.held for lk in locked), default=0)
     over = max(0, charge - held)
@@ -78,6 +79,7 @@ def settle_flow(
         review_flagged=_blocked(alerts),
         alerts=tuple(alerts),
         rooms=rooms,
+        total_nano=charge,
     )
 
 
@@ -198,11 +200,13 @@ def _locked(item: Row) -> Flow[Budget]:
     return budget
 
 
-def _state_of(request_id: str) -> Flow[ReservationState]:
+def _kept(request_id: str) -> Flow[Settlement]:
+    """Not applied: an earlier transition stands. Its state and the charge it booked."""
     rows = yield q(sql.RES_GET, id=request_id)
     if not rows:
         raise NotFoundError(f"reservation {request_id} does not exist")
-    return ReservationState(s(rows[0], "state"))
+    state = ReservationState(s(rows[0], "state"))
+    return Settlement(False, state, total_nano=oi(rows[0], "charged_nano"))
 
 
 def _breach(budget: Budget, start: int, used: int, added: int, now: int) -> Flow[list[BudgetAlert]]:
@@ -251,7 +255,7 @@ def _late_settle(
     over = max(0, charge - held)
     swept = yield q(sql.CALL_SWEEPER_ROW, id=request_id)
     if not swept:
-        return Settlement(False, ReservationState.EXPIRED)
+        return (yield from _kept(request_id))
     used = _consuming(attempts)
     updated = yield q(
         sql.CALL_LATE,
@@ -259,8 +263,8 @@ def _late_settle(
         old_attempt=i(swept[0], "attempt"),
         **attempt_params(used, charged=max(held, charge), overrun=over),
     )
-    if not updated:  # another late settle won the race
-        return Settlement(False, ReservationState.EXPIRED)
+    if not updated:  # another late settle won the race: report what it booked
+        return (yield from _kept(request_id))
     yield q(sql.RES_LATE, id=request_id, charged=max(held, charge))
     alerts = yield from _book_late(request_id, items if over else [], over, now)
     yield from _other_calls(request_id, attempts, used, held)
@@ -272,6 +276,7 @@ def _late_settle(
         late=True,
         review_flagged=_blocked(alerts),
         alerts=tuple(alerts),
+        total_nano=max(held, charge),
     )
 
 
@@ -325,7 +330,7 @@ def release_flow(
         *_item_reads(request_id),
     )
     if not released:
-        return Settlement(False, (yield from _state_of(request_id)))
+        return (yield from _kept(request_id))  # swept: the hold was charged, not given back
     res = released[0]
     locked = _locked_items(reads)
     writes = [
@@ -337,7 +342,8 @@ def release_flow(
     held = max((lk.held for lk in locked), default=0)
     writes += _call_stmts(res, request_id, attempts, held, 0)
     yield from sql.finish(*writes)
-    return Settlement(True, ReservationState.RELEASED, rooms=_rooms(locked, now, spent=0))
+    rooms = _rooms(locked, now, spent=0)
+    return Settlement(True, ReservationState.RELEASED, rooms=rooms, total_nano=0)
 
 
 def expire_flow(request_id: str, now: int) -> Flow[bool]:

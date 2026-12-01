@@ -17,7 +17,7 @@ def finished_reply(call: Call, result: Answered | Failed | None, closed: Closed)
     if result is None:  # unreachable: a cancel re-raises before this point
         result = Failed(INTERNAL, 500)
     # The cost header states what the ledger booked; if it took nothing, there is no number.
-    charged = closed.decision.charge if closed.booked else None
+    charged = closed.cost
     if isinstance(result, Failed):
         return replies.error_reply(
             result.refusal,

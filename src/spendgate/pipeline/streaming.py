@@ -35,6 +35,7 @@ from spendgate.core.catalog import Catalog
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.estimate import RequestKind
 from spendgate.core.failures import AttemptError, CallErrorCode, StopReason
+from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
 from spendgate.pipeline import replies
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
@@ -243,8 +244,8 @@ class StreamBody:
             await self._break(cut_code(exc), _CUT_MESSAGE)
             return
         closed = await self._settle(None, None)
-        if closed.booked:  # else the sweeper charges it and there is no number to show
-            self._out.append(self._comment(closed))
+        if closed.cost is not None:  # else the ledger did not answer: there is no number to show
+            self._out.append(self._comment(closed, closed.cost))
         self._finish()
 
     def _emit(self, out: bytes) -> None:
@@ -260,8 +261,8 @@ class StreamBody:
             self._tail = b""
         self._ended = True
 
-    def _comment(self, closed: Closed) -> bytes:
-        parts = [f"request_id={self._id}", f"cost={closed.decision.charge.format()}"]
+    def _comment(self, closed: Closed, cost: Money) -> bytes:
+        parts = [f"request_id={self._id}", f"cost={cost.format()}"]
         if closed.remaining is not None:
             parts += [f"remaining={closed.remaining[0].format()}", f"scope={closed.remaining[1]}"]
         return f": spendgate {' '.join(parts)}\n\n".encode()
