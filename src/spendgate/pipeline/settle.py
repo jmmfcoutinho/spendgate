@@ -99,15 +99,16 @@ class Closed:
 
     decision: Decision
     # What the ledger holds as this request's charge: not always `decision.charge`, as a hold the
-    # sweeper already charged stays charged (M-04). None: the ledger could not be reached; the
-    # sweeper charges the hold.
+    # sweeper already charged stays charged (M-04). None: the ledger did not answer, so it is not
+    # known here: it may have booked the close, the heartbeat may still book it, or the sweeper
+    # charges the hold.
     cost: Money | None
     remaining: tuple[Money, str] | None = None  # tightest budget room and its scope path
 
     @property
     def charged(self) -> bool:
-        """The call is charged: a settle was decided (booked or not: when the ledger did not take
-        it, the sweeper charges the full hold), or the hold was swept before its release."""
+        """The call is charged: a settle was decided (the ledger's answer or not: one way or
+        another it is booked or the hold is charged), or the hold was swept before its release."""
         return not self.decision.release or (self.cost is not None and self.cost.nano > 0)
 
 

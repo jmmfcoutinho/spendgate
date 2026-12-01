@@ -244,7 +244,7 @@ class StreamBody:
             await self._break(cut_code(exc), _CUT_MESSAGE)
             return
         closed = await self._settle(None, None)
-        if closed.cost is not None:  # else the sweeper charges it and there is no number to show
+        if closed.cost is not None:  # else the ledger did not answer: there is no number to show
             self._out.append(self._comment(closed, closed.cost))
         self._finish()
 

@@ -614,7 +614,7 @@ path (`unknown` if it could not be read). Names:
 | Metric | Meaning |
 |---|---|
 | `spendgate_requests_total{outcome,model}` | Requests by outcome |
-| `spendgate_spend_nano_total{model,scope}` | Settled spend in nano-units of the ledger currency |
+| `spendgate_spend_nano_total{model,scope}` | Settled spend in nano-units of the ledger currency: the charge the ledger kept, or what the gateway decided when the ledger did not answer the close |
 | `spendgate_budget_remaining_nano{scope}` | Remaining budget |
 | `spendgate_holds_in_flight` | Pending holds right now |
 | `spendgate_overruns_total{scope}` | Settlements above the hold (alert on any increase) |
@@ -734,7 +734,7 @@ turns away writes one `spendgate.internal` event at level `ERROR`:
 | `where` | Which catch-all caught it (table below) |
 | `error_class` | The exception's class name, e.g. `KeyError` |
 | `frames` | The innermost 20 frames as `module:function:line`, outermost first, joined by ` > ` |
-| `charged` | `true` when the call is charged (settled, not released) although it hit the bug |
+| `charged` | `true` when the call is charged although it hit the bug: settled, or its hold was swept before it could be released |
 
 | `where` | What the client sees | Money |
 |---|---|---|
@@ -753,8 +753,10 @@ turns away writes one `spendgate.internal` event at level `ERROR`:
 
 The exception's message, local variables and source lines are never logged: a message can quote a
 body or a secret. With `charged: true` the client got an error for a call it was charged for; the
-`call` line with the same `request_id` carries the cost (when the ledger could not book the close,
-the sweeper charges the hold later). `false` means released, refused or not known. In library mode
+`call` line with the same `request_id` carries the cost (when the ledger did not answer the close,
+it carries what the gateway decided: the heartbeat retries that close, or the sweeper charges the
+hold, and neither writes a second `call` line). `false` means released (and the hold not swept before that),
+refused or not known. In library mode
 the same facts (never the message) go to the `spendgate.local` logger at level `ERROR`. Alert on
 any `spendgate.internal` line and report it as a bug, except `where: pipeline.watch` with a ledger
 error class (such as `LedgerUnavailable` or `TimeoutError`): that is the ledger failing a read, so

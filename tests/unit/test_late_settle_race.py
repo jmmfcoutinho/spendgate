@@ -1,4 +1,8 @@
-"""The late settle that loses a race, step by step: a Postgres interleaving no test can force."""
+"""The late settle that loses a race, step by step and without a server.
+
+On Postgres the same interleaving needs a second connection that holds the row locks and commits
+while this settle waits for them; SQLite serialises writers, so it cannot happen there.
+"""
 
 from spendgate.core.outcomes import Outcome, ReservationState
 from spendgate.ledger import sql
