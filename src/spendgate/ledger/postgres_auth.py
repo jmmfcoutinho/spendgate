@@ -6,6 +6,10 @@ needed only to log in, so one token serves every connection opened until shortly
 expires. Getting one blocks (a signature over credentials the AWS chain may first fetch, or an
 HTTP call to Entra or Google), so it runs in a worker thread, one fetch at a time.
 
+The identity libraries keep caches of their own, so after a failed login asking the same client
+again could return the rejected token. The next fetch makes the client anew (ADR-0038), at most
+once per `REPLACE_SECONDS`: a failed connect is mostly the database, not the token.
+
 Each identity library is an optional extra, imported only when its kind is configured: `rds_iam`
 uses botocore (the `bedrock` extra), `entra` azure-identity (`azure`), `cloudsql_iam` google-auth
 (`google`); `db_tokens` refuses a kind whose extra is missing. A failure is `LedgerUnavailable`,
@@ -29,6 +33,7 @@ from spendgate.ledger.port import LedgerUnavailable
 REFRESH_MARGIN_SECONDS: Final = 300  # a token this close to expiry is replaced before use
 RDS_TOKEN_SECONDS: Final = 900  # the lifetime AWS documents for an RDS auth token
 UNKNOWN_EXPIRY_SECONDS: Final = REFRESH_MARGIN_SECONDS + 60  # no expiry given: reuse ~1 minute
+REPLACE_SECONDS: Final = 30  # failed connects make the identity client anew at most this often
 CLOUDSQL_SCOPE: Final = "https://www.googleapis.com/auth/sqlservice.login"
 KINDS: Final = ("rds_iam", "entra", "cloudsql_iam")
 # The extra each kind needs, and the modules that must be importable for it.
@@ -39,7 +44,8 @@ EXTRAS: Final = {
 }
 
 type Clock = Callable[[], float]  # Unix seconds
-type Fetch = Callable[[], tuple[str, float]]  # blocking: (token, expires at in Unix seconds)
+# Blocking: (token, expires at in Unix seconds); True makes the identity client anew first.
+type Fetch = Callable[[bool], tuple[str, float]]
 type Conn = AsyncConnection[DictRow]
 
 
@@ -51,6 +57,40 @@ class Login(Protocol):
     def invalidate(self) -> None: ...
 
 
+def _unusable(token: str, expires: float, now: float) -> str:
+    if not token:
+        return "empty"
+    return "expired" if expires <= now else ""
+
+
+class _Client[T]:
+    """The identity client a fetch asks. One made anew takes over only once it has given a usable
+    token, and for the identity (`who`) of the one it replaces: a file missing for an instant must
+    not move the ledger login to another identity."""
+
+    def __init__(self, given: T | None, make: Callable[[], T], clock: Clock) -> None:
+        self._given, self._make, self._clock = given, make, clock
+        self._held: T | None = given
+        self._who: object = None
+
+    def fetch(
+        self, anew: bool, ask: Callable[[T], tuple[str, float]], who: Callable[[T], object]
+    ) -> tuple[str, float]:
+        client = self._held
+        replacing = anew and client is not None and self._given is None
+        if client is None or replacing:
+            client = self._make()
+        token, expires = ask(client)
+        if replacing and self._who is not None:
+            problem = _unusable(token, expires, self._clock())
+            if problem or who(client) != self._who:
+                raise ValueError("the new identity client cannot take the place of the one in use")
+        self._held = client
+        if not _unusable(token, expires, self._clock()):
+            self._who = who(client)
+        return token, expires
+
+
 class DbTokens:
     """The password for the next new connection: a cached token, fetched off the event loop."""
 
@@ -58,16 +98,22 @@ class DbTokens:
         self._kind, self._fetch, self._clock = kind, fetch, clock
         self._token: tuple[str, float] | None = None
         self._fetching: asyncio.Task[str] | None = None
+        self._rejected = False  # a login failed: the next fetch makes the client anew
+        self._invalidated: float | None = None
 
-    def _fresh(self) -> str | None:
+    def _held(self, margin: float) -> str | None:
         token = self._token
-        if token is None or token[1] - self._clock() <= REFRESH_MARGIN_SECONDS:
+        if token is None or token[1] - self._clock() <= margin:
             return None
         return token[0]
 
     async def password(self) -> str:
-        """A token with more than `REFRESH_MARGIN_SECONDS` left; fetched when there is none."""
-        if (ready := self._fresh()) is not None:
+        """A token with more than `REFRESH_MARGIN_SECONDS` left; fetched when there is none.
+
+        After a failed login a new one is fetched even so. When a fetch fails, the token in hand
+        is used until it expires."""
+        ready = self._held(REFRESH_MARGIN_SECONDS)
+        if ready is not None and not self._rejected:
             return ready
         loop = asyncio.get_running_loop()
         task = self._fetching
@@ -82,21 +128,27 @@ class DbTokens:
 
     async def _fetch_one(self) -> str:
         failed = ""
+        rejected, self._rejected = self._rejected, False
         try:
-            token, expires = await asyncio.to_thread(self._fetch)
+            token, expires = await asyncio.to_thread(self._fetch, rejected)
         except Exception as exc:  # any identity library error is the same refusal
-            failed = type(exc).__name__
+            failed = f"cannot get a {self._kind} database token ({type(exc).__name__})"
+        else:
+            if problem := _unusable(token, expires, self._clock()):
+                failed = f"the {self._kind} identity returned an {problem} token"
+        if failed and (held := self._held(0)) is not None:
+            return held
         if failed:  # raised here, not in the handler: the message keeps only the class name, and
             # no cause or context is kept for a traceback to print
-            raise LedgerUnavailable(f"cannot get a {self._kind} database token ({failed})")
-        if not token:
-            raise LedgerUnavailable(f"the {self._kind} identity returned an empty token")
+            raise LedgerUnavailable(failed)
         self._token = (token, expires)
         return token
 
     def invalidate(self) -> None:
-        """Forget the cached token: a login failed, maybe because the server rejected it."""
-        self._token = None
+        """A login failed, maybe because the server rejected the token: fetch another."""
+        now, before = self._clock(), self._invalidated
+        if before is None or not 0 <= now - before < REPLACE_SECONDS:
+            self._invalidated, self._rejected = now, True
 
     def __repr__(self) -> str:  # the token lives only in `_token`; never print it
         return f"DbTokens({self._kind})"
@@ -131,8 +183,8 @@ def connection_class(login: Login | None) -> type[Conn]:
 
     A failed connect raises `OperationalError` with `connect_failure` text and no cause or context
     (psycopg_pool logs it as it retries). libpq reports a rejected login (SQLSTATE 28P01 or 28000)
-    as an error that often carries no SQLSTATE, so any failed connect drops `login`'s cached
-    token; the next login fetches a new one.
+    as an error that often carries no SQLSTATE, so any failed connect has `login` fetch a new
+    token for the next login (at a bounded rate).
     """
 
     class LedgerConnection(AsyncConnection[DictRow]):
@@ -194,34 +246,45 @@ def rds_fetch(
     host, port, user = _login(dsn)
     if not host or host.startswith("/"):
         raise ValueError("rds_iam needs the database host name in ledger.backend.dsn")
-    made: list[RdsClient] = [client] if client is not None else []
 
-    def fetch() -> tuple[str, float]:
-        if not made:
-            import botocore.session  # noqa: PLC0415 - optional extra, checked by `db_tokens`
+    def make() -> tuple[RdsClient, str | None]:
+        import botocore.session  # noqa: PLC0415 - optional extra, checked by `db_tokens`
 
-            client = botocore.session.get_session().create_client("rds", region_name=region)
-            made.append(cast("RdsClient", client))  # the method is added at client creation
+        session = botocore.session.get_session()
+        rds = session.create_client("rds", region_name=region)
+        found = session.get_credentials()  # where the chain found the credentials it signs with
+        # The method is added at client creation.
+        return cast("RdsClient", rds), found.method if found is not None else None
+
+    given = (client, None) if client is not None else None
+    asked = _Client[tuple[RdsClient, str | None]](given, make, clock)
+
+    def sign(made: tuple[RdsClient, str | None]) -> tuple[str, float]:
         token = made[0].generate_db_auth_token(DBHostname=host, Port=port, DBUsername=user)
         return token, clock() + RDS_TOKEN_SECONDS
 
-    return fetch
+    return lambda anew: asked.fetch(anew, sign, lambda made: ("rds", made[1]))
 
 
-def entra_fetch(dsn: str, scope: str, *, credential: TokenCredential | None = None) -> Fetch:
+def entra_fetch(
+    dsn: str, scope: str, *, credential: TokenCredential | None = None, clock: Clock = time.time
+) -> Fetch:
     """An Entra ID access token for Azure Database for PostgreSQL (`DefaultAzureCredential`)."""
     _login(dsn)
-    made: list[TokenCredential] = [credential] if credential is not None else []
 
-    def fetch() -> tuple[str, float]:
-        if not made:
-            from azure.identity import DefaultAzureCredential  # noqa: PLC0415 - optional extra
+    def make() -> TokenCredential:
+        from azure.identity import DefaultAzureCredential  # noqa: PLC0415 - optional extra
 
-            made.append(DefaultAzureCredential())
-        got = made[0].get_token(scope)
+        made: TokenCredential = DefaultAzureCredential()
+        return made
+
+    def ask(credential: TokenCredential) -> tuple[str, float]:
+        got = credential.get_token(scope)
         return str(got.token), float(got.expires_on)
 
-    return fetch
+    asked = _Client[TokenCredential](credential, make, clock)
+    # azure-identity does not say which identity of its chain answered: nothing to compare.
+    return lambda anew: asked.fetch(anew, ask, lambda _: "entra")
 
 
 def _default_google() -> GoogleCredentials:
@@ -237,20 +300,25 @@ def cloudsql_fetch(
 ) -> Fetch:
     """A Google OAuth access token for Cloud SQL IAM database sign-in (application default)."""
     _login(dsn)
-    made: list[GoogleCredentials] = [credentials] if credentials is not None else []
 
-    def fetch() -> tuple[str, float]:
-        if not made:
-            made.append(_default_google())
+    def ask(creds: GoogleCredentials) -> tuple[str, float]:
         from google.auth.transport.requests import Request  # noqa: PLC0415 - optional extra
 
-        made[0].refresh(Request())  # a refresh is a new token: the cache above makes it rare
-        expiry = made[0].expiry
-        if expiry is None:
-            return made[0].token or "", clock() + UNKNOWN_EXPIRY_SECONDS
-        return made[0].token or "", float(expiry.replace(tzinfo=UTC).timestamp())
+        creds.refresh(Request())  # a refresh is a new token: the cache above makes it rare
+        if creds.expiry is None:
+            return creds.token or "", clock() + UNKNOWN_EXPIRY_SECONDS
+        return creds.token or "", float(creds.expiry.replace(tzinfo=UTC).timestamp())
 
-    return fetch
+    asked = _Client[GoogleCredentials](credentials, _default_google, clock)
+    return lambda anew: asked.fetch(anew, ask, _google_identity)
+
+
+def _google_identity(creds: GoogleCredentials) -> tuple[object, ...]:
+    """As `providers.google_credentials` reads it: google-auth's public attributes."""
+    info = getattr(creds, "info", None)  # an external account's configuration
+    audience = info.get("audience") if isinstance(info, dict) else None
+    names = ("service_account_email", "account", "client_id")
+    return (type(creds), audience, *(getattr(creds, name, None) for name in names))
 
 
 def _installed(module: str) -> bool:
