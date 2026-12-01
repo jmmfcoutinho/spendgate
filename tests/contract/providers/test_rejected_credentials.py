@@ -87,11 +87,14 @@ class Rig:
         }
         return headers["authorization"].partition(f"{TOKEN}-")[2].partition("/")[0]
 
-    async def settled(self) -> None:
-        """Every refresh and replacement in flight has finished (a wait, never a sleep)."""
+    def refreshes(self) -> Refreshes:
         own = vars(self.provider)
         held = [*own.values(), *(vars(own["_tokens"]).values() if "_tokens" in own else ())]
-        refreshes = next(v for v in held if isinstance(v, Refreshes))
+        return next(v for v in held if isinstance(v, Refreshes))
+
+    async def settled(self) -> None:
+        """Every refresh and replacement in flight has finished (a wait, never a sleep)."""
+        refreshes = self.refreshes()
         while flights := set(refreshes._flights.values()):
             await asyncio.wait(flights)
             await asyncio.sleep(0)  # their callbacks run
@@ -99,6 +102,20 @@ class Rig:
     def answer(self, status: int, kind: str = "") -> None:
         headers = {"x-amzn-ErrorType": kind} if kind else {}
         self.provider.error(UpstreamResponse(status, headers, b"{}"))
+
+    def answer_as_each_flight_lands(
+        self, mp: pytest.MonkeyPatch, status: int, kind: str = ""
+    ) -> None:
+        """One error answer between the end of a refresh and the callers that waited for it: the
+        gap that a loop can step over while it is in its thread round trip (see `turn`)."""
+        refreshes = self.refreshes()
+        land = refreshes._land
+
+        def landed(key: str, done: asyncio.Future[object]) -> None:
+            land(key, done)
+            self.answer(status, kind)
+
+        mp.setattr(refreshes, "_land", landed)
 
 
 type Build = Callable[[pytest.MonkeyPatch, Path, str], Rig]
@@ -308,7 +325,8 @@ async def turn(n: int) -> None:
     """One turn of the event loop, and one thread round trip in ten.
 
     A loop that never waits starves the thread that fetches the token (it needs the interpreter
-    lock), and on a slow machine the test then takes minutes."""
+    lock), and the test can then take minutes. Callers can resume during the round trip: what a
+    test needs in that gap it delivers with `answer_as_each_flight_lands`."""
     if n % 10:
         await asyncio.sleep(0)
     else:
@@ -323,9 +341,10 @@ async def turn(n: int) -> None:
 async def test_t_idn_06_a_call_keeps_its_token_until_it_is_sent_whatever_other_calls_are_answered(
     case: Case, flood: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """One error answer per turn of the loop lands in every gap there is: between the fetch and
-    the caller's resumption, and between `prepare` and `translate`, if they were apart."""
+    """Error answers land in every gap there is: as each fetch ends, before its callers resume,
+    and in the turns of the loop, where `prepare` and `translate` would be apart."""
     rig = case.rig(monkeypatch, tmp_path)
+    rig.answer_as_each_flight_lands(monkeypatch, flood, case.code)
     calls: list[asyncio.Task[str]] = []
     for _ in range(20):
         calls += [asyncio.create_task(rig.sent()) for _ in range(10)]
@@ -355,6 +374,7 @@ async def test_t_idn_06_error_answers_never_put_the_aws_chain_on_the_event_loop(
         return real(self)
 
     monkeypatch.setattr(RefreshableCredentials, "get_frozen_credentials", asked)
+    rig.answer_as_each_flight_lands(monkeypatch, 403, "AccessDeniedException")
     calls = [asyncio.create_task(rig.sent()) for _ in range(10)]
     n = 0
     while not all(call.done() for call in calls):
@@ -770,12 +790,13 @@ async def test_a_key_whose_refresh_outlasted_it_is_used_not_retired(
         return identity._GoogleResponse(none, "application/json")
 
     google_answers(monkeypatch, late)
+    rig.answer_as_each_flight_lands(monkeypatch, 401)  # in the gap after the flight has landed
     waiting = asyncio.create_task(rig.sent())
     assert await asyncio.to_thread(gate.entered.wait, GATE_TIMEOUT_S)
     clock.moved += RETIRED_SECONDS
     gate.opened.set()
     n = 0
-    while not waiting.done():  # one answer per turn: in the gap after the flight has landed too
+    while not waiting.done():
         rig.answer(401)
         await turn(n)
         n += 1
