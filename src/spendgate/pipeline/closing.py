@@ -11,7 +11,7 @@ that did not answer) falls back to a lock-free read.
 import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spendgate.config import Settings
 from spendgate.core.limits import Admit, LimitStore
@@ -80,13 +80,14 @@ class Closer:
             done = await self._book(call.id, decision)
             span.set("spendgate.outcome", decision.outcome.value)
             span.set("spendgate.deployment", decision.deployment)
-            span.set("spendgate.released", decision.release)
+            closed = Closed(decision, self._cost(done))
+            span.set("spendgate.released", not closed.charged)
             span.set("spendgate.booked", done is not None)
         if done is None:
             self._unsettled[call.id] = (decision, self._now())
         await self._finish_limits(call, book, decision)
         left = await self.left_after(call.principal.scope_id, done, book.budget_ids)
-        closed = Closed(decision, self._cost(done), left)
+        closed = replace(closed, remaining=left)
         self._settled(call, book, closed, ttft_ms)
         return closed
 

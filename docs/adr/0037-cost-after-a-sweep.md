@@ -20,8 +20,8 @@ ADR-0009 and protocol section 5 define the header as the cost the ledger booked.
   do not change.
 - When the ledger answers the close, that charge is what the header, the stream's comment, library
   mode's replies, the `call` log line and the spend metric carry. A release that finds its hold
-  swept counts as charged: `SettledEvent.released` is false, and `charged` on a `spendgate.internal`
-  line is true.
+  swept counts as charged: `SettledEvent.released` and the settle span's `spendgate.released` are
+  false, and `charged` on a `spendgate.internal` line is true.
 - When the ledger does not answer, nothing changes: no header and no comment, and the log line and
   the metric carry the gateway's decision.
 - Replies made outside a close (refusals, a hold or a reply that failed in the gateway) are not

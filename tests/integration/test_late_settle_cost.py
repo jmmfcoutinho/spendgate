@@ -10,8 +10,8 @@ provider's answer, through the injected delay: no real time passes.
 import io
 import json
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator, Mapping
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager
 from pathlib import Path
 
 from spendgate.core.money import Money
@@ -21,6 +21,7 @@ from spendgate.gateway.metrics import Metrics
 from spendgate.gateway.wiring import GatewayObserver
 from spendgate.ledger.sqlite import SqliteLedger
 from spendgate.local.runtime import Call, Runtime
+from spendgate.pipeline import tracing
 from tests.conftest import FakeClock
 from tests.fakes import FakeUpstream, FakeUsage, Script
 from tests.integration.harness import NOW_MS, Stack, async_test, open_stack
@@ -107,6 +108,50 @@ async def test_a_release_after_the_sweep_reports_the_swept_hold_not_zero(tmp_pat
         assert r.headers["x-spendgate-cost"] == cost == hold.format()
         (event,) = s.observer.settled
         assert (event.charged, event.released) == (hold, False)
+
+
+class SettleSpans:
+    """A tracer that keeps the attributes of each settle span."""
+
+    def __init__(self) -> None:
+        self.seen: list[dict[str, tracing.Attribute]] = []
+
+    def parent(self, headers: Mapping[str, str]) -> object:
+        return None
+
+    def span(
+        self, name: str, parent: object, attributes: Mapping[str, tracing.Attribute]
+    ) -> AbstractContextManager[tracing.Span]:
+        return self._span(name)
+
+    @contextmanager
+    def _span(self, name: str) -> Iterator[tracing.Span]:
+        attributes: dict[str, tracing.Attribute] = {}
+        yield _Span(attributes)
+        if name == tracing.SETTLE:
+            self.seen.append(attributes)
+
+
+class _Span:
+    def __init__(self, attributes: dict[str, tracing.Attribute]) -> None:
+        self._attributes = attributes
+
+    def set(self, name: str, value: tracing.Attribute) -> None:
+        self._attributes[name] = value
+
+
+@async_test
+async def test_the_settle_span_of_a_release_after_the_sweep_says_it_was_not_released(
+    tmp_path: Path,
+) -> None:
+    """The trace tells the same story as the event and the header."""
+    tracer = SettleSpans()
+    script = Script(status=429, latency_ms=LATENCY_MS)
+    async with swept(tmp_path, script, {"tracer": tracer}) as s:
+        await s.chat("alpha-one")
+        (event,) = s.observer.settled
+        (span,) = tracer.seen
+        assert (span["spendgate.released"], event.released) == (False, False)
 
 
 @async_test
