@@ -113,7 +113,8 @@ class Rig:
 
         def landed(key: str, done: asyncio.Future[object]) -> None:
             land(key, done)
-            self.answer(status, kind)
+            if not key.startswith("replace:"):  # no caller waits for a replacement
+                self.answer(status, kind)
 
         mp.setattr(refreshes, "_land", landed)
 
