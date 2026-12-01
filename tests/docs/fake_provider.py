@@ -3,7 +3,7 @@
     python -m tests.docs.fake_provider PORT
 
 It answers the OpenAI and Anthropic paths with canned replies and checks no credential. It binds
-127.0.0.1 only.
+127.0.0.1 only, and uvicorn's start line tells the test that the port is its own.
 """
 
 import sys
@@ -14,7 +14,7 @@ from tests.fakes import FakeUpstream
 
 
 def main(port: int) -> None:
-    uvicorn.run(FakeUpstream().app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(FakeUpstream().app, host="127.0.0.1", port=port)
 
 
 if __name__ == "__main__":
