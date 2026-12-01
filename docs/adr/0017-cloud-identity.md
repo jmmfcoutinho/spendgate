@@ -1,7 +1,8 @@
 # ADR-0017: Cloud identity, secret reload on SIGHUP, ledger pool settings
 
 **Status:** Accepted; extended by [ADR-0035](0035-azure-entra-from-config.md) (`credential: entra`
-for the Azure adapters)
+for the Azure adapters); amended by [ADR-0038](0038-rejected-credentials-are-replaced.md) (what a
+rejected credential or a failed database login causes)
 **Date:** 2026-11-24
 
 ## Context

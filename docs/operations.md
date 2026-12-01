@@ -392,19 +392,72 @@ prefer `entra`. Azure Speech bearer auth is Entra ID only: any other credential 
 
 The Azure adapters handle Entra tokens alike:
 
-- A token is fetched in a worker thread, one fetch at a time per scope (callers share the fetch
-  in flight), and reused until 5 minutes before it expires. A token issued with less than 10
+- A token is fetched in a worker thread, one refresh at a time per scope (callers share the one
+  in flight; a replacement may run beside it), and reused until 5 minutes before it expires. A token issued with less than 10
   minutes of life is reused for half of it instead, so a short-lived token is not fetched again
   on every call. The request itself never fetches a token: with none ready it fails closed
   (`500 internal_error`, nothing sent).
-- A provider 401 or 403 drops the cached token, so the next call fetches a new one. After an Entra
-  revoke, a role change or a rotation, calls recover without a restart.
+- A provider 401 has the token replaced in the background; a 403 does nothing to it. See
+  [rejected cloud credentials](#rejected-cloud-credentials) for which identities that helps.
 - A token whose expiry is not in the future (host clock skew, a broken identity endpoint) is
   refused and not cached: the call is answered `500 internal_error`, nothing is sent, and the
   `spendgate.internal` line has `where: routing.translate` and `error_class: ExpiredTokenError`.
   Keep the host clock in sync.
-- A failed fetch fails the call the same way, logged with the credential's error class; the next
-  call tries again. The token is never logged.
+- A failed fetch fails no call while the token in hand has not expired: the calls that waited for
+  it go on with that token, and the fetch is tried again after 30 seconds. With none, the call fails the same way, logged
+  with the credential's error class, and the next call tries again. The token is never logged.
+
+### Rejected cloud credentials
+
+When a provider rejects a cloud credential (a 401; for Bedrock also a 403, which is how AWS answers
+an expired or revoked session), spendgate asks the host's identity for a new one in the background,
+through a new SDK object, because the SDKs cache what they have handed out. No call waits for it or
+fails with it, and it happens at most once per credential in 30 seconds, whoever caused the answer
+([ADR-0038](adr/0038-rejected-credentials-are-replaced.md)). Calls sent before the new one arrives
+are still rejected, charged 0.
+
+The new credential takes over only if it can do the same job: a usable token for the same identity,
+as far as the SDK tells (Vertex AI: the same kind of credentials, account and project; AWS: found at
+the same place of the chain, for the same account where it is known). Otherwise the old one stays.
+So a credentials file missing while it is rewritten does not move the gateway to the instance's
+role. Except for Entra ID, the identity of the first call is the one kept, even a wrong one: if the
+credentials file was not there yet and the gateway took the instance's role, restart it. To change
+the identity on purpose, restart too.
+
+A replacement that hangs (an endpoint that trickles bytes, a `credential_process` that never ends,
+which botocore does not time out) delays no call, but holds up that adapter's other replacements
+until it ends or the gateway restarts.
+
+**Set `AZURE_TOKEN_CREDENTIALS` wherever you use Entra ID**, to the one kind the host uses
+(`ManagedIdentityCredential`, `WorkloadIdentityCredential` or `EnvironmentCredential`).
+azure-identity does not say which identity answered, so this check is not possible there. Without
+the variable, a metadata endpoint that times out at the moment of a 401 lets
+`DefaultAzureCredential` go on to the next identity it finds, such as a developer's `az login` on
+the same host, and the gateway signs in with that one until the next replacement or a restart. The
+same holds for `ledger.backend.auth: {kind: entra}`. While the variable is not set, names a group
+(`dev`, `prod`) or has a value azure-identity does not know, `check-config` and `serve` print one
+warning that names the models and the ledger login concerned (library mode logs it for the models).
+It is only a warning: they carry on, and their exit codes do not change.
+
+Whether the new credential is really new depends on who issues it:
+
+| Identity | After a rejection | What to do |
+|---|---|---|
+| Entra service principal (environment: secret or certificate), AKS workload identity | A new token from Entra | Nothing after a revoked token. After rotating or deleting a secret or certificate, put the new one in the environment and restart |
+| Azure managed identity (VM, App Service, Container Apps) | The endpoint is asked again, but Azure caches the token for about 24 hours and documents no way to force a new one; a gateway restart does not help either | Grant roles to the identity directly, not through a group. After a revocation, attach another user-assigned identity, set `AZURE_CLIENT_ID` to it and restart, or use a key until the token expires |
+| `az login` | `az` is run again, but it has its own cache | Sign in again |
+| AWS assumed role (profile), web identity (EKS) | New credentials | Nothing |
+| AWS `credential_process` | The process is run again | Nothing, unless it has a cache of its own: clear it. Make it time out by itself |
+| AWS shared credentials file | The file is read again | Nothing |
+| AWS instance role, ECS task role | The metadata endpoint is asked again, and may return the same credentials until AWS rotates them | After revoking sessions, replace the task, or replace or re-associate the instance profile |
+| AWS keys in the environment | The same keys | Restart with new ones |
+| Vertex AI service-account key, or an ADC file (service account, workload identity federation, `gcloud` login) | A new access token; an ADC file is read again | Nothing after a revoked token. A deleted key: replace the file (`SIGHUP` for a `file:` credential) |
+| Google metadata server (Compute Engine, GKE, Cloud Run) | The server is asked again, but caches a token until 5 minutes before it expires | Wait for it, about an hour at most by default, or run on another identity |
+
+The same table holds for `ledger.backend.auth`, where any failed connect counts as a rejection
+(`cloudsql_iam`, `entra` and `rds_iam`; an RDS token is signed anew either way). There the login
+waits for the new token, and uses the one in hand if none arrives. A static token or
+key is never replaced: rotate it ([rotating secrets](#rotating-secrets)).
 
 ### Cloud identity for the database
 
@@ -430,7 +483,9 @@ ledger:
 
 A token is fetched in a worker thread, one fetch at a time, and reused for every connection opened
 until 5 minutes before it expires, or until a connect fails: the server may have rejected it, so
-the next login fetches a new one. It is only needed to log in: a connection already open keeps
+the next login asks for a new one, at most once in 30 seconds
+([rejected cloud credentials](#rejected-cloud-credentials)), and uses the one in hand while it
+lives if that fails. It is only needed to log in: a connection already open keeps
 working after its token expires. The migration connection at start uses a token too. If a token
 cannot be fetched, the call that needed a new connection is refused with `ledger_unavailable`
 and the log names the kind and the error class, never the token. Use TLS (`sslmode=verify-full`,

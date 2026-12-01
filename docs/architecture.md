@@ -213,3 +213,4 @@ Every ADR in [adr/](adr/), by number. 0020, 0023 and 0024 were not used.
 - [ADR-0035](adr/0035-azure-entra-from-config.md): `credential: entra` signs the Azure adapters in with the host's Entra identity.
 - [ADR-0036](adr/0036-otel-inbound-trace-context.md): a caller's `traceparent` is continued only when `observability.otel.trust_inbound_context` is on (off by default).
 - [ADR-0037](adr/0037-cost-after-a-sweep.md): the cost of a call whose hold was swept is the charge the ledger kept; no cost-basis header.
+- [ADR-0038](adr/0038-rejected-credentials-are-replaced.md): a cloud credential the provider rejects is replaced in the background by a new SDK object, never dropped; amends ADR-0017 and ADR-0035.
