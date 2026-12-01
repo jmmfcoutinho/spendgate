@@ -1,6 +1,7 @@
 # ADR-0035: Entra ID for the Azure adapters is configured with `credential: entra`
 
-**Status:** Accepted (extends [ADR-0017](0017-cloud-identity.md), which added `credential: adc`)
+**Status:** Accepted (extends [ADR-0017](0017-cloud-identity.md), which added `credential: adc`); amended by
+[ADR-0038](0038-rejected-credentials-are-replaced.md): a 401 replaces the token, nothing drops it
 **Date:** 2026-11-28
 
 ## Context

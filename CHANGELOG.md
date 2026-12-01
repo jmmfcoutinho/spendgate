@@ -6,8 +6,48 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.6.0:** no migration and no config change is needed. With Entra ID, set
+`AZURE_TOKEN_CREDENTIALS` (see Changed): until then `check-config` and `serve` print a warning.
+
+### Changed
+
+- **A start-up warning for Entra ID.** When a routed model uses `credential: entra`, or the ledger
+  `ledger.backend.auth: {kind: entra}`, and the environment variable `AZURE_TOKEN_CREDENTIALS` does
+  not name exactly one kind of credential (`dev` and `prod` are groups), `check-config` and `serve`
+  print one warning (library mode logs it for the models). azure-identity does not say which
+  identity answered, so a sign-in replaced after a rejection can otherwise move to another one on
+  the same host. Set it to the kind the host uses (`ManagedIdentityCredential`,
+  `WorkloadIdentityCredential` or `EnvironmentCredential`). Nothing is refused and the exit codes
+  are unchanged ([operations](docs/operations.md#rejected-cloud-credentials), ADR-0038).
+
 ### Fixed
 
+- **Regression of 0.6.0:** with Azure signed in through Entra ID, one caller's 401 or 403 could make
+  other callers' calls fail. 0.6.0 (#140) emptied the token cache on every Azure 401 and 403; a call
+  that had just waited for a token then found none and got `500 internal_error`, charged 0.
+  Affected: Azure OpenAI and Azure Speech with `auth: bearer_token` and Entra ID (`credential:
+  entra`, or a hand-built `Deployment` with no credential). API keys and static bearer tokens are
+  not affected. Until you upgrade, use `auth: api_key` on those deployments. A failed call was never
+  sent, so a client can retry it, which helps unless rejections keep arriving. On Bedrock the same
+  window (older than 0.6.0) did not fail the call, but could put a credential lookup on the event
+  loop. An error answer no longer takes a credential away from any call; it has a replacement
+  fetched beside it, on a thread of its own, which takes over only if it can do the same job: a
+  usable token, and, except for Entra ID, the same identity (ADR-0038, T-IDN-06, T-IDN-07).
+- **0.6.0 claimed a recovery that did not happen.** Its notes and documents said that after a 401 or
+  403 the next call fetches a new Entra token, and the Bedrock adapter said the same of AWS
+  credentials. Neither was so with the real SDKs: azure-identity and botocore returned the rejected
+  credential from their own caches until it neared expiry (the test used a fake without one). A 401
+  (Bedrock: also a 403) now replaces the credential through a new SDK object, in the background, at
+  most once in 30 seconds; Vertex AI, which did nothing on a 401, does the same, and the database
+  logins of `ledger.backend.auth` do it when a connect fails. Where the identity endpoint has its
+  own cache (Azure managed identity, the Google, EC2 and ECS metadata endpoints, `az`) the gateway
+  cannot force a new credential; the documents now say so and what to do
+  ([operations](docs/operations.md#rejected-cloud-credentials), ADR-0038, T-IDN-01, T-IDN-08).
+- A failed token refresh no longer fails calls while the token in hand has not expired (Azure,
+  Vertex AI, database logins), and a provider token is then fetched again after 30 seconds instead
+  of on every call. An empty or already expired database token falls back to the one in hand
+  (T-IDN-09). A Vertex AI key that was rotated out is dropped from memory, once its last token has
+  expired, at the next token refresh, new key or 401, instead of being kept until a restart.
 - A call that was still running when a sweeper charged its hold reported its usage cost in
   `X-Spendgate-Cost` and in a stream's cost comment, while the ledger kept the larger swept hold; a
   call that would have been free reported zero. When the ledger answers the close, the header, the

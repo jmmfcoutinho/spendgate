@@ -58,6 +58,8 @@ def run_check_config(path: str) -> int:
         print(f"warning: {report.superseded}", file=sys.stderr)
     for line in (*report.unmatched_filters, *report.unlisted_regions):
         print(f"warning: {line}", file=sys.stderr)
+    if report.entra is not None:
+        print(f"warning: {report.entra}", file=sys.stderr)
     if report.ok:
         print("configuration ok")
     return EXIT_OK if report.ok else EXIT_CONFIG
@@ -166,6 +168,8 @@ def print_start_warnings(settings: Settings) -> None:
         print(f"warning: {unverified}", file=sys.stderr)
     for line in (*settings.unmatched_filters(), *settings.unlisted_regions()):
         print(f"warning: {line}", file=sys.stderr)
+    if (entra := settings.entra_summary(os.environ)) is not None:
+        print(f"warning: {entra}", file=sys.stderr)
 
 
 async def _serve(rt: Runtime, *, bootstrap: bool) -> None:
