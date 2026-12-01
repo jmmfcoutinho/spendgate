@@ -238,15 +238,31 @@ async def test_a_bedrock_snapshot_is_renewed_by_prepare_and_used_by_translate() 
     assert gate.calls == 3
 
 
-@pytest.mark.parametrize("status", [401, 403])
-async def test_a_bedrock_auth_failure_drops_the_snapshot(status: int) -> None:
-    gate = Gate()
-    gate.opened.set()
-    provider = Bedrock(aws(gate), clock=lambda: 0.0)
+async def test_a_bedrock_refresh_overtaken_by_a_replacement_does_not_put_the_old_keys_back() -> (
+    None
+):
+    gate, now = Gate(), [0.0]
+    answers = [AwsCredentials("AKIDFIRST", "fake"), AwsCredentials("AKIDOLD", "fake")]
+
+    def source() -> AwsCredentials:
+        if len(answers) == 1:
+            gate.refresh()
+        return answers.pop(0) if answers else AwsCredentials("AKIDNEW", "fake")
+
+    provider = Bedrock(source, clock=lambda: now[0])
     await provider.prepare(BEDROCK)
-    provider.error(UpstreamResponse(status, {}, b""))
-    await provider.prepare(BEDROCK)  # asks the chain again instead of reusing it
-    assert gate.calls == 2
+    now[0] = SNAPSHOT_SECONDS
+    refreshing = asyncio.create_task(provider.prepare(BEDROCK))  # asks what is being replaced
+    assert await asyncio.to_thread(gate.entered.wait, GATE_TIMEOUT_S)
+    old = answers.pop()
+    provider.error(UpstreamResponse(403, {}, b""))
+    while (names := set(provider._refreshes._flights)) != {"aws"}:
+        await asyncio.wait({provider._refreshes._flights[n] for n in names - {"aws"}})
+        await asyncio.sleep(0)
+    answers.append(old)
+    gate.opened.set()
+    await refreshing
+    assert "AKIDNEW" in str(provider.translate(CHAT, BEDROCK).headers)
 
 
 @pytest.mark.parametrize("adapter", ADAPTERS, ids=lambda a: a.name)

@@ -8,7 +8,8 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from spendgate.providers.google import GoogleProvider, _service_account
+from spendgate.providers.google import GoogleProvider
+from spendgate.providers.google_credentials import service_account
 from spendgate.providers.port import AuthMode, Deployment, Json, Untranslatable
 from tests.contract.providers.google.helpers import (
     API_KEY,
@@ -319,10 +320,10 @@ def test_default_credentials_are_built_lazily_from_service_account_json_without_
         "europe-west4",
         credential=json.dumps(info),
     )
-    creds = _service_account(deployment)
+    creds = service_account(deployment)
     assert creds.project_id == "demo-project" and not creds.valid  # a token is fetched on first use
     with pytest.raises(ValueError, match="service-account"):
-        _service_account(replace(vertex_deployment(), credential=""))
+        service_account(replace(vertex_deployment(), credential=""))
 
 
 def test_validate_refuses_other_endpoints_and_translate_raises_untranslatable() -> None:

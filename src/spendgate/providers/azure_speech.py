@@ -4,7 +4,7 @@ Transcription is priced by audio seconds, which spendgate measures from the requ
 caller declares is never read. The answer's own `durationMilliseconds` is a second opinion and the
 larger of the two is billed, so a short provider figure can never under-bill. Auth is the Speech
 resource key (`Ocp-Apim-Subscription-Key`) or an Entra bearer token (lazy `azure-identity`, cached
-by `azure_openai_auth.EntraTokens`, fetched only in `prepare`, dropped on a 401 or 403).
+by `azure_openai_auth.EntraTokens`, fetched only off the event loop, replaced after a 401).
 """
 
 import time
@@ -31,10 +31,8 @@ from spendgate.providers.port import (
     never_raises_response,
     never_raises_usage,
 )
-from spendgate.providers.refresh import Refreshes
 
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
-_REVOKED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)  # perhaps a revoked or stale token
 
 type TokenSource = Callable[[], AccessToken]
 
@@ -58,7 +56,6 @@ class AzureSpeech:
         # Injectable so tests never touch Entra; None asks `DefaultAzureCredential` on first use.
         credential = None if token_source is None else _SourceCredential(token_source)
         self._tokens = EntraTokens(credential, clock=clock)
-        self._refreshes = Refreshes()
 
     def __repr__(self) -> str:
         return "AzureSpeech()"
@@ -73,10 +70,7 @@ class AzureSpeech:
     async def prepare(self, deployment: Deployment) -> None:
         """Entra: fetch the token in a worker thread when none is cached outside the margin."""
         if deployment.auth is AuthMode.BEARER_TOKEN:
-            stale = lambda: not self._tokens.fresh(shapes.SCOPE)  # noqa: E731 - a one-line check
-            await self._refreshes.ensure(
-                shapes.SCOPE, stale, lambda: self._tokens.fetch(shapes.SCOPE)
-            )
+            await self._tokens.prepare(shapes.SCOPE)
 
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         """Raises `Untranslatable` for a request Azure cannot carry."""
@@ -115,8 +109,8 @@ class AzureSpeech:
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:
-        if response.status in _REVOKED:
-            self._tokens.drop()  # perhaps revoked or rotated: the next `prepare` fetches anew
+        if response.status == HTTPStatus.UNAUTHORIZED:  # perhaps revoked; a 403 denies one request
+            self._tokens.rejected()
         return shapes.map_error(response)
 
     def _check(self, req: CleanRequest) -> bytes:

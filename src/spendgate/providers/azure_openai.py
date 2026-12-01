@@ -12,7 +12,7 @@ differs is here:
 * Auth. `api-key` header for API keys; `Authorization: Bearer` for Entra ID (config
   `credential: entra`, `Deployment.ambient`), from an injected or default credential (see
   `azure_openai_auth`), or a static token when the config gives a secret reference instead. A
-  401 or 403 drops the cached Entra tokens, so the next call's `prepare` fetches a new one.
+  401 replaces the Entra tokens in the background; none is taken away (ADR-0038).
 * Errors. Azure sends `retry-after-ms`; a 400 `content_filter` is a client error (not retried);
   Azure's own codes for a missing deployment or a denied identity are deployment faults.
 """
@@ -43,7 +43,6 @@ from spendgate.providers.port import (
     never_raises_error,
     retry_after_ms_seconds,
 )
-from spendgate.providers.refresh import Refreshes
 
 # Classic path tail per endpoint; the deployment goes in the URL for all but Responses.
 _CLASSIC_TAIL: Mapping[str, str] = {
@@ -52,7 +51,6 @@ _CLASSIC_TAIL: Mapping[str, str] = {
     shapes.TRANSCRIPTIONS: "audio/transcriptions",
     shapes.SPEECH: "audio/speech",
 }
-_REVOKED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)  # perhaps a revoked or stale token
 # Azure's own `error.code` for a deployment that does not exist, an Entra identity without a role
 # on the resource, and key auth turned off on it: our configuration, whatever was sent (ADR-0033).
 _DEPLOYMENT_FAULTS = wire.DEPLOYMENT_FAULTS | {
@@ -106,7 +104,6 @@ class AzureOpenAIProvider(OpenAIWire):
     ) -> None:
         super().__init__(remote_ok=remote_ok)
         self._tokens = EntraTokens(credential, clock=clock)
-        self._refreshes = Refreshes()
 
     def __repr__(self) -> str:
         return "AzureOpenAIProvider()"
@@ -115,9 +112,7 @@ class AzureOpenAIProvider(OpenAIWire):
         """Fetch the Entra token in a worker thread when the cache has none fresh."""
         if not _entra(deployment):
             return  # an API key or a configured static token: nothing to refresh
-        scope = _scope(deployment)
-        stale = lambda: not self._tokens.fresh(scope)  # noqa: E731 - a one-line check
-        await self._refreshes.ensure(scope, stale, lambda: self._tokens.fetch(scope))
+        await self._tokens.prepare(_scope(deployment))
 
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         """Raises `Untranslatable` for a request that cannot be carried."""
@@ -141,14 +136,14 @@ class AzureOpenAIProvider(OpenAIWire):
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:
-        """OpenAI mapping, plus Azure's millisecond `retry-after-ms` on throttling; a 401 or 403
-        drops the cached Entra tokens (perhaps revoked or rotated), as Bedrock drops its snapshot.
+        """OpenAI mapping, plus Azure's millisecond `retry-after-ms` on throttling; a 401
+        (perhaps a revoked token) has the Entra tokens replaced, a 403 (this request, denied) not.
 
         A 400 with code `content_filter` already maps to `invalid_request` (a client error that
         costs nothing and is never retried); it is not an upstream fault.
         """
-        if response.status in _REVOKED:
-            self._tokens.drop()  # the next call's `prepare` fetches a new token off the loop
+        if response.status == HTTPStatus.UNAUTHORIZED:
+            self._tokens.rejected()
         mapped = wire.map_error(response, _DEPLOYMENT_FAULTS)
         if mapped.code is not ErrorCode.UPSTREAM_THROTTLED:
             return mapped

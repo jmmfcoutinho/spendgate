@@ -9,16 +9,26 @@ Resolving the chain and refreshing a role's credentials are blocking network cal
 metadata, STS), so the async `prepare` fetches a snapshot in a worker thread and `translate` signs
 with it. `prepare` takes a new snapshot once the last is `SNAPSHOT_SECONDS` old. botocore hands out
 role credentials with at least its mandatory refresh window (10 minutes; it starts refreshing at
-15) left, so a snapshot is valid for far longer than it is used. The assumption that remains: the
-chain's credentials are not revoked early. A 401 or 403 from Bedrock drops the snapshot, so the
-next call asks the chain again instead of reusing it.
+15) left, so a snapshot is valid for far longer than it is used.
+
+botocore also keeps credentials it has resolved until they near expiry, so asking the same chain
+after Bedrock rejected them returns the same ones. A 401 or 403 (AWS answers 403 to an expired,
+invalid or revoked session) therefore resolves the chain from nothing, in a new botocore session,
+in the background and at most once per `refresh.PAUSE_SECONDS`; calls keep signing with the
+snapshot in hand until the new one arrives, and it takes over only if it was found at the same
+place of the chain (`method`), for the same account where it is known (ADR-0038). That replaces
+role credentials from STS, `credential_process` and the shared files. The container and instance
+metadata endpoints may hand out the same credentials until AWS rotates them, and environment keys
+need a restart.
 """
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from functools import partial
 from http import HTTPStatus
 from typing import Final
 from urllib.parse import quote
@@ -95,6 +105,14 @@ class AwsCredentials:
     access_key: str = field(repr=False)
     secret_key: str = field(repr=False)
     token: str | None = field(default=None, repr=False)
+    # Where botocore found them (`shared-credentials-file`, `iam-role`, ...) and the account, when
+    # it knows it: a replacement must match both.
+    method: str | None = None
+    account: str | None = None
+
+    def same_identity(self, other: "AwsCredentials") -> bool:
+        accounts = {a for a in (self.account, other.account) if a is not None}
+        return self.method == other.method and len(accounts) <= 1
 
 
 type CredentialsProvider = Callable[[], AwsCredentials]
@@ -112,7 +130,13 @@ def chain_credentials() -> CredentialsProvider:
         frozen = resolved.get_frozen_credentials()  # a consistent snapshot while roles refresh
         if frozen.access_key is None or frozen.secret_key is None:
             raise CredentialsUnavailable("the AWS credentials are incomplete")
-        return AwsCredentials(frozen.access_key, frozen.secret_key, frozen.token)
+        return AwsCredentials(
+            frozen.access_key,
+            frozen.secret_key,
+            frozen.token,
+            resolved.method,
+            frozen.account_id,
+        )
 
     return get
 
@@ -167,10 +191,12 @@ class Bedrock:
         *,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._given = credentials
         self._credentials = credentials  # None: resolve the standard chain on first use
         self._clock = clock
-        self._snapshot: tuple[AwsCredentials, float] | None = None  # set only by `prepare`
-        self._refreshes = Refreshes()
+        self._snapshot: tuple[AwsCredentials, float] | None = None  # set only by `_take`
+        self._refreshes = Refreshes(clock)
+        self._write = threading.Lock()  # a refresh and a replacement store from their own threads
 
     def __repr__(self) -> str:
         return "Bedrock()"  # no credential provider, no state worth printing
@@ -202,8 +228,21 @@ class Bedrock:
             self._credentials = chain_credentials()
         return self._credentials()
 
-    def _take(self) -> None:
-        self._snapshot = (self._fetch(), self._clock())
+    def _take(self, *, replace: bool = False) -> None:
+        before = self._snapshot
+        source = (self._given or chain_credentials()) if replace else None
+        taken = source() if source is not None else self._fetch()
+        with self._write:
+            # A replacement landed while this refresh asked the chain it replaced.
+            overtaken = self._snapshot is not before and self._within(SNAPSHOT_SECONDS) is not None
+            if source is None and overtaken:
+                return
+            held = self._snapshot[0] if self._snapshot else taken
+            if source is not None and not taken.same_identity(held):
+                # A file missing while it is rewritten: the chain would go on to another identity.
+                raise CredentialsUnavailable("the replacement is for another AWS identity")
+            self._credentials = source or self._credentials
+            self._snapshot = (taken, self._clock())
 
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         if deployment.auth is not AuthMode.SIGV4 or not deployment.region:
@@ -263,8 +302,9 @@ class Bedrock:
     def error(self, response: UpstreamResponse) -> UpstreamError:
         kind = _error_type(response)
         status = response.status
-        if status in _REVOKED:
-            self._snapshot = None  # perhaps revoked or rotated: the next call asks the chain again
+        # Perhaps revoked: replaced in the background, never taken away from other calls.
+        if status in _REVOKED and self._snapshot is not None:
+            self._refreshes.replace(_CHAIN, partial(self._take, replace=True))
         if status == HTTPStatus.TOO_MANY_REQUESTS or kind in (
             "ThrottlingException",
             "ModelNotReadyException",

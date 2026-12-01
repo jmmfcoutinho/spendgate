@@ -5,16 +5,21 @@ validated OpenAI chat fields (refusing what it cannot carry, never dropping sile
 `response()` and `relay()` map answers back (`google_shapes`, `google_stream`).
 """
 
-import hashlib
 import json
 import re
+import time
 from collections.abc import Callable, Mapping
 from http import HTTPStatus
-from typing import Protocol
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.media import IMAGE_MIME_TYPES, inline_image
+from spendgate.providers.google_credentials import (
+    Credentials,
+    VertexTokens,
+    application_default,
+    service_account,
+)
 from spendgate.providers.google_shapes import (
     as_list,
     as_text,
@@ -43,11 +48,9 @@ from spendgate.providers.port import (
     never_raises_usage,
     retry_after_seconds,
 )
-from spendgate.providers.refresh import Refreshes
 from spendgate.providers.sse import asked_for_usage
 
 CHAT = "/v1/chat/completions"
-_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
 _SAFE = re.compile(r"[A-Za-z0-9._-]+")  # config values that land in the URL path
 # Gemini's image-understanding page lists png, jpeg, webp, heic and heif, not gif: a type it does
 # not document is refused rather than sent (heic and heif are not priceable images here at all).
@@ -64,19 +67,6 @@ _OPERATOR_FAULTS = frozenset(
 # out of prepaid credit answers 402 RESOURCE_EXHAUSTED, whatever the status name says.
 _OPERATOR_STATUSES = frozenset({401, 402, 403, 404})
 _TOOL_KEYS = (("description", "description"), ("parameters", "parametersJsonSchema"))
-
-
-class Credentials(Protocol):
-    @property
-    def token(self) -> str | None: ...
-
-    @property
-    def project_id(self) -> str | None: ...
-
-    @property
-    def valid(self) -> bool: ...
-
-    def refresh(self, request: object) -> None: ...
 
 
 def _part(part: Json, where: str) -> Json:
@@ -228,76 +218,6 @@ def chat_to_gemini(body: Mapping[str, Json], ceiling: int) -> dict[str, Json]:
     return out
 
 
-def _service_account(deployment: Deployment) -> Credentials:
-    """Service-account JSON from the deployment credential (the gateway holds it, nobody else)."""
-    from google.oauth2 import service_account  # noqa: PLC0415 - optional extra, Vertex only
-
-    if not deployment.credential:
-        raise ValueError("a Vertex deployment needs service-account credentials")
-    info = json.loads(deployment.credential)
-    creds: Credentials = service_account.Credentials.from_service_account_info(  # type: ignore[no-untyped-call]
-        info, scopes=[_SCOPE]
-    )
-    return creds
-
-
-class _Token(Protocol):
-    """What ADC objects share: a token and its refresh (`project_id` is optional on them)."""
-
-    @property
-    def token(self) -> str | None: ...
-
-    @property
-    def valid(self) -> bool: ...
-
-    def refresh(self, request: object) -> None: ...
-
-
-class _Ambient:
-    """`google.auth.default()` credentials plus the project it found.
-
-    Only service-account credentials carry a `project_id`; workload identity, the metadata server
-    and a developer login do not, so the project `default()` returned is kept beside them.
-    """
-
-    def __init__(self, creds: _Token, project: str | None) -> None:
-        self._creds = creds
-        self._project = project
-
-    @property
-    def token(self) -> str | None:
-        return self._creds.token
-
-    @property
-    def project_id(self) -> str | None:
-        return getattr(self._creds, "project_id", None) or self._project
-
-    @property
-    def valid(self) -> bool:
-        return self._creds.valid
-
-    def refresh(self, request: object) -> None:
-        self._creds.refresh(request)
-
-
-def _application_default() -> Credentials:
-    """Application default credentials (workload identity, metadata server, `gcloud` login).
-
-    `default()` may ask the metadata server for the project, a blocking call; it runs where the
-    token refresh does, in `prepare`'s worker thread.
-    """
-    import google.auth  # noqa: PLC0415 - optional extra, Vertex only
-
-    creds, project = google.auth.default(scopes=[_SCOPE])
-    return _Ambient(creds, project)
-
-
-def _digest(deployment: Deployment) -> str:
-    if deployment.ambient:
-        return "adc"  # one identity per process: every ADC deployment shares its token
-    return hashlib.sha256(deployment.credential.encode()).hexdigest()
-
-
 class GoogleProvider:
     """Gemini API key or Vertex AI bearer auth. Credentials are injectable for tests."""
 
@@ -308,11 +228,11 @@ class GoogleProvider:
         credentials: Callable[[Deployment], Credentials] | None = None,
         *,
         ambient: Callable[[], Credentials] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._source = credentials or _service_account
-        self._ambient = ambient or _application_default
-        self._cache: dict[str, Credentials] = {}  # keyed by a digest, never by the secret
-        self._refreshes = Refreshes()
+        self._tokens = VertexTokens(
+            credentials or service_account, ambient or application_default, clock
+        )
 
     def validate(self, req: CleanRequest) -> Refusal | None:
         """Chat completions only; field refusals come from `translate`, after the ceiling."""
@@ -324,15 +244,8 @@ class GoogleProvider:
 
     async def prepare(self, deployment: Deployment) -> None:
         """Vertex: load and refresh the token (service account or ADC) in a worker thread."""
-        if deployment.auth is not AuthMode.BEARER_TOKEN:
-            return  # a Gemini API key never expires
-        key = _digest(deployment)
-
-        def stale() -> bool:
-            creds = self._cache.get(key)
-            return creds is None or not creds.valid
-
-        await self._refreshes.ensure(key, stale, lambda: self._credentials(deployment))
+        if deployment.auth is AuthMode.BEARER_TOKEN:  # a Gemini API key never expires
+            await self._tokens.prepare(deployment)
 
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         if (refusal := self.validate(req)) is not None:
@@ -356,34 +269,13 @@ class GoogleProvider:
             return url, headers | {"x-goog-api-key": d.credential}
         if d.auth is not AuthMode.BEARER_TOKEN:
             raise ValueError(f"google does not support auth mode {d.auth.value}")
-        creds = self._readied(d)
+        creds = self._tokens.ready(d)
         if not d.region or not _SAFE.fullmatch(d.region) or not creds.project_id:
             raise ValueError("a Vertex deployment needs a region and a credential project")
         where = f"projects/{creds.project_id}/locations/{d.region}/publishers/google/models"
         return f"{base}/v1/{where}/{d.model}:{method}", headers | {
             "authorization": f"Bearer {creds.token}"
         }
-
-    def _readied(self, d: Deployment) -> Credentials:
-        """What `prepare` readied, without asking `valid` again: a token google-auth marks
-        invalid is still minutes from expiry (its refresh threshold), so it is safe to sign
-        with, and a refresh here would block the loop. A direct caller without `prepare` has
-        nothing cached and loads inline."""
-        creds = self._cache.get(_digest(d))
-        return creds if creds is not None and creds.token else self._credentials(d)
-
-    def _credentials(self, d: Deployment) -> Credentials:
-        key = _digest(d)
-        if (creds := self._cache.get(key)) is None:
-            made = self._ambient() if d.ambient else self._source(d)
-            creds = self._cache.setdefault(key, made)
-        if not creds.valid:  # google-auth treats a token near expiry as invalid (network refresh)
-            from google.auth.transport import requests  # noqa: PLC0415 - optional extra
-
-            creds.refresh(requests.Request())
-        if not creds.token:
-            raise ValueError("Vertex credentials produced no token")
-        return creds
 
     @never_raises_response
     def response(self, req: CleanRequest, resp: UpstreamResponse) -> UpstreamResponse:
@@ -417,6 +309,8 @@ class GoogleProvider:
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:
+        if response.status == HTTPStatus.UNAUTHORIZED:  # perhaps a revoked Vertex token
+            self._tokens.rejected()
         err = dig(load(response.body), "error")
         status_name = as_text(dig(err, "status"))
         # A bad API key arrives as INVALID_ARGUMENT; it is our fault, not the caller's.

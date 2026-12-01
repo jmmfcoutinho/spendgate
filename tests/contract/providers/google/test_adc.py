@@ -5,7 +5,8 @@ from dataclasses import replace
 import google.auth
 import pytest
 
-from spendgate.providers.google import GoogleProvider, _application_default
+from spendgate.providers.google import GoogleProvider
+from spendgate.providers.google_credentials import application_default
 from tests.contract.providers.google.helpers import (
     TOKEN,
     USER,
@@ -36,7 +37,7 @@ def test_adc_takes_the_project_google_auth_found_and_asks_for_cloud_platform(
         return creds, "adc-project"
 
     monkeypatch.setattr(google.auth, "default", default)
-    made = _application_default()
+    made = application_default()
     assert seen["scopes"] == ["https://www.googleapis.com/auth/cloud-platform"]
     assert made.project_id == "adc-project" and not made.valid
     made.refresh(object())

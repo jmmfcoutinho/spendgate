@@ -112,13 +112,15 @@ def test_a_token_is_refreshed_near_expiry() -> None:
     cred = FakeCredential(lifetime=3600, now=1000)
     clock = {"now": 1000.0}
     tokens = EntraTokens(cred, clock=lambda: clock["now"])
-    assert tokens.fetch("s") == f"{TOKEN}-1"
+    tokens.fetch("s")
+    assert tokens.ready("s") == f"{TOKEN}-1"
     clock["now"] = 1000 + 3600 - 301  # still outside the 5 minute margin
     assert tokens.fresh("s")
     clock["now"] = 1000 + 3600 - 299
     assert not tokens.fresh("s")
     assert tokens.cached("s") == f"{TOKEN}-1"  # still sendable until it expires
-    assert tokens.fetch("s") == f"{TOKEN}-2"
+    tokens.fetch("s")
+    assert tokens.ready("s") == f"{TOKEN}-2"
     assert len(cred.calls) == 2
 
 
