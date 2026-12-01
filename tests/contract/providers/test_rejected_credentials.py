@@ -304,6 +304,17 @@ async def test_t_idn_08_an_endpoint_that_caches_is_asked_again_but_not_stormed(
     assert await rig.sent() == "3"
 
 
+async def turn(n: int) -> None:
+    """One turn of the event loop, and one thread round trip in ten.
+
+    A loop that never waits starves the thread that fetches the token (it needs the interpreter
+    lock), and on a slow machine the test then takes minutes."""
+    if n % 10:
+        await asyncio.sleep(0)
+    else:
+        await asyncio.to_thread(int)
+
+
 # --- what other calls rely on --------------------------------------------------------------------
 
 
@@ -318,9 +329,11 @@ async def test_t_idn_06_a_call_keeps_its_token_until_it_is_sent_whatever_other_c
     calls: list[asyncio.Task[str]] = []
     for _ in range(20):
         calls += [asyncio.create_task(rig.sent()) for _ in range(10)]
+        n = 0
         while not all(call.done() for call in calls):
             rig.answer(flood, case.code)
-            await asyncio.sleep(0)
+            await turn(n)
+            n += 1
     await rig.settled()
     assert [c.exception() for c in calls] == [None] * 200
     assert {c.result() for c in calls} <= {"1", "2"}
@@ -343,9 +356,11 @@ async def test_t_idn_06_error_answers_never_put_the_aws_chain_on_the_event_loop(
 
     monkeypatch.setattr(RefreshableCredentials, "get_frozen_credentials", asked)
     calls = [asyncio.create_task(rig.sent()) for _ in range(10)]
+    n = 0
     while not all(call.done() for call in calls):
         rig.answer(403, "AccessDeniedException")
-        await asyncio.sleep(0)
+        await turn(n)
+        n += 1
     await rig.settled()
     assert threads and threading.get_ident() not in threads
 
@@ -759,9 +774,11 @@ async def test_a_key_whose_refresh_outlasted_it_is_used_not_retired(
     assert await asyncio.to_thread(gate.entered.wait, GATE_TIMEOUT_S)
     clock.moved += RETIRED_SECONDS
     gate.opened.set()
+    n = 0
     while not waiting.done():  # one answer per turn: in the gap after the flight has landed too
         rig.answer(401)
-        await asyncio.sleep(0)
+        await turn(n)
+        n += 1
     with pytest.raises(ValueError, match="no Vertex token is ready"):
         await waiting
     assert threading.get_ident() not in gate.threads
