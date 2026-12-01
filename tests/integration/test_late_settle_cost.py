@@ -25,6 +25,7 @@ from tests.conftest import FakeClock
 from tests.fakes import FakeUpstream, FakeUsage, Script
 from tests.integration.harness import NOW_MS, Stack, async_test, open_stack
 from tests.integration.stream_rig import DONE, chat_chunk, chat_usage
+from tests.integration.test_close_retry import SettleDown, no_sleep
 from tests.integration.test_gateway_streaming import SEEN, gated, open_call, priced
 from tests.integration.test_local_support import BODY, CHAT, settings_in
 
@@ -127,6 +128,54 @@ async def test_m04_a_late_streams_cost_comment_reports_the_swept_hold(tmp_path: 
         assert await booked(s, rid) == hold.format()
         (row,) = await s.ledger.get_calls(rid)
         assert (row.outcome, row.usage_cost_nano) == (Outcome.OK, priced(s))
+
+
+@async_test
+async def test_a_stream_the_ledger_did_not_settle_ends_without_a_cost_comment(
+    tmp_path: Path,
+) -> None:
+    """No number is known, so none is shown: the stream still ends normally, with `[DONE]`."""
+    ledger = SettleDown()
+    kwargs: dict[str, object] = {"sleep": no_sleep}
+    async with gated(tmp_path, wrap_ledger=ledger.wrap, pipeline_kwargs=kwargs) as (s, up):
+        call = await open_call(s)
+        up.streams[0].put(chat_chunk("Hi") + chat_usage(SEEN) + DONE)
+        up.streams[0].end()
+        text = (await call.read_all()).decode()
+        await call.finish()
+        assert ": spendgate" not in text and text.endswith(DONE.decode())
+        assert s.pipeline.unsettled() == {s.observer.held[0].request_id}
+
+
+@async_test
+async def test_a_stream_that_cost_nothing_still_carries_its_cost_comment(tmp_path: Path) -> None:
+    """Zero is a known charge, not a missing one."""
+    async with gated(tmp_path) as (s, up):
+        call = await open_call(s)
+        nothing = FakeUsage(input_tokens=0, output_tokens=0)
+        up.streams[0].put(chat_chunk("Hi") + chat_usage(nothing) + DONE)
+        up.streams[0].end()
+        text = (await call.read_all()).decode()
+        await call.finish()
+        rid = s.observer.held[0].request_id
+        assert f": spendgate request_id={rid} cost=0.000000000 USD " in text
+        assert await s.totals() == (0, 0)
+
+
+@async_test
+async def test_a_close_the_ledger_did_not_answer_reports_the_gateways_decision(
+    tmp_path: Path,
+) -> None:
+    """The event (log line, spend metric) then carries what the gateway decided, the usage here,
+    never the hold; the client gets no number at all."""
+    ledger = SettleDown()
+    kwargs: dict[str, object] = {"sleep": no_sleep}
+    async with open_stack(tmp_path, wrap_ledger=ledger.wrap, pipeline_kwargs=kwargs) as s:
+        r = await s.chat()
+        assert r.status_code == 200 and "x-spendgate-cost" not in r.headers
+        (event,) = s.observer.settled
+        assert priced(s) < event.hold.nano
+        assert (event.charged.nano, event.released) == (priced(s), False)
 
 
 @async_test
