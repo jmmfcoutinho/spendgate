@@ -64,7 +64,9 @@ async def test_t_idn_06_one_keys_rejections_never_cost_another_keys_call(
         calls = [asyncio.create_task(call(s, victim)) for _ in range(8)]
         while not all(c.done() for c in calls):
             provider.error(UpstreamResponse(status, {}, b"{}"))
-            await asyncio.sleep(0)
+            # Not `sleep(0)`: a loop that never waits can starve the ledger's thread past the hold's
+            # deadline on a slow machine, and the call is then refused for that.
+            await asyncio.to_thread(int)
         assert [c.result() for c in calls] == [200] * 8
         assert idp.issued <= 2
         await settled(provider)
