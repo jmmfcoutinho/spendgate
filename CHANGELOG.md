@@ -18,8 +18,9 @@ All notable changes to this project are documented here. The format follows
   the metric still carry what the gateway decided to charge. What is booked has not changed.
   **If you read the header as the usage cost** (to bill usage through, for example), it can now be
   higher after a sweep, and an error reply (a 4xx or 429) can carry a cost above zero: use
-  `usage_cost_nano` in `GET /admin/v1/calls/{request_id}`, or `spendgate usage --basis usage`
-  (#124, pen test SG-PT-06, M-04, ADR-0037).
+  `usage_cost_nano` in `GET /admin/v1/calls/{request_id}` (null when no usage was reported), or
+  `spendgate usage --basis usage`; both need an admin key with `usage:read` (#124, pen test
+  SG-PT-06, M-04, ADR-0037).
 
 ## [0.6.0] - 2026-11-30
 

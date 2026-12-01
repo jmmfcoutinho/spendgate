@@ -35,7 +35,7 @@ ADR-0009 and protocol section 5 define the header as the cost the ledger booked.
 
 - Public behaviour: after a sweep the header, the comment, the log line and the metric can be higher
   than before, and an error reply (a 4xx or 429) can carry a cost above zero. A client that bills
-  usage through must read `usage_cost_nano` (`GET /admin/v1/calls/{request_id}`) or
-  `spendgate usage --basis usage` instead.
+  usage through must read `usage_cost_nano` (`GET /admin/v1/calls/{request_id}`; null when no usage
+  was reported) or `spendgate usage --basis usage` instead. Both need an admin key with `usage:read`.
 - A `MoneyLedger` of your own that does not fill `total_nano` sends no cost header and no comment.
 - No configuration, error code, schema or migration change.

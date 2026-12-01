@@ -739,7 +739,7 @@ turns away writes one `spendgate.internal` event at level `ERROR`:
 | `where` | What the client sees | Money |
 |---|---|---|
 | `steps.prepare` | `400 invalid_request` | Nothing held |
-| `pipeline.handle` | `500 internal_error` | Any hold is left to the sweeper; `charged` is `false` (not known) |
+| `pipeline.handle` | `500 internal_error` | A hold that was not closed is left to the sweeper; one closed before the fault keeps its charge; `charged` is `false` (not known) |
 | `pipeline.forward` | `500 internal_error` | Full hold if the request was sent, else released |
 | `pipeline.watch` | A stream's kill-switch and session facts could not be read after the hold. The first failed read is retried at once and the stream goes on if that works; a second failure, or no answer within the hold's 10 s, gives `503 ledger_unavailable` (stream not started) | Never sent: released |
 | `routing.translate` | `500 internal_error` | Never sent: released |

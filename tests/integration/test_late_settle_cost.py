@@ -19,6 +19,7 @@ from spendgate.core.outcomes import Outcome, ReservationState
 from spendgate.gateway.logs import configure_json_logging
 from spendgate.gateway.metrics import Metrics
 from spendgate.gateway.wiring import GatewayObserver
+from spendgate.ledger.port import LedgerUnavailable, Settlement
 from spendgate.ledger.sqlite import SqliteLedger
 from spendgate.local.runtime import Call, Runtime
 from spendgate.pipeline import tracing
@@ -110,6 +111,13 @@ async def test_a_release_after_the_sweep_reports_the_swept_hold_not_zero(tmp_pat
         assert (event.charged, event.released) == (hold, False)
 
 
+class ReleaseDown(SettleDown):
+    """A ledger whose `release` fails: the hold of an unbilled call stays pending."""
+
+    async def release(self, *args: object, **kwargs: object) -> Settlement:
+        raise LedgerUnavailable("gone")
+
+
 class SettleSpans:
     """A tracer that keeps the attributes of each settle span."""
 
@@ -152,6 +160,24 @@ async def test_the_settle_span_of_a_release_after_the_sweep_says_it_was_not_rele
         (event,) = s.observer.settled
         (span,) = tracer.seen
         assert (span["spendgate.released"], event.released) == (False, False)
+
+
+@async_test
+async def test_the_settle_span_of_an_unanswered_release_says_the_hold_is_not_booked(
+    tmp_path: Path,
+) -> None:
+    """The ledger took no release: the span says the gateway decided to release (`released`) and
+    that nothing is known to be booked (`booked`)."""
+    ledger, tracer = ReleaseDown(), SettleSpans()
+    kwargs: dict[str, object] = {"sleep": no_sleep, "tracer": tracer}
+    script = Script(status=429)
+    async with open_stack(
+        tmp_path, fake=FakeUpstream(default=script), wrap_ledger=ledger.wrap, attempts=1,
+        pipeline_kwargs=kwargs,
+    ) as s:  # fmt: skip
+        await s.chat("alpha-one")
+        (span,) = tracer.seen
+        assert (span["spendgate.released"], span["spendgate.booked"]) == (True, False)
 
 
 @async_test
