@@ -251,11 +251,14 @@ the [roadmap](../../ROADMAP.md). Also: the Compose ledger is in EUR with its own
 ## Container image
 
 Each release publishes two images to GitHub Container Registry, built in CI from the tagged commit
-with an SBOM and provenance, and signed keyless with [cosign](https://docs.sigstore.dev/):
+with an SBOM and provenance, and signed keyless with [cosign](https://docs.sigstore.dev/). Both are
+multi-platform (`linux/amd64`, `linux/arm64`):
 
 - `ghcr.io/jmmfcoutinho/spendgate:<version>`: the base install (SQLite ledger, no optional extra).
 - `ghcr.io/jmmfcoutinho/spendgate:<version>-full`: adds the `postgres`, `bedrock`, `google`,
-  `azure` and `tokenizer` extras (the Postgres ledger and the credentials those providers need).
+  `azure` and `tokenizer` extras (the Postgres ledger and the credentials those providers need;
+  `tokenizer` has no effect yet). Neither image has the `otel` extra
+  ([traces](../operations.md#metrics-and-logs)).
 
 The image carries its own Python, so the host needs neither Python 3.13 nor a checkout. It runs as
 a non-root user; the entrypoint is `spendgate` and the default command is
@@ -264,7 +267,7 @@ volume for the SQLite ledger). Verify the signature before you run it; the ident
 release workflow at the version's tag (the command below also needs `jq`):
 
 ```bash
-v=0.1.1          # for the full image, verify "ghcr.io/jmmfcoutinho/spendgate:$v-full" instead
+v=X.Y.Z          # the release you want; for the full image, verify "ghcr.io/jmmfcoutinho/spendgate:$v-full" instead
 digest=$(cosign verify "ghcr.io/jmmfcoutinho/spendgate:$v" \
   --certificate-identity "https://github.com/jmmfcoutinho/spendgate/.github/workflows/release.yml@refs/tags/v$v" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com \

@@ -74,7 +74,7 @@ Used at `catalog`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `paths` | list of string | `[]` | Override files in the catalog format, applied in order after the bundled catalog. An entry replaces the bundled one with the same id and `effective_from`. |
+| `paths` | list of string | `[]` | Override files in the catalog format, applied in order after the bundled catalog. An entry replaces the bundled one with the same id, `effective_from` and `regions`. |
 
 ## Provider
 

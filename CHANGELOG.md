@@ -19,14 +19,22 @@ All notable changes to this project are documented here. The format follows
   **If you read the header as the usage cost** (to bill usage through, for example), it can now be
   higher after a sweep, and an error reply (a 4xx or 429) can carry a cost above zero: use
   `usage_cost_nano` in `GET /admin/v1/calls/{request_id}` (null when no usage was reported), or
-  `spendgate usage --basis usage`; both need an admin key with `usage:read` (#124, pen test
-  SG-PT-06, M-04, ADR-0037).
+  `spendgate usage --basis usage`; through the admin API both need a key with `usage:read` (#124,
+  pen test SG-PT-06, M-04, ADR-0037).
 - The daily price watch no longer fails on one passing error of a provider's price list: the AWS,
   Azure and Google importers try a 408, a 429, a 5xx or a dropped connection again, four times at
   most, and the error names the HTTP status. A page that keeps failing still fails the run (#149).
   A page that ends before the length its server announced is no longer taken for a whole one; cut
   short, Google's locations page could have dropped Regions from a proposed Vertex block. Maintainer
   scripts only: the proxy fetches no prices at runtime.
+- Documentation that had drifted from the code; no behaviour changes. The admin OpenAPI: `status`,
+  `usage` and error fields, `allowed_models` (`null` means every routed model, an empty list is
+  refused) and the default of `strict_overrun` (`defaults.strict_overrun`). The wire protocol: the
+  reasons of `forbidden` (`no_budget`, `scope_disabled`) and Azure OpenAI speech. Also metric names
+  and labels, `usage --by` and `--tag`, the catalog override key, readiness warnings, the telemetry
+  sentence of SECURITY.md (an alert webhook or OTLP export you configure does send data) and stale
+  versions and counts. Three tests hold commands quoted in the guides, quoted metrics and two
+  admin responses to the code.
 
 ## [0.6.0] - 2026-11-30
 

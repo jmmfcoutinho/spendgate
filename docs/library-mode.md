@@ -53,8 +53,8 @@ the ledger connections (`await guard.aclose()` for async clients).
 - **Routes.** With no config file, `guard` routes every model in the bundled catalog (plus a file
   passed as `catalog=`) of each provider whose credential is available: `OPENAI_API_KEY` for
   OpenAI, `ANTHROPIC_API_KEY` for Anthropic, or pass `provider_keys={"openai": "..."}`. No
-  credential means an error that names both variables. Other providers (Azure, Bedrock, Google,
-  ElevenLabs) need a config file: `guard(cap=..., config="spendgate.yaml")`. Its `bootstrap`
+  credential means an error that names both variables. Other providers (Azure OpenAI, Azure
+  Speech, Bedrock, Google, ElevenLabs) need a config file: `guard(cap=..., config="spendgate.yaml")`. Its `bootstrap`
   section is not applied; the cap comes from `cap=`. These routes have no `region`, so they are
   priced by region-less entries only; a model whose entries all list `regions` is not routed
   ([catalog-how-to.md](catalog-how-to.md) section 8).

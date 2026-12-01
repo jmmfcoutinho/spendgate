@@ -73,9 +73,10 @@ Rules the pipeline relies on:
    (`my_provider_stream.py`). `providers` may import only `core`, and adapters never import each
    other (`uv run lint-imports` enforces it). The shared SSE codec is `providers/sse.py`; the
    shared off-loop credential refresh is `providers/refresh.py`.
-2. **Register it.** The slug appears in four places: the `PROVIDERS` tuple in
+2. **Register it.** Add the slug to the `PROVIDERS` tuple in
    `src/spendgate/core/catalog.py`, `ProviderSlug` in `src/spendgate/config/schema.py`,
-   `build_providers` in `src/spendgate/pipeline/adapters.py`, and the expected sets in
+   `build_providers` in `src/spendgate/pipeline/adapters.py`, the import-linter contract "provider
+   adapters are independent" in `pyproject.toml`, and the expected sets in
    `tests/unit/test_layout.py` and `tests/unit/test_catalog.py`. If it needs a new `auth` mode,
    extend `AuthMode` in the port and `AuthName` in the schema.
 3. **Price it.** Add catalog entries for its models and a `providers.<slug>.free_statuses` block
@@ -97,8 +98,8 @@ Rules the pipeline relies on:
 
 ## Size limits
 
-Each adapter file is at most 400 non-blank lines, and functions about 50 (CONTRIBUTING sets both;
-the adapter limit is a hard check). Split a big adapter into `<slug>_shapes.py` and
+Each adapter file is at most 400 non-blank lines and each function at most 50, both hard checks on
+the ruff-formatted text (CONTRIBUTING). Split a big adapter into `<slug>_shapes.py` and
 `<slug>_stream.py` rather than growing one file, as the OpenAI and Bedrock adapters do. Check:
 
 ```bash

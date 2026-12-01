@@ -1,6 +1,6 @@
 # spendgate design at a glance
 
-**spendgate** is a small, auditable LLM spend guard: a Python SDK plus an OpenAI/Anthropic-compatible proxy. The proxy holds the provider keys and refuses any call that could break a budget, before the provider is contacted. v0.1 is built and tested locally; cloud patterns come later (see the [roadmap](../ROADMAP.md)).
+**spendgate** is a small, auditable LLM spend guard: a Python SDK plus an OpenAI/Anthropic-compatible proxy. The proxy holds the provider keys and refuses any call that could break a budget, before the provider is contacted. It is built and tested locally; cloud patterns come later (see the [roadmap](../ROADMAP.md)).
 
 ## What it guarantees
 
@@ -32,15 +32,15 @@
 | Doc | What it fixes |
 |---|---|
 | [decisions.md](./decisions.md) | Name, Apache-2.0 licence, hosting, ledger currency, no telemetry, providers, Python 3.13+, local-first |
-| [architecture.md](./architecture.md) + [ADRs 0001–0005](./adr/) | Packages, import rules, pipeline order, Starlette, fail closed, integer money, SQLite + Postgres |
+| [architecture.md](./architecture.md) + [ADRs](./adr/) | Packages, import rules, pipeline order, Starlette, fail closed, integer money, SQLite + Postgres |
 | [protocol.md](./protocol.md) + [admin-openapi.yaml](./admin-openapi.yaml) | Endpoints, allowlists, headers, error codes and statuses, admin API |
 | [data-model.md](./data-model.md) + [ledger-state-machine.md](./ledger-state-machine.md) | Tables (SQL), reservation states, 19 money scenarios (simulated in SQLite) |
 | [catalog-schema.md](./catalog-schema.md) (+ `.json`, example) | Price file format; every price of a private tool that predates spendgate, expressed as data |
-| [threat-model.md](./threat-model.md) | 20 threats, controls, test ids, 6 accepted risks |
+| [threat-model.md](./threat-model.md) | Threats, controls, test ids, accepted risks |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) + `lightweight_report.py` | Code style, tests, quality gates, size report, release process |
 | [reviews/](reviews/) | Code, security, load, verification and live-smoke reviews of v0.1 and the v0.2 live smoke test, with findings and severities |
 
-## Accepted risks in v0.1
+## Accepted risks
 
 | Risk | Why accepted |
 |---|---|
@@ -49,9 +49,10 @@
 | A key holder can mislabel user, tags or session inside its own scope | Labels never move money to another budget |
 | Provider-reported usage is billed as reported | Absurd numbers are flagged and alerted, never silently capped |
 | A key holder can lock its own budget with open holds until leases expire | Limits per key bound it; leases expire |
+| Failed authentication is not throttled per caller address | A fake key costs one indexed ledger read and nothing else; many callers can share one address |
 
 Also by design: SDK-only (library) mode is cooperative. Code holding a provider key can skip it; the proxy plus perimeter is the enforced mode.
 
-## Still open
+## Name check
 
-Some catalog prices are still `verified: false` until re-checked against the provider's page. The name check is done: the trademark registers (USPTO; EUIPO, UK IPO and national offices through TMview) were searched on 2026-11-20 with no result for "spendgate"; see [decisions.md](decisions.md).
+The name check is done: the trademark registers (USPTO; EUIPO, UK IPO and national offices through TMview) were searched on 2026-11-20 with no result for "spendgate"; see [decisions.md](decisions.md).

@@ -2,9 +2,10 @@
 
 schemathesis is not installed (and may not be added), so this is the small subset of JSON Schema the
 admin spec uses: `$ref`, `allOf`, `type` (also a list with `null`), `enum`, `properties` /
-`required`, `items`, string `pattern` / `minLength` / `maxLength` / `format: date-time`, and numeric
-`minimum` / `maximum`. `valid` yields documents that satisfy the schema; `hostile` yields the same
-documents with a few values swapped for boundary or wrong-typed ones, which is what finds crashes.
+`required`, `items` with `minItems` / `maxItems`, string `pattern` / `minLength` / `maxLength` /
+`format: date-time`, and numeric `minimum` / `maximum`. `valid` yields documents that satisfy the
+schema; `hostile` yields the same documents with a few values swapped for boundary or wrong-typed
+ones, which is what finds crashes.
 """
 
 from datetime import datetime
@@ -99,7 +100,8 @@ def valid(schema: Schema, spec: Schema, depth: int = 0) -> st.SearchStrategy[Any
             options.append(_string(schema))
         elif kind == "array":
             item = valid(schema.get("items", {}), spec, depth + 1) if depth < 4 else st.nothing()
-            options.append(st.lists(item, max_size=min(schema.get("maxItems", 4), 4)))
+            low, high = schema.get("minItems", 0), min(schema.get("maxItems", 4), 4)
+            options.append(st.lists(item, min_size=low, max_size=high))
         elif kind == "object":
             options.append(_object(schema, spec, depth))
     return st.one_of(options)

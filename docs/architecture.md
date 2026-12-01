@@ -1,6 +1,6 @@
 # spendgate architecture
 
-Status: current for v0.1.1 (first written 2026-11-13). Decisions: [decisions.md](./decisions.md). ADRs: [0001](adr/0001-ports-and-adapters.md) to [0022](adr/0022-stable-error-codes.md) (0020 was not used).
+Status: current (first written 2026-11-13). Decisions: [decisions.md](./decisions.md). ADRs: [adr/](adr/).
 
 ## 1. Components
 
@@ -47,10 +47,10 @@ Every component above is exactly one package. Rows show the one-line job and the
 
 Notes:
 - `catalog/prices.yaml` and `catalog/schema.json` are data, not a package. `config` reads them; `core.catalog.parse` validates and resolves.
-- Only `spendgate.gateway` imports Starlette: today `gateway.app`, `gateway.admin`, `gateway.admin_http`, `gateway.admin_budgets`, `gateway.admin_scopes`, `gateway.admin_reports` and `gateway.observability`. `cli.serve` imports uvicorn to run the gateway apps, and nothing else imports uvicorn. `pipeline` stays framework free so `local` can reuse it. Three import-linter contracts check this ("pipeline has no HTTP framework", "only the gateway imports Starlette", "only cli.serve imports uvicorn"). A fourth, "only the catalog command uses the LiteLLM mapper", keeps `core.litellm` and `cli.catalog` out of reach of everything that serves calls.
+- Only `spendgate.gateway` imports Starlette. `cli.serve` imports uvicorn to run the gateway apps, and nothing else imports uvicorn. `pipeline` stays framework free so `local` can reuse it. Three import-linter contracts check this ("pipeline has no HTTP framework", "only the gateway imports Starlette", "only cli.serve imports uvicorn"). A fourth, "only the catalog command uses the LiteLLM mapper", keeps `core.litellm` and `cli.catalog` out of reach of everything that serves calls.
 - No package is named `utils` or `common`. Shared code goes to `core` if pure, or to its owner package.
 - Sibling adapters never import each other: `ledger.sqlite` vs `ledger.postgres`, and each provider module vs the others.
-- Limits (RPM, TPM, concurrency) are per process in v0.1; budgets are exact in the ledger. A shared limiter store is on the [roadmap](../ROADMAP.md).
+- Limits (RPM, TPM, concurrency) are per process; budgets are exact in the ledger. A shared limiter store is on the [roadmap](../ROADMAP.md).
 
 ## 3. Request path
 

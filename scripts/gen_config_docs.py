@@ -187,7 +187,7 @@ D: dict[str, str] = {
     # CatalogPaths
     "CatalogPaths.paths": (
         "Override files in the catalog format, applied in order after the bundled catalog. "
-        "An entry replaces the bundled one with the same id and `effective_from`."
+        "An entry replaces the bundled one with the same id, `effective_from` and `regions`."
     ),
     # Provider / DeploymentSpec
     "Provider.base_url": (

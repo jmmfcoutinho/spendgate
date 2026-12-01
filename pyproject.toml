@@ -34,6 +34,7 @@ postgres = [
     # 3.3 reads the DSN and connection options per connection (rotated passwords, IAM tokens).
     "psycopg-pool>=3.3.0",
 ]
+# No effect yet: nothing in src passes a tokenizer to the estimate (`core.estimate`).
 tokenizer = [
     "tiktoken>=0.14.0",
 ]
