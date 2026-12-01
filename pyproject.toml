@@ -112,6 +112,7 @@ python_version = "3.13"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["scripts"]  # the maintainer scripts share modules, as when run directly
 addopts = "--strict-markers --strict-config -m 'not live'"
 markers = [
     "slow: long-running test",

@@ -40,7 +40,7 @@ import argparse
 import json
 import re
 import sys
-import urllib.error
+import time
 import urllib.request
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlsplit
 
+import price_download
 import yaml
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -720,18 +721,22 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         raise DownloadError(f"the Price List answered {code} (a redirect); refusing to follow it")
 
 
-def fetch(url: str) -> bytes:
+def fetch(url: str, sleep: Callable[[float], None] = time.sleep) -> bytes:
     """GET an https URL on the Price List host, no redirects, at most MAX_BYTES."""
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname != HOST:
         raise DownloadError(f"refusing to download from {url}")
     opener = urllib.request.build_opener(_NoRedirect)
     request = urllib.request.Request(url, headers={"User-Agent": "spendgate-price-import"})  # noqa: S310
-    try:
+
+    def read() -> bytes:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as resp:
-            body: bytes = resp.read(MAX_BYTES + 1)
-    except (OSError, urllib.error.URLError) as exc:
-        raise DownloadError(f"cannot download {url} ({type(exc).__name__})") from None
+            return price_download.read_whole(resp, MAX_BYTES)
+
+    try:
+        body = price_download.get(read, sleep=sleep)
+    except price_download.DownloadFailed as exc:
+        raise DownloadError(f"cannot download {url} ({exc})") from None
     if len(body) > MAX_BYTES:
         raise DownloadError(f"{url} is larger than {MAX_BYTES} bytes; refusing it")
     return body
