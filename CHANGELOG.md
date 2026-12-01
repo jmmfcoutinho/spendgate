@@ -6,8 +6,28 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading from 0.6.0:** no migration and no config change is needed. With Entra ID, set
-`AZURE_TOKEN_CREDENTIALS` (see Changed): until then `check-config` and `serve` print a warning.
+## [0.6.1] - 2026-12-01
+
+A patch release: it fixes a regression of 0.6.0 for Azure with Entra ID. Who should upgrade: anyone
+on 0.6.0 who signs in to Azure OpenAI or Azure Speech with Entra ID, as soon as possible; and anyone
+else on 0.6.0 when convenient. Known issues that are not fixed here: #125, #126, #147 and #155.
+
+**Upgrading from 0.6.0:** no migration and no config change is needed. Four things can be noticed:
+
+- With Entra ID, set `AZURE_TOKEN_CREDENTIALS` to the one kind of credential the host uses (see
+  Changed): until then `check-config` and `serve` print a warning.
+- If you read `X-Spendgate-Cost` as the usage cost, it can now be higher after a sweep, and an error
+  reply can carry a cost above zero (see Fixed, #124). Read `usage_cost_nano` in
+  `GET /admin/v1/calls/{request_id}` instead (`spendgate usage --basis usage` for totals). What is
+  booked has not changed.
+- Two database logins that 0.6.0 let through now fail closed (calls: `ledger_unavailable`; at start,
+  `serve` does not start): with a token expired by the host's clock and no other in hand, and after a failed connect when the new identity
+  client cannot be made, gives no usable token or is for another identity, and the token in hand has
+  expired or there is none. Check the host's clock and its identity endpoint (see Fixed, T-IDN-09).
+- To change the cloud identity of a running gateway on purpose (another service account, another AWS
+  source), restart it: except with Entra ID, the identity first used is kept, as far as it can be
+  compared (ADR-0038). A Vertex service account key given as a `file:` reference takes over on
+  `SIGHUP`.
 
 ### Changed
 
@@ -46,7 +66,11 @@ All notable changes to this project are documented here. The format follows
 - A failed token refresh no longer fails calls while the token in hand has not expired (Azure,
   Vertex AI, database logins), and a provider token is then fetched again after 30 seconds instead
   of on every call. An empty or already expired database token falls back to the one in hand
-  (T-IDN-09). A Vertex AI key that was rotated out is dropped from memory, once its last token has
+  (T-IDN-09). Two database logins that 0.6.0 let through now fail closed: an expired token, by the
+  host's clock, with none in hand; and, after a failed connect with no unexpired token in hand, one
+  whose new identity client cannot be made, gives no usable token or is for another identity (the
+  next login works).
+  A Vertex AI key that was rotated out is dropped from memory, once its last token has
   expired, at the next token refresh, new key or 401, instead of being kept until a restart.
 - A call that was still running when a sweeper charged its hold reported its usage cost in
   `X-Spendgate-Cost` and in a stream's cost comment, while the ledger kept the larger swept hold; a
@@ -80,6 +104,18 @@ All notable changes to this project are documented here. The format follows
 
 A hardening release with fixes from the penetration test of 0.4.0. Several defaults get stricter.
 Known issues from that test that are not fixed here: #124, #125, #126 and #127.
+
+**Added on 2026-12-01: two things these notes left out.**
+
+- **Azure with Entra ID: regression.** On Azure OpenAI and Azure Speech deployments with `auth: bearer_token` and
+  Entra ID (`credential: entra`), one caller's 401 or 403 from Azure can make another caller's call fail with
+  `500 internal_error`. Such a call is not sent and is charged 0; a retry works unless rejections keep arriving. These notes also say that
+  after a 401 or 403 the next call fetches a new token: with the real azure-identity library it gets the same
+  token back from that library's own cache. Until a fixed release, use `auth: api_key` on those deployments, or do
+  not upgrade to 0.6.0. Going back to 0.5.0 is not a drop-in: it refuses `credential: entra`. API keys and static
+  bearer tokens are not affected.
+- **Known issue #147:** the provider error codes the circuit breaker reads (ADR-0033, below) were merged without
+  being checked against the providers' documentation.
 
 **Upgrading from 0.5.0:** no migration is needed, but seven things can change what a running gateway
 does.
