@@ -4,7 +4,7 @@
 # The fake shares spendgate's network namespace and listens on 127.0.0.1:9000, so the config can use
 # `http://127.0.0.1:9000` (the loader allows plain http only to loopback). It is the only thing on the
 # "egress side" and is unreachable from `apps`. Run:
-#   docker compose -p sg-perim -f compose.yaml -f compose.test.yaml up -d --build
+#   uv run pytest -m docker tests/perimeter
 # SPENDGATE_TEST_CONFIG (absolute path) replaces the reference config; the test generates one.
 name: spendgate
 

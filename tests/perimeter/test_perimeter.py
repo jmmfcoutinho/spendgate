@@ -6,6 +6,7 @@ file says. The negative tests leak a key on purpose and require the checker to n
 
 import json
 from collections.abc import Iterator
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -125,7 +126,7 @@ def test_t_adm_03_the_admin_port_listens_in_the_guard_but_apps_cannot_reach_it(
 @pytest.fixture
 def restore_app(sqlite_stack: Stack) -> Iterator[None]:
     yield
-    sqlite_stack.compose.up("app", extra=("--no-deps", "--force-recreate"))
+    sqlite_stack.compose.replace_app()
 
 
 _FAKE_KEY = "sk-" + "x" * 40  # shaped like a key; not one
@@ -153,12 +154,8 @@ LEAKS: dict[str, tuple[dict[str, object], str]] = {
 def test_a_leaked_key_in_an_app_container_fails_the_check(sqlite_stack: Stack, name: str) -> None:
     content, expected = LEAKS[name]
     overlay = _leak_overlay(sqlite_stack, name, content)
-    leaky = type(sqlite_stack.compose)(
-        files=[*sqlite_stack.compose.files, overlay],
-        env=sqlite_stack.compose.env,
-        profiles=sqlite_stack.compose.profiles,
-    )
-    leaky.up("app", extra=("--no-deps", "--force-recreate"))
+    leaky = replace(sqlite_stack.compose, files=[*sqlite_stack.compose.files, overlay])
+    leaky.replace_app()
     findings = _leaks(sqlite_stack)
     assert findings, f"the checker missed the leak {name!r}"
     assert any(expected in f and f.startswith("app ") for f in findings), findings

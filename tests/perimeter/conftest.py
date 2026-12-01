@@ -2,7 +2,8 @@
 
 Nothing here touches deploy/compose/secrets (the operator's real files): secrets, the config and an
 overlay that points the compose secrets at them are generated in a temp dir. The stack never
-publishes a host port, and `down -v` runs when the module finishes, pass or fail.
+publishes a host port, and is removed when the module finishes, pass or fail (`tests.docker_run`
+removes what is left, also after a crash).
 """
 
 import secrets
@@ -13,13 +14,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests.docker_run import DockerRun
 from tests.perimeter.compose import (
     ADMIN_HOST,
     ADMIN_OVERLAY,
     ADMIN_PORT,
     COMPOSE_DIR,
     Compose,
-    docker_ready,
 )
 
 FAKE_BASE_URL = "http://127.0.0.1:9000"  # the fake shares spendgate's netns; see compose.test.yaml
@@ -82,19 +83,23 @@ def _write_config(workdir: Path, *, postgres: bool, admin: bool) -> Path:
     return path
 
 
-def _make(workdir: Path, *, postgres: bool, admin: bool) -> Stack:
+def _make(docker: DockerRun, workdir: Path, kind: str, *, postgres: bool, admin: bool) -> Stack:
     values = _write_secrets(workdir, postgres=postgres)
     config = _write_config(workdir, postgres=postgres, admin=admin)
     env = {"SPENDGATE_TEST_CONFIG": str(config)}
     if postgres:
         env |= {"SPENDGATE_VARIANT": "full", "SPENDGATE_LEDGER": "postgres"}
+    files = [
+        COMPOSE_DIR / "compose.yaml",
+        COMPOSE_DIR / "compose.test.yaml",
+        *([ADMIN_OVERLAY] if admin else []),
+        workdir / "secrets.yaml",
+    ]
+    files.append(docker.overlay(kind, files, workdir / "run.yaml"))
     compose = Compose(
-        files=[
-            COMPOSE_DIR / "compose.yaml",
-            COMPOSE_DIR / "compose.test.yaml",
-            *([ADMIN_OVERLAY] if admin else []),
-            workdir / "secrets.yaml",
-        ],
+        docker=docker,
+        kind=kind,
+        files=files,
         env=env,
         profiles=("postgres",) if postgres else (),
     )
@@ -102,14 +107,15 @@ def _make(workdir: Path, *, postgres: bool, admin: bool) -> Stack:
 
 
 def _running(
-    workdir: Path, *, postgres: bool, markexpr: str, admin: bool = False
+    request: pytest.FixtureRequest, kind: str, *, postgres: bool = False, admin: bool = False
 ) -> Iterator[Stack]:
     # `make test` also collects docker-marked tests; they build images, so they run only on request.
+    markexpr = str(request.config.getoption("-m"))
     if "docker" not in markexpr.replace("not docker", ""):
         pytest.skip("run with -m docker to start the Compose stack")
-    if not docker_ready():
-        pytest.skip("docker (with the compose plugin) is not available")
-    stack = _make(workdir, postgres=postgres, admin=admin)
+    docker: DockerRun = request.getfixturevalue("docker_run")
+    tmp: pytest.TempPathFactory = request.getfixturevalue("tmp_path_factory")
+    stack = _make(docker, tmp.mktemp(f"sg-{kind}"), kind, postgres=postgres, admin=admin)
     try:
         stack.compose.start_stack(postgres=postgres)
         yield stack
@@ -118,26 +124,16 @@ def _running(
 
 
 @pytest.fixture(scope="module")
-def sqlite_stack(
-    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
-) -> Iterator[Stack]:
-    markexpr = str(request.config.getoption("-m"))
-    yield from _running(tmp_path_factory.mktemp("sg-sqlite"), postgres=False, markexpr=markexpr)
+def sqlite_stack(request: pytest.FixtureRequest) -> Iterator[Stack]:
+    yield from _running(request, "sqlite")
 
 
 @pytest.fixture(scope="module")
-def postgres_stack(
-    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
-) -> Iterator[Stack]:
-    markexpr = str(request.config.getoption("-m"))
-    yield from _running(tmp_path_factory.mktemp("sg-postgres"), postgres=True, markexpr=markexpr)
+def postgres_stack(request: pytest.FixtureRequest) -> Iterator[Stack]:
+    yield from _running(request, "postgres", postgres=True)
 
 
 @pytest.fixture(scope="module")
-def admin_stack(
-    tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest
-) -> Iterator[Stack]:
+def admin_stack(request: pytest.FixtureRequest) -> Iterator[Stack]:
     """The SQLite stack plus compose.admin.yaml, the admin listener on the `admin` network."""
-    markexpr = str(request.config.getoption("-m"))
-    workdir = tmp_path_factory.mktemp("sg-admin")
-    yield from _running(workdir, postgres=False, markexpr=markexpr, admin=True)
+    yield from _running(request, "admin", admin=True)

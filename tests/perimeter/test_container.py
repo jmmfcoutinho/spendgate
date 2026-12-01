@@ -10,11 +10,10 @@ import subprocess
 
 import pytest
 
+from tests.docker_run import RUN_LABEL
 from tests.perimeter.conftest import Stack
 
 pytestmark = pytest.mark.docker
-
-IMAGE = "spendgate:core"  # the tag the SQLite stack builds (SPENDGATE_VARIANT unset)
 
 # Runs inside the guard. Reads the guard process itself (PID 1, the same user, so readable): its
 # identity, capability sets and the root mount's options; then what this user can write.
@@ -52,15 +51,19 @@ def _guard(stack: Stack) -> dict[str, object]:
 
 
 def test_t_ctr_01_the_image_runs_as_uid_10001_without_being_told(sqlite_stack: Stack) -> None:
+    run = sqlite_stack.compose.docker
+    image = run.image("sqlite")  # built by the fixture from this checkout, and proved to be
     configured = subprocess.run(
-        ["docker", "image", "inspect", IMAGE, "--format", "{{.Config.User}}"],
+        ["docker", "image", "inspect", image, "--format", "{{.Config.User}}"],
         capture_output=True, text=True, check=True, timeout=60,
     ).stdout.strip()  # fmt: skip
     assert configured == "10001:10001"
     # No --user: what the image does on its own, with no network and nothing mounted.
     ran = subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", "--entrypoint", "python", IMAGE,
-         "-c", "import os; print(os.getuid(), os.getgid(), os.geteuid())"],
+        ["docker", "run", "--rm", "--name", f"{run.project('sqlite')}-uid",
+         "--network", "none", "--label", f"{RUN_LABEL}={run.id}",
+         "--entrypoint", "python", image, "-c",
+         "import os; print(os.getuid(), os.getgid(), os.geteuid())"],
         capture_output=True, text=True, check=True, timeout=120,
     ).stdout.split()  # fmt: skip
     assert ran == ["10001", "10001", "10001"]

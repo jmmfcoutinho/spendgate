@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from tests.docker_run import DockerRun, docker_ready
+
 POSTGRES_URL_ENV = "SPENDGATE_TEST_POSTGRES_URL"
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
@@ -57,6 +59,18 @@ def postgres_url() -> str:
     if not url:
         pytest.skip(f"{POSTGRES_URL_ENV} is not set")
     return url
+
+
+@pytest.fixture(scope="session")
+def docker_run() -> Iterator[DockerRun]:
+    """This process's Docker names; everything that carries them is gone when the session ends."""
+    if not docker_ready():
+        pytest.skip("docker (with the compose plugin) is not available")
+    run = DockerRun()
+    try:
+        yield run
+    finally:
+        run.close()
 
 
 def _host_of(address: object) -> str | None:
