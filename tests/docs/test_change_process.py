@@ -221,4 +221,5 @@ def test_ci_runs_the_check_exactly_so() -> None:
     assert (gate["name"], gate["if"]) == ("CI gate", "always()")
     assert "commit-messages" in gate["needs"]
     assert 'if [ "$result" = success ]; then' in gate["steps"][0]["run"]
+    assert "failed=1" in gate["steps"][0]["run"]
     assert gate["steps"][0]["run"].rstrip().endswith('exit "$failed"')

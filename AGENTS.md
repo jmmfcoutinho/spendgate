@@ -62,7 +62,8 @@ line, comment or alert dismissal that mentions it.
    merges it from the advisory page, and nothing is added between that merge and the advisory's publication.
 4. **Out of scope:** say why in the draft, then continue as an ordinary issue.
 5. **Found while working on something public** (a test, a review, another fix): stop, keep it out of
-   that branch, and go to step 1. Work whose triage is undecided is committed only in a clone that cannot push.
+   that branch, and go to step 1. Work that is in scope or undecided is committed only in a separate clone
+   with its remote removed or its push address disabled; a worktree of the same clone shares its remote.
 6. **Already public by mistake:** tell the maintainer at once. Do not edit, delete or add detail on your own;
    they decide on the advisory, the public text and how soon to release.
 

@@ -78,7 +78,10 @@ pull request from `prices/daily-watch`, authored by `github-actions[bot]`.
 Nothing about a vulnerability (see [SECURITY.md](../SECURITY.md)) is public before the maintainer merges
 its fix from the advisory page (step 4): no issue, pull request, branch, commit message or comment. The
 merge makes the fix, its commit messages and its changelog section public. From there until the advisory
-is published (step 6), nothing is added to them beyond the tag and the release made from it.
+is published (step 6), nothing is added to them beyond the tag and the release made from it. If CI on
+`main` fails, the correction goes through the advisory page again, or is a commit that says only what CI
+reported; the maintainer decides. Be ready to tag and approve at once: until step 6 the fix is public and
+the advisory is not.
 
 The answers to [before the tag](#before-the-tag) and the review record are kept in a private file of the
 maintainer's, with the evidence, and never only in the temporary fork: "Publishing a security advisory deletes
