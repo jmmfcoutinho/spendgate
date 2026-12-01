@@ -729,8 +729,7 @@ def fetch(url: str, key: str | None, sleep: Callable[[float], None] = time.sleep
 
     def read() -> bytes:
         with opener.open(request, timeout=60) as response:
-            body: bytes = response.read(MAX_BYTES + 1)
-            return body
+            return price_download.read_whole(response, MAX_BYTES)
 
     try:
         body = price_download.get(read, sleep=sleep)
@@ -739,6 +738,13 @@ def fetch(url: str, key: str | None, sleep: Callable[[float], None] = time.sleep
     if len(body) > MAX_BYTES:
         raise InputError(f"download too large: {url.split('?', maxsplit=1)[0]}")
     return body
+
+
+def whole_page(html: str) -> str:
+    """The parser reads a page cut short without an error, as one with fewer Regions."""
+    if not html.rstrip().endswith("</html>"):
+        raise InputError("the locations page is incomplete: it does not end with </html>")
+    return html
 
 
 def list_skus(service: str, key: str) -> list[dict[str, Any]]:
@@ -769,7 +775,7 @@ def download(target: Path) -> None:
         if not re.fullmatch(r"[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}", sku_id):
             raise InputError("a SKU id is malformed")
         prices[sku_id] = json.loads(fetch(f"{BILLING}/v1beta/skus/{sku_id}/price", key))
-    html = fetch(LOCATIONS_URL, None).decode("utf-8")
+    html = whole_page(fetch(LOCATIONS_URL, None).decode("utf-8"))
     target.mkdir(parents=True, exist_ok=True)
     for name, value in zip(
         FILES[:3], ({"skus": vertex}, prices, {"skus": gemini_api}), strict=True

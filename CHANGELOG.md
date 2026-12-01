@@ -21,10 +21,12 @@ All notable changes to this project are documented here. The format follows
   `usage_cost_nano` in `GET /admin/v1/calls/{request_id}` (null when no usage was reported), or
   `spendgate usage --basis usage`; both need an admin key with `usage:read` (#124, pen test
   SG-PT-06, M-04, ADR-0037).
-- The daily price watch no longer fails on one passing download error: the AWS, Azure and Google
-  importers try a 408, a 429, a 5xx or a dropped connection again, four times at most, and the error
-  names the HTTP status. A page that keeps failing still fails the run (#149). Maintainer scripts
-  only: the proxy fetches no prices at runtime.
+- The daily price watch no longer fails on one passing error of a provider's price list: the AWS,
+  Azure and Google importers try a 408, a 429, a 5xx or a dropped connection again, four times at
+  most, and the error names the HTTP status. A page that keeps failing still fails the run (#149).
+  A page that ends before the length its server announced is no longer taken for a whole one; cut
+  short, Google's locations page could have dropped Regions from a proposed Vertex block. Maintainer
+  scripts only: the proxy fetches no prices at runtime.
 
 ## [0.6.0] - 2026-11-30
 

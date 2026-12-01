@@ -875,8 +875,7 @@ def _fetch(
 
     def read() -> bytes:
         with opener.open(request, timeout=TIMEOUT_SECONDS) as resp:
-            body: bytes = resp.read(MAX_PAGE_BYTES + 1)
-            return body
+            return price_download.read_whole(resp, MAX_PAGE_BYTES)
 
     try:
         body = price_download.get(read, sleep=sleep)

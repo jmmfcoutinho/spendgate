@@ -414,6 +414,10 @@ def test_bad_input_exits_2_without_touching_the_catalog(tmp_path: Path) -> None:
 # --- downloading (no network: a fake opener) ---------------------------------------------------
 
 
+class Page(io.BytesIO):
+    length = 0  # what the server announced and did not send, as `HTTPResponse` counts it
+
+
 class FakeOpener:
     def __init__(self, pages: Mapping[str, bytes]) -> None:
         self.pages = pages
@@ -421,7 +425,7 @@ class FakeOpener:
 
     def open(self, request: urllib.request.Request, timeout: float) -> io.BytesIO:
         self.asked.append(request.full_url)
-        return io.BytesIO(self.pages[request.full_url])
+        return Page(self.pages[request.full_url])
 
 
 def page(data: list[dict[str, Any]], next_link: str | None) -> bytes:

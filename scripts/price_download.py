@@ -1,8 +1,9 @@
 """One bounded retry for the price-list downloads (maintainer scripts; the proxy never runs it).
 
 A price list is many pages, and one passing 429 or 5xx used to fail the whole daily watch. Only
-answers that can pass on their own are tried again; a page that still fails raises, so a partial
-list is never used. The reason names the status and never the URL, which can carry a page token.
+answers that can pass on their own are tried again; a page that still fails, or that ends before the
+length its server announced, raises. The reason names the status and never the URL, which can carry
+a page token.
 """
 
 import http.client
@@ -34,6 +35,16 @@ def get(read: Callable[[], bytes], *, sleep: Callable[[float], None] = time.slee
                 raise DownloadFailed(_reason(exc)) from None
             sleep(_wait(exc, DELAYS[attempt]))
     raise AssertionError("unreachable: the last attempt returns or raises")
+
+
+def read_whole(response: http.client.HTTPResponse, limit: int) -> bytes:
+    """At most `limit` + 1 bytes of the body. `read(n)` returns a body cut short as if it were whole
+    when the peer closes early, so what the server announced and did not send is checked here."""
+    body: bytes = response.read(limit + 1)
+    missing = response.length
+    if missing and len(body) <= limit:
+        raise http.client.IncompleteRead(body, missing)
+    return body
 
 
 def _can_pass(exc: Exception) -> bool:
