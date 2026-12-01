@@ -136,6 +136,8 @@ class Runtime:
             _log.warning("%s", unverified)
         for line in settings.unlisted_regions():
             _log.warning("%s", line)
+        if (entra := settings.entra_summary(os.environ, ledger=False)) is not None:
+            _log.warning("%s", entra)
         with contextlib.suppress(Exception):  # stale holds of a crashed script, charged in full
             await self._ledger.sweep_expired(self._now())
         self._beat = asyncio.ensure_future(self._maintain(pipeline))

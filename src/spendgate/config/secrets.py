@@ -65,7 +65,7 @@ def check_credential_ref(value: object) -> str:
         raise ValueError(CREDENTIAL_HELP) from None
 
 
-_AZURE_ENTRA = frozenset({"azure_openai", "azure_speech"})  # adapters that sign in with Entra ID
+AZURE_ENTRA = frozenset({"azure_openai", "azure_speech"})  # adapters that sign in with Entra ID
 # Azure Speech bearer auth is Entra ID only: its own issued tokens last 10 minutes (ADR-0035).
 _SPEECH_BEARER = "azure_speech with auth bearer_token signs in with Entra ID: set credential: entra"
 
@@ -79,12 +79,12 @@ def credential_issues(
         if auth == "sigv4":
             return []
         kinds = "env:NAME or file:/path"
-        if provider in _AZURE_ENTRA and auth == "bearer_token":
+        if provider in AZURE_ENTRA and auth == "bearer_token":
             kinds = f"{ENTRA} for the host's Entra ID identity, or {kinds}"
         return [(at, f"auth {auth} needs a credential ({kinds})")]
     if ref == ADC and (provider != "google" or auth != "bearer_token"):
         return [(where, "adc is for Google Vertex AI only (auth bearer_token)")]
-    if ref == ENTRA and (provider not in _AZURE_ENTRA or auth != "bearer_token"):
+    if ref == ENTRA and (provider not in AZURE_ENTRA or auth != "bearer_token"):
         return [(where, "entra is for azure_openai and azure_speech only (auth bearer_token)")]
     if provider == "azure_speech" and auth == "bearer_token" and ref != ENTRA:
         return [(where, _SPEECH_BEARER)]  # a stored token would be silently ignored

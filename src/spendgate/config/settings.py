@@ -8,8 +8,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from spendgate.config.azure import broad_chain
 from spendgate.config.schema import Config
-from spendgate.config.secrets import Secret
+from spendgate.config.secrets import AZURE_ENTRA, Secret
 from spendgate.core.catalog import Catalog, PriceEntry
 from spendgate.core.health import HealthConfig
 from spendgate.core.money import FxSnapshot
@@ -163,6 +164,24 @@ class Settings:
                     lines[line] = None
         return list(lines)
 
+    def entra_summary(self, env: Mapping[str, str], *, ledger: bool = True) -> str | None:
+        """One warning line when Entra ID is used and azure-identity's chain is not narrowed to
+        one kind of credential in `env` (the process environment), or None. `ledger` is False in
+        library mode, which never signs in to the configured database."""
+        aliases = [
+            f"models.{alias}"
+            for alias, route in self.routes.items()
+            if any(d.ambient and d.provider in AZURE_ENTRA for d in route.deployments)
+        ]
+        users = aliases[:_IDS_SHOWN]
+        if len(aliases) > _IDS_SHOWN:
+            users.append(f"{len(aliases) - _IDS_SHOWN} more")
+        backend = self.config.ledger.backend
+        auth = backend.auth if ledger and backend.kind == "postgres" else None
+        if auth is not None and auth.kind == "entra":
+            users.append("ledger.backend.auth")
+        return broad_chain(users, env)
+
     def unmatched_filters(self) -> list[str]:
         """A warning per bootstrap budget whose `model_filter` matches no routed catalog id.
 
@@ -209,6 +228,7 @@ class CheckReport:
     unmatched_filters: tuple[str, ...] = ()  # bootstrap budgets whose filter matches no route
     superseded: str | None = None  # warning line when unverified entries replace verified ones
     unlisted_regions: tuple[str, ...] = ()  # deployment Regions their Region-scoped id never lists
+    entra: str | None = None  # warning line when Entra ID may sign in as any identity of the host
 
     @property
     def ok(self) -> bool:

@@ -455,4 +455,5 @@ def check_config(
         tuple(settings.unmatched_filters()),
         settings.superseded_summary(),
         tuple(settings.unlisted_regions()),
+        settings.entra_summary(env),
     )
