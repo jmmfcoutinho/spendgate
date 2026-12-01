@@ -61,6 +61,9 @@ the ledger connections (`await guard.aclose()` for async clients).
 - **The cap** is a lifetime budget of the ledger file, created once. Asking for another cap on an
   existing ledger raises `CapMismatch` instead of changing it, because other scripts share it. Use
   another `ledger_path=` for a separate pool.
+- **Entra ID.** A config with a routed Azure deployment on `credential: entra` logs one warning unless
+  `AZURE_TOKEN_CREDENTIALS` names exactly one kind of credential
+  ([operations.md](operations.md#rejected-cloud-credentials)). Nothing is refused.
 - **Currency.** The ledger currency is the cap's currency. The bundled catalog is USD, so
   `cap="5 USD"` needs no exchange rate. `cap="5 EUR"` needs
   `fx=FxSnapshot.of("USD", "EUR", "0.92", "2026-11-17", "ECB")` and otherwise fails at start with

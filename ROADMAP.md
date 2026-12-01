@@ -76,6 +76,12 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - Library (SDK-only) mode is cooperative: code holding a provider key can skip it. The proxy with
   the Compose perimeter is the enforced mode.
 - No Realtime endpoint.
+- A rejected cloud credential cannot always be replaced: an identity endpoint with its own cache
+  (Azure managed identity, the Google, EC2 and ECS metadata endpoints, `az`) can hand out the same one
+  again, and a deleted key gives none
+  ([ADR-0038](docs/adr/0038-rejected-credentials-are-replaced.md)).
+- With Entra ID, a replacement can move to another identity on the same host unless
+  `AZURE_TOKEN_CREDENTIALS` names one kind; `serve` and `check-config` warn until it does (ADR-0038).
 
 ## Not planned
 
