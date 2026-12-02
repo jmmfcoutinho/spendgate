@@ -2,6 +2,7 @@
 T-CAT-05)."""
 
 import copy
+import gc
 import hashlib
 import time
 from datetime import UTC, datetime
@@ -64,11 +65,22 @@ def bundled_text() -> str:
 
 def test_bundled_prices_parse_in_under_50_ms() -> None:
     text = bundled_text()
-    loaded = yaml.safe_load(text)  # pure-Python loader: the slow part, so it is inside the budget
+    loaded = yaml.safe_load(text)  # pure-Python loader, outside the clock: only our parse is timed
     sha = hashlib.sha256(text.encode()).hexdigest()
-    started = time.perf_counter()
-    catalog = parse([loaded], sha, ledger_currency="USD")
-    elapsed = time.perf_counter() - started
+    # The cycle collector is off while the clock runs: its big passes scale with the heap the
+    # earlier tests left (500,000 to 700,000 objects under `make test`), not with this parse. On
+    # 3.13 a full collection, on 3.14 about one incremental pass in a hundred (about 100 ms each)
+    # fell inside the clock and failed the test. `gc.collect()` first does not help on 3.14: the
+    # next automatic pass is then one of those big ones.
+    was_on = gc.isenabled()
+    gc.disable()
+    try:
+        started = time.perf_counter()
+        catalog = parse([loaded], sha, ledger_currency="USD")
+        elapsed = time.perf_counter() - started
+    finally:
+        if was_on:
+            gc.enable()
     assert elapsed < 0.05
     assert len(catalog.entries()) > 20
     assert catalog.sha256 == sha
