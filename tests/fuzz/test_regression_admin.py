@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 from spendgate.gateway.admin_http import ApiError, parse_time
+from spendgate.ledger.key_types import AdminScope
 from tests.fakes import FakeUpstream
+from tests.fuzz.test_admin_api import _session_room
 from tests.integration.harness import async_test
 from tests.integration.test_admin_support import open_admin
 
@@ -52,3 +54,96 @@ async def test_fz02_newline_in_data_plane_path_gets_the_error_shape(tmp_path: Pa
             assert response.json()["error"]["code"] == "not_found"
         outside = await s.client.get("/elsewhere%0Ax")
         assert outside.status_code == 404  # outside /v1 keeps Starlette's plain answer
+
+
+# FZ-05 (weekly fuzz run 46811570137, seed 20261119, at 63f0235) was a fault in the fuzz oracle,
+# not in the product: since 0.5.0 (ADR-0030) a `keys:write` key without `budgets:write` that sets
+# or raises what sessions may spend gets `forbidden` naming the field, and the oracle still said a
+# key holding the operation's scope never gets 403. The product side is guarded deterministically
+# by T-ADM-06 (tests/integration/test_admin_spend_room.py); here, the shrunk case, the PATCH side,
+# and the oracle's own rule, so it cannot drift from the documented one unnoticed again.
+_FZ05_BODY = {
+    "name": "",
+    "expires_at": "2000-01-01T00:00:00+00:00",
+    "session_defaults": {"budget_nano": 1},
+}
+
+
+@async_test
+async def test_fz05_keys_write_alone_cannot_create_a_key_with_a_session_budget(
+    tmp_path: Path,
+) -> None:
+    async with open_admin(tmp_path, fake=FakeUpstream()) as a:
+        keys_only = await a.admin_key(AdminScope.KEYS_WRITE)
+        body = {"scope_id": a.stack.scope.id, **_FZ05_BODY}
+        error = await a.error("POST", "/admin/v1/keys", 403, key=keys_only, json=body)
+        assert (error["code"], error["param"]) == ("forbidden", "session_defaults.budget_nano")
+        await a.ok("POST", "/admin/v1/keys", 201, json=body)  # the all-scope key may
+
+
+@async_test
+async def test_fz05_keys_write_alone_may_keep_but_not_raise_a_session_budget(
+    tmp_path: Path,
+) -> None:
+    async with open_admin(tmp_path, fake=FakeUpstream()) as a:
+        keys_only = await a.admin_key(AdminScope.KEYS_WRITE)
+        body = {"scope_id": a.stack.scope.id, "session_defaults": {"budget_nano": 5}}
+        url = f"/admin/v1/keys/{(await a.ok('POST', '/admin/v1/keys', 201, json=body))['id']}"
+        higher = {"session_defaults": {"budget_nano": 6}}
+        error = await a.error("PATCH", url, 403, key=keys_only, json=higher)
+        assert (error["code"], error["param"]) == ("forbidden", "session_defaults.budget_nano")
+        same = {"session_defaults": {"budget_nano": 5}}
+        kept = await a.ok("PATCH", url, 200, key=keys_only, json=same)
+        assert kept["session_defaults"] == {"budget_nano": 5, "max_new_sessions_per_hour": 60}
+
+
+_B, _R = "session_defaults.budget_nano", "session_defaults.max_new_sessions_per_hour"
+_KEPT = {"budget_nano": 5, "max_new_sessions_per_hour": 10}  # as a GET shows a stored key
+_UNBOUNDED = {"budget_nano": 5, "max_new_sessions_per_hour": None}
+
+
+def _sd(**fields: object) -> dict[str, object]:
+    return {"session_defaults": fields}
+
+
+@pytest.mark.parametrize(
+    ("stored", "body", "field"),
+    [
+        # Nothing sent: an omitted session_defaults keeps the stored one; null clears it.
+        (None, {}, None),
+        (_KEPT, {"name": "x"}, None),
+        (None, {"session_defaults": None}, None),
+        (_KEPT, {"session_defaults": None}, None),
+        # Against the baseline (a create, or a key without defaults): no budget, 60 an hour.
+        (None, _sd(), None),
+        (None, _sd(max_steps=3), None),
+        (None, _sd(budget_nano=0), _B),
+        (None, _sd(max_new_sessions_per_hour=60), None),
+        (None, _sd(max_new_sessions_per_hour=61), _R),
+        (None, _sd(max_new_sessions_per_hour=None), _R),
+        # Against stored defaults: lower and same pass, higher is refused; a missing rate is 60.
+        (_KEPT, _sd(budget_nano=4, max_new_sessions_per_hour=9), None),
+        (_KEPT, _sd(budget_nano=5, max_new_sessions_per_hour=10), None),
+        (_KEPT, _sd(budget_nano=6, max_new_sessions_per_hour=10), _B),
+        (_KEPT, _sd(budget_nano=5, max_new_sessions_per_hour=11), _R),
+        (_KEPT, _sd(budget_nano=5), _R),
+        (_KEPT, _sd(max_new_sessions_per_hour=1), None),
+        # Stored unbounded: the rate cannot be raised any further.
+        (_UNBOUNDED, _sd(budget_nano=5, max_new_sessions_per_hour=None), None),
+        (_UNBOUNDED, _sd(max_new_sessions_per_hour=10**6), None),
+        # Budget is named before rate when both widen.
+        (None, _sd(budget_nano=1, max_new_sessions_per_hour=None), _B),
+        (_KEPT, _sd(budget_nano=6, max_new_sessions_per_hour=11), _B),
+        # Wrong types widen nothing: the strict models refuse the body (400) first.
+        (None, _sd(budget_nano=True), None),
+        (None, _sd(budget_nano="5"), None),
+        (None, _sd(budget_nano=5.0), None),
+        (None, _sd(max_new_sessions_per_hour="100"), None),
+        (None, {"session_defaults": [1]}, None),
+        (None, ["session_defaults"], None),
+    ],
+)
+def test_fz05_the_oracle_names_the_field_that_widens_session_room(
+    stored: object, body: object, field: str | None
+) -> None:
+    assert _session_room(stored, body) == field

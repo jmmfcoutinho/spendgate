@@ -15,7 +15,9 @@ Invariants: no 5xx and no exception (except the documented 503 of `/readiness`);
 validates against its documented schema (errors against `Error`); a `secret` appears only in the
 `201` of key create and rotate; no key-shaped string, key hash or pepper appears anywhere else; the
 scope check holds for each single-scope key (right scope: never 401/403; wrong scope: exactly 403;
-no/invalid/data-plane key: exactly 401).
+no/invalid/data-plane key: exactly 401), with one documented exception: a `keys:write` key without
+`budgets:write` that sets or raises what sessions may spend gets 403 naming the field (ADR-0030,
+FZ-05); `_session_room` is that rule written from the spec, not taken from the product.
 """
 
 import asyncio
@@ -261,6 +263,57 @@ def _walk_secret(node: Any) -> bool:  # noqa: ANN401
     return False
 
 
+_BUDGET, _RATE = "session_defaults.budget_nano", "session_defaults.max_new_sessions_per_hour"
+_RATE_WHEN_ABSENT = 60  # admin-openapi.yaml, SessionDefaults
+_WIDENS = {"createKey", "updateKey"}
+
+
+def _whole(value: Any) -> bool:  # noqa: ANN401
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _session_room(stored: Any, body: Any) -> str | None:  # noqa: ANN401
+    """The field by which a create or PATCH `body` lets sessions spend more than the `stored`
+    session defaults, which a `keys:write` key without `budgets:write` may not do
+    (admin-openapi.yaml createKey/updateKey, ADR-0030): a session budget set or raised, else the
+    new-session rate lifted or raised.
+
+    No stored defaults count as no budget and 60 an hour; a rate absent from a sent object is 60;
+    an omitted `session_defaults` (a PATCH keeps the stored one) or `null` widens nothing. A value
+    of the wrong type widens nothing here: the body is invalid and refused before any scope rule.
+    """
+    sent = body.get("session_defaults") if isinstance(body, dict) else None
+    if not isinstance(sent, dict):
+        return None
+    old = stored if isinstance(stored, dict) else {}
+    old_budget = old.get("budget_nano")
+    old_rate = old.get("max_new_sessions_per_hour", _RATE_WHEN_ABSENT)
+    budget = sent.get("budget_nano")
+    rate = sent.get("max_new_sessions_per_hour", _RATE_WHEN_ABSENT)
+    if _whole(budget) and (old_budget is None or budget > old_budget):
+        return _BUDGET
+    if old_rate is not None and (rate is None or (_whole(rate) and rate > old_rate)):
+        return _RATE
+    return None
+
+
+def _room_taken(r: Rig, op: dict[str, Any], url: str, payload: Any) -> str | None:  # noqa: ANN401
+    """For a `keys:write` create or PATCH that sends session defaults: the field it widens.
+
+    A create starts from no defaults; a PATCH from the key's stored defaults, read with the
+    all-scope key just before it (a key that cannot be read cannot be patched either)."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("session_defaults"), dict):
+        return None  # sends no session defaults: widens nothing, whatever is stored
+    stored = None
+    if op["operationId"] == "updateKey":
+        auth = {"Authorization": f"Bearer {r.admin.secret}"}
+        current = r.run(r.admin.client.get(url, headers=auth))
+        if current.status_code != 200:
+            return None
+        stored = current.json().get("session_defaults")
+    return _session_room(stored, payload)
+
+
 def check_request(data: st.DataObject) -> None:
     r = rig()
     (method, template), op = data.draw(st.sampled_from(_OPS))
@@ -306,16 +359,19 @@ def check_request(data: st.DataObject) -> None:
         headers["Authorization"] = ("Bearer " + data.draw(junk_key)).encode("latin-1")  # type: ignore[assignment]
     elif secret is not None:
         headers["Authorization"] = f"Bearer {secret}"
-    r.calls += 1
-    response: httpx.Response = r.run(
-        r.admin.client.request(
-            method,
-            BASE + path.removeprefix(BASE),
-            params=params or None,
-            content=body,
-            headers=headers,
+    url = BASE + path.removeprefix(BASE)
+    room = None
+    if mode == "keys:write" and op["operationId"] in _WIDENS and not shifted and is_doc:
+        room = _room_taken(r, op, url, payload)
+
+    def send(auth: dict[str, str]) -> httpx.Response:
+        sent = r.admin.client.request(
+            method, url, params=params or None, content=body, headers=headers | auth
         )
-    )
+        return r.run(sent)
+
+    r.calls += 1
+    response = send({})
     r.statuses[response.status_code] = r.statuses.get(response.status_code, 0) + 1
     where = f"{method} {template} as {mode} -> {response.status_code}: {response.text[:300]}"
 
@@ -326,6 +382,16 @@ def check_request(data: st.DataObject) -> None:
         return
     if mode in ("none", "data_plane", "garbage"):
         assert response.status_code == 401, where
+    elif room is not None and response.status_code == 403:
+        assert response.json()["error"]["param"] == room, where
+    elif room is not None:
+        # Not the 403: only a refusal the all-scope key gets as well (the body or the target is
+        # wrong, which is checked first) may come instead. A widening is never accepted.
+        again = send({"Authorization": f"Bearer {r.admin.secret}"})
+        where += f" | expected 403 {room}; the all-scope key got {again.status_code}"
+        assert response.status_code in (400, 404), where
+        assert again.status_code == response.status_code, where
+        assert again.json()["error"]["param"] == response.json()["error"]["param"], where
     elif mode == "all" or _scope_of(mode) is required:
         assert response.status_code not in (401, 403), where
     else:
