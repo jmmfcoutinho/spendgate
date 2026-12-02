@@ -27,6 +27,9 @@ Each callable model id gets entries priced from the Region the call is made from
 - cache write is the dearest cache-write price listed (the 1-hour one when there are several:
   the catalog has one cache-write meter); a long-context surcharge only where the price list
   has the long-context rows and the threshold is documented.
+- `effective_from` is the latest effective date of the entry's prices, but an entry whose price
+  the catalog already bundles keeps the bundled date (`scripts/price_dates.py`): AWS re-dates
+  prices without changing them.
 
 It fails loudly: a usage type it cannot map, a model that is in neither list of the table, a
 model of the table without prices, or prices the catalog cannot express (a long-context ratio
@@ -54,6 +57,7 @@ from urllib.parse import urlsplit
 
 import price_download
 import yaml
+from price_dates import keep_unchanged_dates
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
@@ -821,6 +825,7 @@ def run(args: argparse.Namespace) -> int:
     today = args.today or datetime.now(UTC).date().isoformat()
     checked_on = (block_checked_on(current) or today) if args.check else today
     block, report = generate(args.from_dir, table, checked_on)
+    block = keep_unchanged_dates(block, current)
     print(report, file=sys.stderr)
     if args.check:
         if block != current:

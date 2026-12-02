@@ -344,6 +344,34 @@ def test_write_fills_the_block_and_check_detects_drift(tmp_path: Path) -> None:
     assert run("--check", catalog=catalog) == bp.EXIT_DRIFT
 
 
+def generated_dates(catalog: Path) -> dict[tuple[str, str], str]:
+    _, block, _ = bp.split_catalog(catalog.read_text(encoding="utf-8"))
+    return {
+        (e["id"], str(e.get("regions"))): e["effective_from"]
+        for e in yaml.safe_load("models:\n" + block)["models"]
+    }
+
+
+def test_prices_aws_redates_unchanged_keep_their_bundled_dates(tmp_path: Path) -> None:
+    catalog = tmp_path / "prices.yaml"
+    shutil.copy(DATA / "catalog.yaml", catalog)
+    assert run("--write", "--today", TODAY, catalog=catalog) == 0
+    bundled = generated_dates(catalog)
+    pl = copy_data(tmp_path)
+    for path in pl.glob("*/*-*-*.json"):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("2026-11-01T00:00:00Z", "2026-12-01T00:00:00Z"), "utf-8")
+    redated = ["--from-dir", str(pl), "--models", str(DATA / "models.yaml")]
+    redated += ["--catalog", str(catalog)]
+    assert bp.main([*redated, "--check"]) == 0  # nothing to propose
+    region = pl / AB / "eu-west-2.json"
+    region.write_text(region.read_text("utf-8").replace('"0.0009610000"', '"0.00099"'), "utf-8")
+    assert bp.main([*redated, "--write"]) == 0
+    changed = {k: v for k, v in generated_dates(catalog).items() if bundled.get(k) != v}
+    assert changed and set(changed.values()) == {"2026-12-01"}
+    assert all("deepseek" in i for i, _ in changed)  # the new price only
+
+
 def test_a_catalog_without_exactly_one_block_is_refused(tmp_path: Path) -> None:
     catalog = tmp_path / "prices.yaml"
     catalog.write_text("models: []\n", encoding="utf-8")

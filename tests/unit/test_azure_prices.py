@@ -392,6 +392,32 @@ def test_check_ignores_checked_on_and_exits_1_on_a_price_change(
     assert "drift: azure_openai/regional.gpt-4.1-nano" in capsys.readouterr().err
 
 
+def generated_dates(prices: Path) -> dict[tuple[str, str], str]:
+    block = ap.current_block(prices.read_text())
+    return {
+        (e["id"], str(e.get("regions"))): e["effective_from"]
+        for e in yaml.safe_load("models:\n" + block)["models"]
+    }
+
+
+def test_meters_azure_redates_at_the_same_price_keep_their_bundled_dates(tmp_path: Path) -> None:
+    prices = catalog_copy(tmp_path)
+    run("--from-file", DATA, "--write", "--catalog", prices, "--checked-on", CHECKED)
+    bundled = generated_dates(prices)
+    data = items()
+    for i in data:
+        i["effectiveStartDate"] = "2026-12-01T00:00:00Z"
+    redated = tmp_path / "redated.json"
+    redated.write_bytes(ap.dump_items(data))
+    assert run("--from-file", redated, "--check", "--catalog", prices) == 0  # nothing to propose
+    item(data, "gpt 4.1 nano Inp regnl Tokens", "eastus2")["retailPrice"] = Decimal("0.000115")
+    redated.write_bytes(ap.dump_items(data))
+    assert run("--from-file", redated, "--write", "--catalog", prices) == 0
+    changed = {k: v for k, v in generated_dates(prices).items() if bundled.get(k) != v}
+    assert changed and {v for v in changed.values()} == {"2026-12-01"}
+    assert {i for i, _ in changed} == {"azure_openai/regional.gpt-4.1-nano"}  # the new price only
+
+
 def test_the_first_write_inserts_the_block_before_azure_speech() -> None:
     text = f"models:\n  - id: azure_openai/gpt-x\n\n{ap.ANCHOR}\n  - id: azure_speech/y\n"
     out = ap.replace_block(text, f"{ap.BEGIN}\n{ap.END}\n")

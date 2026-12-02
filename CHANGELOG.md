@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
   skipped too: the Price List gives it only bedrock-mantle prices, while its model card serves it on
   bedrock-runtime, so the importer cannot price it. None of the four has a bundled price. Maintainer
   scripts only: the proxy fetches no prices at runtime.
+- The daily price watch no longer moves `effective_from` when a provider re-dates a price without
+  changing it. On 2026-12-01 Azure and AWS re-dated their meters at the same prices; the importers
+  copied the new date and moved about 350 bundled entries to that day, so the proposed catalog had
+  no price for those ids before it and the tests that price them at an earlier date failed. An
+  entry whose price is unchanged now keeps its bundled `effective_from`, and a Region newly listed
+  at that price joins the entry under the bundled date; a changed price, a new id and a Region
+  priced differently before still take the provider's date (`scripts/price_dates.py`, shared by the
+  Azure, Bedrock and Vertex importers). No price changes. Maintainer scripts only: the proxy
+  fetches no prices at runtime.
 
 ## [0.6.1] - 2026-12-01
 
