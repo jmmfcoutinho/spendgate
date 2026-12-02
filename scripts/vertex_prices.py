@@ -39,7 +39,8 @@ the locations page lists (regional and multi-region endpoints alike, as the pric
 
 Dates. `effective_from` and `checked_on` are the date of the SKUs' `effectiveTime` (the day of the
 snapshot; today when the data gives none). An entry whose content is unchanged keeps the dates it
-already has in the catalog, so the daily `--check` reports only real changes.
+already has in the catalog, so the daily `--check` reports only real changes; one whose price is
+unchanged keeps its `effective_from` (`scripts/price_dates.py`, shared with the other importers).
 
 Limits, Regions not to price and lifecycle are hand-reviewed from the Vertex model pages
 (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/<model>, read
@@ -68,6 +69,7 @@ from typing import Any, NamedTuple
 
 import price_download
 import yaml
+from price_dates import keep_unchanged_dates
 
 from spendgate.core.catalog import parse
 
@@ -802,8 +804,8 @@ def generate(
     entries = build(data, models)
     before, block, after = split_block(catalog_text)
     mapped = [s for s in data.skus if _maps(s["description"])]
-    entries = dated(entries, block, snapshot_day(mapped))
-    rendered = render(entries)
+    rendered = keep_unchanged_dates(render(dated(entries, block, snapshot_day(mapped))), block)
+    entries = yaml.safe_load("models:\n" + rendered)["models"]
     if block is None:
         rendered = "\n" + rendered
     text = before + rendered + after

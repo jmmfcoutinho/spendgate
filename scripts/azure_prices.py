@@ -21,6 +21,9 @@ Where Regions differ, every price gets its own `regions`-scoped entry and there 
 without `regions`, so a deployment in a Region Azure does not list (or without a `region`) is
 refused rather than charged another Region's price. A Region that lacks a meter the model has
 elsewhere (a cache-write or long-context meter, say) is left out the same way, and reported.
+`effective_from` is the latest start date of the entry's meters, but an entry whose price the
+catalog already bundles keeps the bundled date (`scripts/price_dates.py`): Azure re-dates meters
+without changing their price.
 
 How meters are read. Azure's meter names are abbreviations ("gpt 4.1 nano cached Inp glbl
 Tokens", "5.4 nano Inp Dz 1M Tokens"). A name is first checked against `SKIP_RULES` (variants
@@ -60,6 +63,7 @@ from pathlib import Path
 from typing import IO, Any
 
 import price_download
+from price_dates import keep_unchanged_dates
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
@@ -788,7 +792,7 @@ def drift(text: str, built: Built) -> list[str]:
     block = current_block(text)
     if block is None:
         return ["the generated block is missing"]
-    fresh = render(built, block_checked_on(block) or date.min)
+    fresh = keep_unchanged_dates(render(built, block_checked_on(block) or date.min), block)
     if fresh == block:
         return []
     old, new = _by_id(block), _by_id(fresh)
@@ -950,7 +954,8 @@ def run(args: argparse.Namespace) -> int:
         return 1 if changed else 0
     if args.write:
         today = args.checked_on or datetime.now(UTC).date()
-        updated = replace_block(text, render(built, today))
+        block = keep_unchanged_dates(render(built, today), current_block(text))
+        updated = replace_block(text, block)
         write_atomic(args.catalog, updated.encode("utf-8"))
         print(f"wrote {len(built.entries)} entries to {args.catalog}", file=sys.stderr)
     return 0

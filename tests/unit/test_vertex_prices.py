@@ -398,6 +398,17 @@ def test_unchanged_entries_keep_their_dates_and_a_changed_price_gets_the_snapsho
     assert neon["eu", "us"]["effective_from"] == "2026-11-01"
 
 
+def test_a_newly_listed_region_at_an_unchanged_price_keeps_the_bundled_effective_from() -> None:
+    once, _ = generated()
+    aged = once.replace('effective_from: "2026-11-26"', 'effective_from: "2026-11-01"')
+    assert "    regions: [eu, us]\n" in aged
+    fewer = aged.replace("    regions: [eu, us]\n", "    regions: [eu]\n")
+    _, entries = generated(fewer)
+    neon = by_regions(entries, "gemini-4-neon")
+    assert neon["eu", "us"]["effective_from"] == "2026-11-01"  # the price of eu, unchanged
+    assert neon["eu", "us"]["checked_on"] == "2026-11-26"  # the entry itself changed
+
+
 def test_check_exits_1_on_drift_and_0_once_written(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

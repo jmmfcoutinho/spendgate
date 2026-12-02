@@ -526,7 +526,9 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
 - **Reviewing its pull request.** Treat it like a contributor's price change: open each provider's
   page for the ids listed and compare the prices (a new id also needs its limits read from the model
   card). The diff is larger than the price change: a block that changed gets today's `checked_on` on
-  every entry. Read the LiteLLM summary, and the full report in the run's `price-watch` artifact, as
+  every entry. An entry's `effective_from` moves only when its price changes: a provider that
+  re-dates a price without changing it leaves the date as it was, and a Region newly listed at an
+  unchanged price joins its entry under that older date. Read the LiteLLM summary, and the full report in the run's `price-watch` artifact, as
   a second opinion, not a verdict (section 6). CI is started on the branch by the workflow, so the
   pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
   price change ships in a patch release ([releasing.md](releasing.md)). The next run rebuilds the
