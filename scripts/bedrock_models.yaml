@@ -686,15 +686,15 @@ skip:
     reason: "No AWS model card: no longer offered"
   - price: [AmazonBedrockFoundationModels, "Meta", "Llama2-70B"]
     reason: "No AWS model card: no longer offered"
-  - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI GPT-Daybreak-5.6-Sol"]
-    reason: "Model card gives no maximum output tokens"
-  - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI GPT-Daybreak-Red-5.6-Sol"]
-    reason: "Model card gives no maximum output tokens"
   - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI Daybreak Blue: GPT-6 Luna"]
     reason: "Model card gives no maximum output tokens"
   - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI Daybreak Blue: GPT-6 Sol"]
     reason: "Model card gives no maximum output tokens"
   - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI Daybreak Red: GPT-6 Cyber"]
+    reason: "Model card gives no maximum output tokens"
+  - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI GPT-Daybreak-5.6-Sol"]
+    reason: "Model card gives no maximum output tokens"
+  - price: [AmazonBedrockFoundationModels, "OpenAI", "OpenAI GPT-Daybreak-Red-5.6-Sol"]
     reason: "Model card gives no maximum output tokens"
   - price: [AmazonBedrockFoundationModels, "Stability AI", "SD3.5LargeV1"]
     reason: "Image generation"
@@ -715,7 +715,7 @@ skip:
   - price: [AmazonBedrockFoundationModels, "TwelveLabs", "TwelveLabs Pegasus 1.5"]
     reason: "Video understanding; no Converse (model card)"
   - price: [AmazonBedrock, "Amazon", "Amazon Ergo 1.0"]
-    reason: "Priced only under bedrock-mantle usage types, though its model card serves it on bedrock-runtime: price it by hand once checked"
+    reason: "Priced only under bedrock-mantle usage types, though its model card serves it on bedrock-runtime"
   - price: [AmazonBedrock, "Anthropic", "Claude 2.0"]
     reason: "Anthropic prices are read from AmazonBedrockFoundationModels; no model card"
   - price: [AmazonBedrock, "Anthropic", "Claude 2.1"]

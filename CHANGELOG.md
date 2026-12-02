@@ -8,13 +8,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
-- The daily price watch stopped on 2026-12-02: the AWS Price List added four models the Bedrock
-  importer did not know, and it refuses any model it does not know. Daybreak Blue: GPT-6 Sol, Daybreak
-  Blue: GPT-6 Luna and Daybreak Red: GPT-6 Cyber are skipped, as the other Daybreak models are: their
-  model cards give no maximum output tokens, which a catalog entry needs. Amazon Ergo 1.0 is skipped
-  until it is priced by hand: the Price List gives it only bedrock-mantle prices, while its model card
-  serves it on bedrock-runtime. None of the four has a bundled price. Maintainer scripts only: the
-  proxy fetches no prices at runtime.
+- The daily price watch could not run on the AWS Price List of 2026-12-01: it added four models the
+  Bedrock importer did not know, and it refuses any model it does not know. Daybreak Blue: GPT-6 Sol,
+  Daybreak Blue: GPT-6 Luna and Daybreak Red: GPT-6 Cyber are skipped, as the other Daybreak models
+  are: their model cards give no maximum output tokens, which a catalog entry needs. Amazon Ergo 1.0 is
+  skipped too: the Price List gives it only bedrock-mantle prices, while its model card serves it on
+  bedrock-runtime, so the importer cannot price it. None of the four has a bundled price. Maintainer
+  scripts only: the proxy fetches no prices at runtime.
 
 ## [0.6.1] - 2026-12-01
 
