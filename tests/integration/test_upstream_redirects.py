@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from spendgate.cli.serve import upstream
+from spendgate.pipeline.departure import ReportingSender
 from tests.integration.harness import async_test, open_stack
 
 INTERNAL = "http://169.254.169.254/latest/meta-data/iam/"
@@ -52,6 +53,8 @@ async def test_t_ssrf_02_a_redirect_to_another_host_is_not_followed(
 async def test_t_ssrf_02_the_servers_provider_client_does_not_follow_redirects(
     tmp_path: Path,
 ) -> None:
-    async with open_stack(tmp_path) as s, upstream(s.settings) as (client, _tracer):
+    async with open_stack(tmp_path) as s, upstream(s.settings) as (sender, _tracer):
+        assert isinstance(sender, ReportingSender)
+        client = sender._inner
         assert isinstance(client, httpx.AsyncClient)
         assert client.follow_redirects is False

@@ -1,6 +1,6 @@
 # ADR-0028: Price coverage, regional prices and how the catalog stays current
 
-**Status:** Accepted; point 3 amended for Vertex AI by [ADR-0034](0034-vertex-unlisted-region.md); point 6: since 0.5.0 the Google API key is a secret of the `price-watch` environment, not of the repository
+**Status:** Accepted; point 3 amended for Vertex AI by [ADR-0034](0034-vertex-unlisted-region.md) and for OpenAI data residency hosts by [ADR-0051](0051-openai-data-residency-hosts.md); point 6: since 0.5.0 the Google API key is a secret of the `price-watch` environment, not of the repository
 **Date:** 2026-11-26
 
 ## Context

@@ -1,40 +1,51 @@
 """Flows behind `AdminLedger`: lookups, listings and the key-expiry change."""
 
 import json
+from collections.abc import Callable, Collection
 from dataclasses import replace
 
 from spendgate.core.budgets import ScopeKind
 from spendgate.core.outcomes import Outcome, ReservationState
 from spendgate.core.policy import KillSwitch, KillTarget
-from spendgate.ledger import key_flow, sql
-from spendgate.ledger.admin_flow import (
-    budget_totals_flow,
-    must_lock,
-    scope_row,
-)
+from spendgate.ledger import key_flow, sql, sql_keys, sql_stops
+from spendgate.ledger.admin_flow import scope_row
 from spendgate.ledger.admin_port import (
     AuditRow,
-    BudgetView,
     CallCursor,
     CallFields,
     CallFilters,
+    KeyFilters,
     KillSwitchRow,
 )
 from spendgate.ledger.common import Ctx, audit, i, oi, s
-from spendgate.ledger.key_types import KeyRecord
-from spendgate.ledger.port import CallRow, ConflictError, HeldItem, ReservationRow, ScopeRow
+from spendgate.ledger.key_types import KeyChange, KeyRecord
+from spendgate.ledger.port import (
+    CallRow,
+    ConflictError,
+    HeldItem,
+    ReservationRow,
+    ScopeRow,
+)
 from spendgate.ledger.sql import Flow, Row, Value, q
+from spendgate.ledger.stops import switches_of
 
 FAR_FUTURE = 2**62  # a bound that no epoch-ms value reaches, so filters need no NULL branches
 
 
 def global_kill_flow() -> Flow[bool]:
-    return bool((yield q(sql.KILL_GLOBAL)))
+    return bool((yield q(sql_stops.KILL_GLOBAL)))
 
 
-def active_kill_switches_flow() -> Flow[tuple[KillSwitch, ...]]:
-    rows = yield q(sql.KILL_ACTIVE)
-    return tuple(KillSwitch(KillTarget(s(r, "target_kind")), s(r, "target_ref")) for r in rows)
+def active_kill_switches_flow(scope_ids: Collection[str]) -> Flow[tuple[KillSwitch, ...]]:
+    """Every switch in force, and one for each of `scope_ids` that is stopped without one of its
+    own: a disabled scope, or a session whose successor under the same name is stopped."""
+    ids = json.dumps(sorted(scope_ids))
+    kills, disabled, replaced = yield from sql.batch(
+        q(sql_stops.KILL_ACTIVE),
+        q(sql_stops.SCOPES_DISABLED, ids=ids),
+        q(sql_stops.SESSIONS_STOPPED_BY_NAME, ids=ids),
+    )
+    return switches_of(kills + disabled + replaced)
 
 
 def pending_flow() -> Flow[int]:
@@ -64,33 +75,20 @@ def list_scopes_flow(
     return tuple(scope_row(r) for r in rows)
 
 
-def _view_flow(budget_id: str, now: int) -> Flow[BudgetView]:
-    budget = yield from must_lock(budget_id)
-    totals = yield from budget_totals_flow(budget, now)
-    extra = (yield q(sql.BUDGET_NOTE, id=budget_id))[0]
-    note = extra["note"] if isinstance(extra["note"], str) else None
-    return BudgetView(budget, totals, note, extra["disabled_at"] is not None)
-
-
-def get_budget_flow(budget_id: str, now: int) -> Flow[BudgetView | None]:
-    if not (yield q(sql.BUDGET_NOTE, id=budget_id)):
-        return None
-    return (yield from _view_flow(budget_id, now))
-
-
-def list_budgets_flow(scope_id: str | None, now: int) -> Flow[tuple[BudgetView, ...]]:
-    if scope_id is None:
-        rows = yield q(sql.BUDGETS_ALL)
-    else:
-        rows = yield q(sql.BUDGETS_OF_SCOPE, scope=scope_id)
-    views: list[BudgetView] = []
-    for row in rows:
-        views.append((yield from _view_flow(s(row, "id"), now)))
-    return tuple(views)
+def list_keys_page_flow(f: KeyFilters, offset: int, limit: int) -> Flow[tuple[KeyRecord, ...]]:
+    rows = yield q(
+        sql_keys.KEY_PAGE,
+        scope_id=f.scope_id,
+        on_session=int(f.on_session),
+        revoked=int(f.include_revoked),
+        offset=offset,
+        limit=limit,
+    )
+    return tuple(key_flow.record_from_row(r) for r in rows)
 
 
 def list_kill_switches_flow() -> Flow[tuple[KillSwitchRow, ...]]:
-    rows = yield q(sql.KILL_LIST)
+    rows = yield q(sql_stops.KILL_LIST)
     return tuple(
         KillSwitchRow(
             s(r, "id"),
@@ -110,22 +108,23 @@ def set_key_expiry_flow(
     """Set or clear a key's expiry (the policy flow leaves it alone); one audit row.
 
     On a key a rotation replaced, or one already expired, the expiry may only move earlier:
-    clearing or extending it would let an old secret spend again (SG-PT-10). The key row is
+    clearing or extending it would let an old secret spend again. The key row is
     locked first, so a rotation running at the same time is seen.
     """
-    before = yield from key_flow.must_get(key_id)
+    before = yield from key_flow.must_get(key_id, api_only=ctx.api_keys_only)
+    now = ctx.at(now)
     if _extends(before.expires_at, expires_at):
         if before.expires_at is not None and now >= before.expires_at:
             raise ConflictError(
                 f"key {key_id} has expired; its expiry can only be moved earlier: "
                 "issue a new key instead"
             )
-        if (yield q(sql.KEY_SUCCESSOR, id=key_id)):
+        if (yield q(sql_keys.KEY_SUCCESSOR, id=key_id)):
             raise ConflictError(
                 f"key {key_id} was replaced by rotation; its expiry can only be moved earlier: "
                 "use the key that replaced it"
             )
-    yield q(sql.KEY_SET_EXPIRY, id=key_id, expires_at=expires_at)
+    yield q(sql_keys.KEY_SET_EXPIRY, id=key_id, expires_at=expires_at)
     after = replace(before, expires_at=expires_at)
     yield from audit(
         ctx,
@@ -137,6 +136,20 @@ def set_key_expiry_flow(
         {"expires_at": expires_at},
     )
     return after
+
+
+def update_key_flow(
+    ctx: Ctx, key_id: str, decide: Callable[[KeyRecord], KeyChange], actor: str, now: int
+) -> Flow[KeyRecord]:
+    """Decided on the row as locked, written in the same transaction: no other change can come in
+    between, and a refusal at any step rolls every step back."""
+    record = yield from key_flow.must_get(key_id, api_only=True)
+    change = decide(record)
+    if change.set_expiry:
+        record = yield from set_key_expiry_flow(ctx, key_id, change.expires_at, actor, now)
+    if change.policy is not None:
+        record = yield from key_flow.set_policy_flow(ctx, change.policy, change.name, actor, now)
+    return record
 
 
 def _extends(current: int | None, wanted: int | None) -> bool:
@@ -167,6 +180,7 @@ def list_audit_flow(
             s(r, "target_id"),
             None if r["before"] is None else s(r, "before"),
             None if r["after"] is None else s(r, "after"),
+            None if r["request_id"] is None else s(r, "request_id"),
         )
         for r in rows
     )

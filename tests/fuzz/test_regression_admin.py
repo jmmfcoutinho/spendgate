@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 
-from spendgate.gateway.admin_http import ApiError, parse_time
+from spendgate.core.errors import ErrorCode
+from spendgate.gateway.admin_http import ApiError, decode_cursor, encode_cursor, parse_time
 from spendgate.ledger.key_types import AdminScope
 from tests.fakes import FakeUpstream
 from tests.fuzz.test_admin_api import _session_room
@@ -147,3 +148,21 @@ def test_fz05_the_oracle_names_the_field_that_widens_session_room(
     stored: object, body: object, field: str | None
 ) -> None:
     assert _session_room(stored, body) == field
+
+
+# The admin_parsers cursor round trip (SPENDGATE_FUZZ_SEED=20261203, shrunk to `[-1]`): no list
+# hands out a negative position, so such a cursor is not well formed and is refused (T-ADM-28,
+# docs/protocol.md section 6). The other edges of the same rule beside it.
+@pytest.mark.parametrize(
+    "parts", [(-1,), (2**63,), ("a\x00",), ("\ud800",), (1, "x", -1), (2**63 - 1, "\udfff", 0)]
+)
+def test_t_adm_28_a_cursor_no_list_could_make_is_refused(parts: tuple[int | str, ...]) -> None:
+    with pytest.raises(ApiError) as caught:
+        decode_cursor(encode_cursor(*parts), tuple(type(p) for p in parts))
+    assert caught.value.refusal.code is ErrorCode.INVALID_REQUEST
+    assert caught.value.refusal.param == "cursor"
+
+
+@pytest.mark.parametrize("parts", [(0,), (2**63 - 1,), ("x",), (2**63 - 1, "\u00e9", 0)])
+def test_t_adm_28_a_cursor_a_list_could_make_round_trips(parts: tuple[int | str, ...]) -> None:
+    assert decode_cursor(encode_cursor(*parts), tuple(type(p) for p in parts)) == parts

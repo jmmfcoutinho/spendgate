@@ -182,13 +182,17 @@ def test_a_route_split_is_found_on_the_date_a_region_scoped_entry_starts() -> No
     assert catalog.split_by_region("azure_openai", "gpt-x", ["eastus", None], None) is None
 
 
-def test_the_bundled_catalog_scopes_entries_to_regions_only_where_an_importer_wrote_them() -> None:
+def test_the_bundled_catalog_scopes_entries_only_to_importer_regions_and_openai_hosts() -> None:
     text = bundled_text()
     catalog = parse([yaml.safe_load(text)], SHA, ledger_currency="USD")
     scoped = [e for e in catalog.entries() if e.regions is not None]
     ids = {e.id for e in scoped}
     assert ids  # Bedrock and Azure price many profiles and deployments per Region
-    assert {i.partition("/")[0] for i in ids} <= {"bedrock", "azure_openai", "google"}
+    assert {i.partition("/")[0] for i in ids} <= {"bedrock", "azure_openai", "google", "openai"}
+    # OpenAI's are its data residency and FedRAMP hosts, written by hand and held to the
+    # region-less entries by test_openai_residency_catalog.py (ADR-0051).
+    openai_regions = {r for e in scoped if e.provider == "openai" for r in e.regions or ()}
+    assert openai_regions == {"ae", "au", "ca", "eu", "gb", "gov", "in", "jp", "kr", "sg", "us"}
     azure = {i for i in ids if i.startswith("azure_openai/")}
     generated = ("azure_openai/global.", "azure_openai/datazone.", "azure_openai/regional.")
     assert all(i.startswith(generated) for i in azure)  # the hand-written bare ids stay region-less

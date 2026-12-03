@@ -7,21 +7,46 @@ dropped. Pure functions over parsed JSON; no HTTP, no botocore.
 import base64
 import binascii
 import json
+import re
+import sys
 from collections.abc import Mapping
 
 from spendgate.core.media import IMAGE_URL_RULE, inline_image
+from spendgate.core.sent import check_depth
 from spendgate.providers.bedrock_stream import as_obj
-from spendgate.providers.port import Json, Untranslatable
+from spendgate.providers.port import UNREADABLE, Json, Untranslatable, wire_json
 
 # Chat fields the protocol translates, plus fields the gateway itself sets or consumes.
 _TRANSLATED = frozenset(
     {"model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop"}
     | {"tools", "tool_choice", "response_format", "stream", "user", "stream_options", "store"}
 )
+# Keys of the Converse body whose values are free-form JSON, counted as the JSON it is (M-42).
+JSON_FIELDS = frozenset({"toolUse"})
+STRUCTURED = frozenset({"toolConfig", "outputConfig"})
+# One shared object: a copy per tool would multiply the memory of a body of bare tools.
+_NO_PARAMETERS: Json = {"type": "object", "properties": {}}
+# Converse API reference, read 2026-11-30: ToolSpecification, ToolUseBlock and ToolResultBlock give
+# `name` "Maximum length of 64. Pattern: [a-zA-Z0-9_-]+" and `toolUseId` "Maximum length of 64.
+# Pattern: [a-zA-Z0-9_.:-]+".
+_NAME = re.compile(r"[a-zA-Z0-9_-]{1,64}")
+_ID = re.compile(r"[a-zA-Z0-9_.:-]{1,64}")
 
 
 def _refuse(param: str, message: str) -> Untranslatable:
     return Untranslatable(f"{param}: {message}", param)
+
+
+def _named(value: Json, param: str) -> str:
+    if not isinstance(value, str) or not _NAME.fullmatch(value):
+        raise _refuse(param, "must be 1 to 64 letters, digits, '_' or '-'")
+    return value
+
+
+def _call_id(value: Json, param: str) -> str:
+    if not isinstance(value, str) or not _ID.fullmatch(value):
+        raise _refuse(param, "must be 1 to 64 letters, digits, '_', '.', ':' or '-'")
+    return value
 
 
 def _text_blocks(content: Json, param: str) -> list[Json]:
@@ -48,7 +73,7 @@ def _image_block(url: Json, param: str) -> Json:
         base64.b64decode(data, validate=True)
     except (binascii.Error, ValueError):
         raise _refuse(param, "invalid base64 image data") from None
-    return {"image": {"format": mime.removeprefix("image/"), "source": {"bytes": data}}}
+    return {"image": {"format": sys.intern(mime.removeprefix("image/")), "source": {"bytes": data}}}
 
 
 def _user_blocks(content: Json, param: str) -> list[Json]:
@@ -72,12 +97,15 @@ def _user_blocks(content: Json, param: str) -> list[Json]:
 
 def _tool_use(call: Json, param: str) -> Json:
     obj, fn = as_obj(call), as_obj(as_obj(call).get("function"))
-    call_id, name, args = obj.get("id"), fn.get("name"), fn.get("arguments", "{}")
-    if obj.get("type") != "function" or not isinstance(call_id, str) or not isinstance(name, str):
+    args = fn.get("arguments", "{}")
+    if obj.get("type") != "function":
         raise _refuse(param, "must be a function call with id and name")
+    call_id = _call_id(obj.get("id"), f"{param}.id")
+    name = _named(fn.get("name"), f"{param}.function.name")
     try:
         parsed = json.loads(args) if isinstance(args, str) else None
-    except ValueError:
+        check_depth(parsed)
+    except UNREADABLE:
         parsed = None
     if not isinstance(parsed, Mapping):
         raise _refuse(f"{param}.function.arguments", "must be a JSON object string")
@@ -91,9 +119,7 @@ def _message(msg: Json, i: int) -> tuple[str, list[Json]]:
     if role == "user":
         return "user", _user_blocks(content, f"{param}.content")
     if role == "tool":
-        call_id = obj.get("tool_call_id")
-        if not isinstance(call_id, str):
-            raise _refuse(f"{param}.tool_call_id", "is required")
+        call_id = _call_id(obj.get("tool_call_id"), f"{param}.tool_call_id")
         result: Json = {"toolUseId": call_id, "content": _text_blocks(content, f"{param}.content")}
         return "user", [{"toolResult": result}]
     if role == "assistant":
@@ -160,12 +186,12 @@ def _tool_specs(tools: Json) -> list[Json]:
     specs: list[Json] = []
     for i, tool in enumerate(tools):
         fn = as_obj(as_obj(tool).get("function"))
-        name = fn.get("name")
-        if as_obj(tool).get("type") != "function" or not isinstance(name, str):
+        if as_obj(tool).get("type") != "function":
             raise _refuse(f"tools[{i}]", "only function tools are supported")
         if fn.get("strict"):
             raise _refuse(f"tools[{i}].function.strict", "strict tool schemas are not supported")
-        schema = fn.get("parameters") or {"type": "object", "properties": {}}
+        schema = fn.get("parameters") or _NO_PARAMETERS
+        name = _named(fn.get("name"), f"tools[{i}].function.name")
         spec: dict[str, Json] = {"name": name, "inputSchema": {"json": schema}}
         if isinstance(fn.get("description"), str):
             spec["description"] = fn["description"]
@@ -178,10 +204,10 @@ def _tool_choice(choice: Json) -> Json:
         return {"auto": {}} if choice else None
     if choice == "required":
         return {"any": {}}
-    picked = as_obj(as_obj(choice).get("function")).get("name")
-    if as_obj(choice).get("type") != "function" or not isinstance(picked, str):
+    if as_obj(choice).get("type") != "function":
         raise _refuse("tool_choice", "must be auto, required, none or a function")
-    return {"tool": {"name": picked}}
+    picked = as_obj(as_obj(choice).get("function")).get("name")
+    return {"tool": {"name": _named(picked, "tool_choice.function.name")}}
 
 
 def _tool_config(body: Mapping[str, Json]) -> Json:
@@ -207,7 +233,8 @@ def _output_config(fmt: Json) -> Json:
     schema = as_obj(obj.get("json_schema"))
     if obj.get("type") != "json_schema" or not isinstance(schema.get("schema"), Mapping):
         raise _refuse("response_format", "only text and json_schema are supported")
-    definition: dict[str, Json] = {"schema": json.dumps(schema["schema"])}
+    # A string inside the body, so its own escapes would be billed text: UTF-8 and compact.
+    definition: dict[str, Json] = {"schema": wire_json(as_obj(schema["schema"])).decode()}
     for key in ("name", "description"):
         if isinstance(schema.get(key), str):
             definition[key] = schema[key]

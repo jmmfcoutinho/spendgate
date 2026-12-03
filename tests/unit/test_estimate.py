@@ -9,22 +9,22 @@ from pathlib import Path
 
 import pytest
 
-from spendgate.core.catalog import PriceEntry
+from spendgate.core.catalog import LongContext, Meters, PriceEntry
 from spendgate.core.cost import Estimate, UnpricedUsage, Usage, actual_cost, worst_case
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.estimate import (
     AUDIO_TOKENS_PER_SECOND,
     DEFAULT_IMAGE_TOKENS,
     DEFAULT_SAFETY_PERCENT,
-    MESSAGE_OVERHEAD_TOKENS,
-    REQUEST_OVERHEAD_TOKENS,
     Body,
     RequestKind,
-    Tokenizer,
     estimate,
     resolve_output_ceiling,
 )
 from spendgate.core.heuristic import heuristic_tokens
+from spendgate.core.input_count import MESSAGE_OVERHEAD_TOKENS, REQUEST_OVERHEAD_TOKENS
+from spendgate.core.sent import Sent
+from spendgate.core.text_count import Tokenizer
 from tests.unit import audio_builders as fx
 
 CORPUS = Path(__file__).parent.parent / "data" / "estimate" / "corpus.json"
@@ -53,7 +53,10 @@ CHAT = make_entry("chat", TEXT_METERS, {"max_output_tokens": 4096})
 # The catalog loader requires a cap for text kinds, so only an unvalidated copy can lack one: this
 # is the defence in depth behind M-09.
 CHAT_NO_CAP = CHAT.model_copy(update={"limits": None})
-VISION = make_entry("chat", TEXT_METERS | {"per_image": "0.01"}, {"max_output_tokens": 4096})
+# `per_image` does not load (M-25), so only an unvalidated copy can price images.
+VISION = CHAT.model_copy(
+    update={"meters": Meters.model_validate(TEXT_METERS | {"per_image": "0.01"})}
+)
 EMBED = make_entry("embedding", {"input_per_mtok": "0.1"})
 WHISPER = make_entry(
     "transcription", {"audio_input_per_minute": "0.006", "audio_granularity_seconds": 15}
@@ -180,20 +183,87 @@ def test_kinds_without_output_tokens_have_no_ceiling() -> None:
     assert speech.max_output_tokens == 0
 
 
-def test_speech_billed_per_audio_token_needs_and_uses_a_cap() -> None:
-    result = ok(estimate(RequestKind.SPEECH, {"input": "hello"}, entry=SPEECH_TOKENS))
-    assert result.max_output_tokens == 2000
-    capped = ok(
-        estimate(
-            RequestKind.SPEECH, {"input": "hello"}, entry=SPEECH_TOKENS, key_max_output_tokens=50
+@pytest.mark.parametrize("meter", ["cached_input_per_mtok", "cache_write_per_mtok"])
+def test_m25_a_prompt_priced_only_by_a_cache_meter_is_held(meter: str) -> None:
+    entry = make_entry("transcription", {"audio_input_per_mtok": "6", meter: "100"})
+    body = {"file": fx.wav(1.0), "prompt": "word " * 200}
+    est = ok(estimate(RequestKind.TRANSCRIPTION, body, entry=entry))
+    cached = meter == "cached_input_per_mtok"
+    billed = Usage(
+        input_tokens=200,
+        cached_input_tokens=200 if cached else 0,
+        cache_write_tokens=0 if cached else 200,
+    )
+    assert worst_case(entry, est) >= actual_cost(entry, billed)
+
+
+TIER = {"threshold_input_tokens": 1000, "input_multiplier": "2", "output_multiplier": "3"}
+# 600 s of audio and no prompt: the overheads of a request hide nothing here.
+LONG_CLIP = fx.wav(600.0, rate=1000)
+SPOKEN = 600 * 32  # tokens, at the rate Gemini documents
+
+
+def test_m25_an_unsplit_clip_is_held_at_the_text_price() -> None:
+    entry = make_entry("transcription", {"audio_input_per_minute": "0.006", "input_per_mtok": "10"})
+    est = ok(estimate(RequestKind.TRANSCRIPTION, {"file": LONG_CLIP}, entry=entry))
+    assert worst_case(entry, est) >= actual_cost(entry, Usage(input_tokens=SPOKEN))
+    assert est.audio_input_tokens == 0  # what TPM counts: the clip is billed per minute
+
+
+@pytest.mark.parametrize(
+    "meters",
+    [
+        {"audio_input_per_mtok": "2", "input_per_mtok": "2"},
+        {"audio_input_per_minute": "0.01", "input_per_mtok": "10"},
+    ],
+)
+def test_m25_audio_tokens_count_towards_the_long_context_tier(meters: dict[str, str]) -> None:
+    # The provider reports one input count, text and audio together: above the threshold.
+    long = make_entry("transcription", meters).model_copy(
+        update={"long_context": LongContext.model_validate(TIER)}
+    )
+    est = ok(estimate(RequestKind.TRANSCRIPTION, {"file": LONG_CLIP}, entry=long))
+    assert worst_case(long, est) >= actual_cost(long, Usage(input_tokens=SPOKEN))
+
+
+def test_m25_audio_that_is_not_billed_per_token_still_reaches_the_long_context_tier() -> None:
+    meters = {"audio_input_per_minute": "0.01", "output_per_mtok": "1000"}
+    entry = make_entry("transcription", meters, {"max_output_tokens": 500})
+    long = entry.model_copy(update={"long_context": LongContext.model_validate(TIER)})
+    est = ok(estimate(RequestKind.TRANSCRIPTION, {"file": LONG_CLIP}, entry=long))
+    assert (est.audio_input_tokens, est.unsplit_audio_tokens) == (0, 0)
+    output, minutes = Decimal("0.5"), Decimal("0.1")
+    assert worst_case(long, est).nano == (3 * output + minutes) * 10**9
+
+
+def test_m25_text_that_is_not_billed_still_reaches_the_long_context_tier() -> None:
+    entry = make_entry("speech", {"audio_output_per_mtok": "10"}, {"max_output_tokens": 1000})
+    tier = {"threshold_input_tokens": 50, "input_multiplier": "1", "output_multiplier": "3"}
+    long = entry.model_copy(update={"long_context": LongContext.model_validate(tier)})
+    est = ok(estimate(RequestKind.SPEECH, {"input": "word " * 100}, entry=long))
+    assert est.input_tokens == 0
+    assert worst_case(long, est).nano == 3 * worst_case(entry, est).nano
+
+
+def test_m26_token_billed_speech_holds_its_output_ceiling() -> None:
+    for key_cap in (None, 50, 9000):  # no speech field bounds the audio: a key cap changes nothing
+        result = estimate(
+            RequestKind.SPEECH,
+            {"input": "hello", "max_output_tokens": 5},
+            entry=SPEECH_TOKENS,
+            key_max_output_tokens=key_cap,
         )
-    )
-    assert capped.max_output_tokens == 50
+        assert ok(result).max_output_tokens == 2000
+
+
+def test_m26_token_billed_speech_without_a_ceiling_is_refused() -> None:
+    # The catalog loader requires the ceiling, so only an unvalidated copy can lack one.
     no_cap = SPEECH_TOKENS.model_copy(update={"limits": None})
-    assert (
-        refused(estimate(RequestKind.SPEECH, {"input": "hello"}, entry=no_cap)).param
-        == "max_output_tokens"
-    )
+    for key_cap in (None, 50):
+        result = estimate(
+            RequestKind.SPEECH, {"input": "hello"}, entry=no_cap, key_max_output_tokens=key_cap
+        )
+        assert refused(result).code is ErrorCode.MODEL_NOT_PRICED
 
 
 @pytest.mark.parametrize("bad", [-1, True, 1.5, "5"])
@@ -513,6 +583,21 @@ def test_speech_bills_characters_not_bytes() -> None:
     assert result.characters == len("olá, mundo 🌍")
     assert result.input_tokens == 0
     assert worst_case(SPEECH_CHARS, result).nano > 0
+
+
+@pytest.mark.parametrize(("billed", "held"), [(0, 5), (3, 5), (12, 12)])
+def test_m47_speech_holds_the_characters_the_adapter_says_are_billed(
+    billed: int, held: int
+) -> None:
+    """An adapter that knows the provider counts more than the input's length (an ElevenLabs
+    voice with its own rate) raises the hold; one that says less never lowers it."""
+    body: Body = {"input": "hello"}
+
+    def render() -> Sent:
+        return Sent(body, lambda: b'{"text":"hello"}', characters=billed)
+
+    result = ok(estimate(RequestKind.SPEECH, body, entry=SPEECH_CHARS, render=render))
+    assert result.characters == held
 
 
 def test_speech_token_priced_model_counts_text_not_characters() -> None:

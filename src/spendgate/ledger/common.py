@@ -17,6 +17,7 @@ from spendgate.core.budgets import (
     normalise_excess,
     period_start,
 )
+from spendgate.core.money import INT64_MAX
 from spendgate.ledger import sql
 from spendgate.ledger.port import AttemptRecord, HoldMeta
 from spendgate.ledger.sql import Flow, Row, Value, q
@@ -30,6 +31,13 @@ class Ctx:
 
     currency: str
     new_id: Callable[[], str]
+    clock: Callable[[], int] | None = None  # an admin request's: read when the write runs
+    api_keys_only: bool = False  # an admin key is acting: it reaches virtual keys only
+    request_id: str | None = None  # the admin request that makes the change, if one does
+
+    def at(self, now: int) -> int:
+        """When this write happens. A caller's `now` may be older than the queue it waited in."""
+        return now if self.clock is None else self.clock()
 
 
 def i(row: Row, key: str) -> int:
@@ -71,6 +79,7 @@ def audit(  # noqa: PLR0913, PLR0917 - one audit row needs all of these
         action=action,
         target_type=target[0],
         target_id=target[1],
+        request_id=ctx.request_id,
         before=None if before is None else json.dumps(before, sort_keys=True),
         after=None if after is None else json.dumps(after, sort_keys=True),
     )
@@ -131,18 +140,37 @@ def budget_alert(
         path = budget.scope_id
     elif session:  # a session always has a parent: the key's scope; never its own path
         parent = yield q(sql.SCOPE_GET, id=s(owner, "parent_id"))
-        path = s(parent[0], "path") if parent else ""
+        shown = bool(parent) and s(parent[0], "kind") != ScopeKind.SESSION.value
+        path = s(parent[0], "path") if shown else ""
     else:
         path = s(owner, "path")
     return BudgetAlert(kind, budget.id, path, budget.period, start, spent, cap, session)
 
 
+_SUMS: Final = ("spent_nano", "held_nano", "overrun_nano")
+
+
+def nano(row: Row, key: str) -> int:
+    """A period's amount. One that SQLite turned into a float (releases up to 0.6.1, M-22) passed
+    int64, so it reads as `INT64_MAX`: that budget is full, and every other one stays readable."""
+    return INT64_MAX if isinstance(row[key], float) else i(row, key)
+
+
+def fit(amount: int) -> int:
+    """What a column takes of `amount`."""
+    return min(amount, INT64_MAX)
+
+
+def inexact(row: Row) -> bool:
+    return any(isinstance(row[key], float) for key in _SUMS)
+
+
 def period_state(row: Row) -> PeriodState:
     return PeriodState(
-        i(row, "spent_nano"),
-        i(row, "held_nano"),
-        i(row, "overrun_nano"),
-        i(row, "excess_nano"),
+        nano(row, "spent_nano"),
+        nano(row, "held_nano"),
+        nano(row, "overrun_nano"),
+        nano(row, "excess_nano"),
         row.get("soft_alerted_at") is not None,
     )
 
@@ -183,7 +211,7 @@ def renormalise_all_periods(budget: Budget, now: int) -> Flow[None]:
     eff = effective_cap(budget, now)
     for row in rows:
         excess = normalise_excess(period_state(row), eff, allow_shrink=True)
-        if excess != i(row, "excess_nano"):
+        if excess != nano(row, "excess_nano"):
             start = i(row, "period_start")
             yield q(sql.PERIOD_EXCESS, budget_id=budget.id, period_start=start, excess=excess)
 
@@ -216,8 +244,12 @@ def call_params(  # noqa: PLR0913 - one calls row needs all of these
 
 
 def attempt_params(a: AttemptRecord, *, charged: int, overrun: int) -> dict[str, Value]:
-    """The per-attempt columns (also what a late settle writes over the sweeper's row)."""
-    return {
+    """The per-attempt columns (also what a late settle writes over the sweeper's row).
+
+    A number no column can hold is stored as `INT64_MAX`: the row of a call that reached the
+    provider is always written, so its hold never stays pending over it (M-22).
+    """
+    columns: dict[str, Value] = {
         "attempt": a.attempt,
         "provider": a.provider,
         "deployment": a.deployment,
@@ -248,3 +280,4 @@ def attempt_params(a: AttemptRecord, *, charged: int, overrun: int) -> dict[str,
         "characters": a.usage.characters,
         "images": a.usage.images,
     }
+    return {k: fit(v) if isinstance(v, int) else v for k, v in columns.items()}

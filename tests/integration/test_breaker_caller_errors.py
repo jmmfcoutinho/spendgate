@@ -47,7 +47,8 @@ async def test_t_dos_05_403_answers_caused_by_one_key_do_not_refuse_another_keys
         assert s.fake.calls == calls + 3
         outcomes = [a.outcome for a in s.observer.attempts]
         assert outcomes == [Outcome.CLIENT_ERROR] * BREAKER_TRIPS * 2 + [Outcome.OK] * 3
-        assert await s.totals() == (3 * 3500, 0)  # the 403s were charged nothing
+        held = s.observer.held[0].hold.nano  # whoever causes the 403s pays for them (M-28)
+        assert await s.totals() == (BREAKER_TRIPS * 2 * held + 3 * 3500, 0)
 
 
 @async_test

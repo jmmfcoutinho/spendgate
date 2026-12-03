@@ -141,9 +141,13 @@ def sse(payload: Mapping[str, object], event: str | None = None) -> bytes:
     return f"{head}data: {json.dumps(payload)}\n\n".encode()
 
 
+# Every chat chunk names the service tier that served it, as the real API does (M-46).
+TIER = {"service_tier": "default"}
+
+
 def chat_chunk(text: str) -> bytes:
     delta = {"index": 0, "delta": {"content": text}, "finish_reason": None}
-    return sse({"id": "c", "object": "chat.completion.chunk", "choices": [delta]})
+    return sse({"id": "c", "object": "chat.completion.chunk", "choices": [delta], **TIER})
 
 
 def chat_usage(usage: FakeUsage | None = None) -> bytes:
@@ -154,7 +158,9 @@ def chat_usage(usage: FakeUsage | None = None) -> bytes:
         "prompt_tokens": u.input_tokens, "completion_tokens": u.output_tokens,
         "total_tokens": total,
     }  # fmt: skip
-    return sse({"id": "c", "object": "chat.completion.chunk", "choices": [], "usage": counts})
+    chunk: dict[str, object] = {"id": "c", "object": "chat.completion.chunk", "choices": []}
+    chunk["usage"] = counts
+    return sse(chunk | TIER)
 
 
 DONE = b"data: [DONE]\n\n"

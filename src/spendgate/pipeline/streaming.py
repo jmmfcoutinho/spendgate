@@ -8,15 +8,24 @@ chunk in hand. The end of the stream, a cut, a limit breach, a lost lease or a g
 in `StreamBody._settle`, which books ONE attempt row and ONE ledger transition from a task that a
 cancel cannot interrupt:
 
-| Ending                                 | Outcome         | Charge                         |
-|----------------------------------------|-----------------|--------------------------------|
-| upstream ends, final usage and priced  | `ok`            | actual usage                   |
-| upstream ends, no usage / unpriced     | `ok_no_usage`   | full hold                      |
-| cut, bad framing, SSE limit, timeout   | `stream_broken` | final usage if seen, else hold |
-| lease lost or about to expire          | `stream_broken` | same                           |
-| kill switch engaged, session time over | `stream_broken` | same                           |
-| longer than `max_request_seconds`      | `stream_broken` | same                           |
-| client disconnects / body closed early | `cancelled`     | same                           |
+| Ending                                 | Outcome         | Charge              | Breaker |
+|----------------------------------------|-----------------|---------------------|---------|
+| upstream ends, final usage and priced  | `ok`            | actual usage        | -       |
+| upstream ends, no usage / unpriced     | `ok_no_usage`   | full hold           | -       |
+| cut, timeout, bad framing              | `stream_broken` | final usage if seen | broken  |
+| SSE limit, our relay raised            | `stream_broken` | same, else the hold | -       |
+| lease lost or about to expire          | `stream_broken` | same                | -       |
+| kill switch engaged, session time over | `stream_broken` | same                | -       |
+| kill switches unreadable for a lease   | `stream_broken` | same                | -       |
+| longer than `max_request_seconds`      | `stream_broken` | same                | -       |
+| client disconnects / body closed early | `cancelled`     | same                | -       |
+
+The head of a stream told its deployment's breaker that the provider answers. Breaker says what the
+end adds (`core.verdicts`, ADR-0043): "broken" turns that answer into a failure, "-" adds nothing.
+
+A stream that carried an error event (M-28), or whose usage may not be the last word (M-39), is
+charged at least the full hold on every row, `ok` included: usage it reported counts only above
+that.
 
 The upstream call is closed before the settlement is booked. Cost reaches the client as one SSE
 comment after settlement (protocol 5: a stream has no cost header); a broken stream gets one
@@ -36,20 +45,30 @@ from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.estimate import RequestKind
 from spendgate.core.failures import AttemptError, CallErrorCode, StopReason
 from spendgate.core.money import Money
-from spendgate.core.outcomes import Outcome
+from spendgate.core.outcomes import Least, Outcome
+from spendgate.core.verdicts import Verdict, of_stream
 from spendgate.pipeline import replies
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
 from spendgate.pipeline.leases import Leases
 from spendgate.pipeline.model import AttemptEvent, Clock, Endpoint, Observer, report_internal
 from spendgate.pipeline.settle import Book, Closed, Flight, attempt_record, read_usage
 from spendgate.pipeline.transport import classify
-from spendgate.providers.port import SseLimits, StreamBroken, StreamLimitExceeded, StreamRelay
+from spendgate.providers.billing import openai_host
+from spendgate.providers.port import (
+    Deployment,
+    SseLimits,
+    StreamBroken,
+    StreamLimitExceeded,
+    StreamRelay,
+)
 
 # Stream limits (threat-model C-22): the numbers the port left open, enforced by the relay while it
-# parses, so a hostile stream stops before it is buffered.
+# parses, so a hostile stream stops before it is buffered. An event is one `data:` line, so a line
+# limit below the event limit would be the real event limit, whatever the other number said.
+_MAX_EVENT_BYTES = 1024 * 1024
 STREAM_LIMITS = SseLimits(
-    max_line_bytes=64 * 1024,
-    max_event_bytes=1024 * 1024,
+    max_line_bytes=_MAX_EVENT_BYTES,
+    max_event_bytes=_MAX_EVENT_BYTES,
     max_events=100_000,
     max_stream_bytes=64 * 1024 * 1024,
 )
@@ -67,6 +86,8 @@ _STOP_MESSAGES: Mapping[StopReason, str] = {
     StopReason.RENEWAL_FAILED: _LOST_MESSAGE,
     StopReason.MAX_DURATION: _TOO_LONG_MESSAGE,
     StopReason.KILL_SWITCH: "The stream was stopped because a kill switch was engaged.",
+    StopReason.SWITCHES_UNREADABLE: "The stream was stopped because its kill switches could not be "
+    "read.",
     StopReason.SESSION_TIME: "The stream was stopped because its session's time limit passed.",
     StopReason.CLIENT_GONE: "The stream was stopped because its client went away.",
 }
@@ -83,8 +104,9 @@ class Live:
     provider: str
     deployment: str
     started: int
-    broke: Callable[[], None]  # health feedback when the provider side cut the stream
-    region: str | None = None  # the deployment's, for the price id on the row
+    tell: Callable[[Verdict], None]  # what the stream's end adds to its head
+    # Its region names the price id on the row; its host, what an answer naming no tier costs.
+    target: Deployment
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,14 +159,13 @@ class StreamBody:
         self._closing: asyncio.Future[Closed] | None = None
         self._ended = False
         self._stepping = False  # a consumer is inside `__anext__`; it acts on an abort itself
-        self._cut = False  # the provider side broke the stream (health feedback)
         self._events = 0  # client events sent so far (a Responses error's sequence number)
         self._tail = b""  # chat's `[DONE]`, held back so the cost comment can precede it
         self._first_upstream: int | None = None
         self._ttft: int | None = None
         self._fault: Fault | None = None  # an adapter's surprise, reported once it is settled
         deadline = held_at + env.max_ms if env.max_ms is not None else None
-        env.leases.register(request_id, held_at, self, deadline)
+        env.leases.register(request_id, self, deadline)
 
     # --- the iterator the adapter drives -------------------------------------------------------
 
@@ -199,7 +220,6 @@ class StreamBody:
         try:
             data = await self._read()
         except Exception as exc:  # the provider side failed mid-body: sent, so charged
-            self._cut = True
             await self._break(classify(exc).code, _CUT_MESSAGE)
             return
         if data is _IDLE:
@@ -230,18 +250,22 @@ class StreamBody:
         try:
             self._emit(self._live.relay.feed(data))
         except StreamBroken as exc:  # malformed framing or an SSE limit (C-22)
-            self._cut = True
             await self._break(cut_code(exc), _CUT_MESSAGE)
         except Exception as exc:
-            self._fault = fault_of("stream.relay", exc)
-            await self._break(AttemptError.RELAY_ERROR, "The stream could not be relayed.")
+            await self._relay_failed(exc)
+
+    async def _relay_failed(self, exc: Exception) -> None:
+        self._fault = fault_of("stream.relay", exc)
+        await self._break(AttemptError.RELAY_ERROR, "The stream could not be relayed.")
 
     async def _end(self) -> None:
         try:
             self._emit(self._live.relay.close())
         except StreamBroken as exc:  # the body ended inside an event: a cut
-            self._cut = True
             await self._break(cut_code(exc), _CUT_MESSAGE)
+            return
+        except Exception as exc:
+            await self._relay_failed(exc)
             return
         closed = await self._settle(None, None)
         if closed.cost is not None:  # else the ledger did not answer: there is no number to show
@@ -307,6 +331,8 @@ class StreamBody:
                 if task is not None:
                     task.cancel()
             self._env.leases.unregister(self._id)
+            with contextlib.suppress(Exception):  # health never affects money handling
+                self._live.tell(of_stream(code))
             self._closing = self._env.spawn(self._close(outcome, code))
         return await asyncio.shield(self._closing)
 
@@ -330,24 +356,25 @@ class StreamBody:
 
         `relay.usage()` is the stream's FINAL usage or None (the `StreamRelay` contract): a cut,
         cancel or gateway stop before the end-of-stream usage arrived is charged the full hold
-        (M-13), and usage above the hold is still booked as reported (M-03).
+        (M-13), at the service tier the stream had named if it named one (`relay.tier()`, M-46),
+        and usage above the hold is still booked as reported (M-03).
         """
         book, live, now = self._book, self._live, self._env.now()
-        usage = None
+        usage, least, tier = None, Least.HOLD, None
         try:
-            usage = live.relay.usage()
+            usage, least = live.relay.usage(), live.relay.least()
+            tier = live.relay.tier()
         except Exception as exc:  # an adapter that raises is unreadable usage: the full hold
             self._fault = self._fault or fault_of("stream.usage", exc)
-        reading = read_usage(self._env.catalog, book.pricing.entry, usage)
-        book.note(reading)
+        host = openai_host(live.target.base_url)
+        reading = read_usage(self._env.catalog, book.pricing.entry, usage, openai_host=host)
+        book.note(reading, least, tier)
         outcome = outcome or (Outcome.OK if reading.cost else Outcome.OK_NO_USAGE)
-        if self._cut:
-            live.broke()
         first = self._first_upstream
         number = book.flight.number if book.flight else book.next_number
         record = attempt_record(
             book,
-            Flight(number, live.provider, live.deployment, live.started, live.region),
+            Flight(number, live.provider, live.deployment, live.started, live.target.region),
             outcome,
             now,
             request_id=self._id,

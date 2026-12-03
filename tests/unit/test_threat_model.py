@@ -146,3 +146,33 @@ def test_doctoring_the_real_file_is_caught() -> None:
     assert "| C-01 constant-time compare of hashes |" in text
     doctored = text.replace("| C-01 constant-time compare", "| constant-time compare")
     assert any("TH-17" in p for p in check_threat_model(doctored))
+
+
+COUNT_LINE = re.compile(r"^Count: (\d+) controls, (\d+) distinct test ids\.$", re.M)
+CONTROL_ROW = re.compile(r"^\|\s*(C-\d+)\s*\|", re.M)
+
+
+def stated_counts(text: str) -> tuple[int, int] | None:
+    found = COUNT_LINE.search(text)
+    return (int(found[1]), int(found[2])) if found else None
+
+
+def counted(text: str) -> tuple[int, int]:
+    return len(set(CONTROL_ROW.findall(text))), len(cited_test_ids(text))
+
+
+def test_the_count_line_says_what_the_tables_hold() -> None:
+    text = THREAT_MODEL.read_text("utf-8")
+    assert stated_counts(text) == counted(text)
+
+
+def test_a_count_line_left_behind_is_caught() -> None:
+    text = THREAT_MODEL.read_text("utf-8")
+    controls, ids = counted(text)
+    stale = text.replace(f"{ids} distinct test ids.", f"{ids - 1} distinct test ids.")
+    assert stated_counts(stale) != counted(stale)
+    one_more = text.replace(
+        "\nCount: ", "\n| C-99 | a control | T-ZZZ-01 to T-ZZZ-03 | x |\n\nCount: "
+    )
+    assert counted(one_more) == (controls + 1, ids + 3)
+    assert stated_counts(one_more) != counted(one_more)

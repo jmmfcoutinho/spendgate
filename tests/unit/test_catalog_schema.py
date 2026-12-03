@@ -10,7 +10,7 @@ import pytest
 import yaml
 from jsonschema import Draft202012Validator
 
-from spendgate.core.catalog import CatalogError, parse
+from spendgate.core.catalog import CatalogError, Meters, parse
 from spendgate.core.money import FxSnapshot, MissingFxRate
 
 SCHEMA = Draft202012Validator(
@@ -200,6 +200,38 @@ MUTATIONS: dict[str, Mutation] = {
     "deprecation bad": put("deprecation_date", "soon"),
     "deprecation absent": drop("deprecation_date"),
 }
+
+
+PRICES = [m for m in Meters.model_fields if m != "audio_granularity_seconds"]
+BASES: dict[str, dict[str, str]] = {
+    "chat": {"input_per_mtok": "1", "output_per_mtok": "1"},
+    "responses": {"input_per_mtok": "1", "output_per_mtok": "1"},
+    "messages": {"input_per_mtok": "1", "output_per_mtok": "1"},
+    "embedding": {"input_per_mtok": "1"},
+    "transcription": {"audio_input_per_minute": "1"},
+    "speech": {"per_1k_characters": "1"},
+    "speech ": {"audio_output_per_mtok": "1"},
+}
+# Every mode with every meter, with and without a ceiling (M-25, M-26), on both kinds of id (M-27).
+MUTATIONS |= {
+    f"{mode} {meter} limits={limits}": by_mode(
+        mode.strip(), base | {meter: "1"}, keep_limits=limits
+    )
+    for mode, base in BASES.items()
+    for meter in PRICES
+    for limits in (True, False)
+}
+
+
+def anthropic(mutation: Mutation) -> Mutation:
+    def apply(d: dict[str, object]) -> None:
+        mutation(d)
+        model(d)["id"] = "anthropic/m"
+
+    return apply
+
+
+MUTATIONS |= {f"anthropic {n}": anthropic(m) for n, m in MUTATIONS.items() if "limits=" in n}
 
 
 def schema_accepts(doc: dict[str, object]) -> bool:

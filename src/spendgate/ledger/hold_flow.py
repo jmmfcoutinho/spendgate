@@ -15,14 +15,16 @@ from spendgate.core.budgets import (
     period_start,
 )
 from spendgate.core.errors import ErrorCode, LimitName, Refusal
-from spendgate.core.policy import (
-    KillSwitch,
-    KillTarget,
-    matching_kill_switch,
-    model_filter_matches,
+from spendgate.core.policy import model_filter_matches
+from spendgate.core.sessions import (
+    SessionAction,
+    SessionState,
+    gate_session,
+    refuse_unstorable,
+    restart_cutoff,
+    session_path,
 )
-from spendgate.core.sessions import SessionAction, SessionState, gate_session, session_path
-from spendgate.ledger import sql
+from spendgate.ledger import sql, sql_stops
 from spendgate.ledger.common import (
     HOUR_MS,
     Ctx,
@@ -41,26 +43,29 @@ from spendgate.ledger.port import (
     HeldItem,
     HoldRequest,
     LedgerError,
-    NotFoundError,
     Refused,
 )
+from spendgate.ledger.scope_chain import (
+    Link,
+    broken,
+    budget_rows,
+    forbidden,
+    key_chain,
+    session_chain,
+    whole,
+)
 from spendgate.ledger.sql import Flow, Row, Tx, q
-
-
-@dataclass(frozen=True, slots=True)
-class _Scope:
-    id: str
-    kind: ScopeKind
-    path: str
-    disabled_at: int | None = None
+from spendgate.ledger.stops import fenced, stopped
 
 
 @dataclass(frozen=True, slots=True)
 class _Session:
-    scope: _Scope
+    scope: Link
     existed: bool  # False = created in this transaction, so a rollback removes it
+    renamed: Row | None = None  # the row an idle restart renamed in this transaction
 
 
+type _Locked = tuple[Budget, int, PeriodState]  # budget, period start, state
 type _Check = tuple[Budget, int, PeriodState, Admission]  # budget, period start, state, verdict
 
 
@@ -68,118 +73,131 @@ def hold_flow(ctx: Ctx, req: HoldRequest) -> Flow[Held | Refused]:
     """Check kill switches, the session and every budget, then insert the hold, atomically.
 
     Locks are taken in the documented order: the key row and session scope row (a session call),
-    then budget rows ascending.
+    then budget rows ascending, then the stop fence. The switches and disabled scopes are read again
+    behind that fence: one that committed while this hold waited for a lock stops it (M-29).
     Any refusal rolls back the whole hold (no step, no session row, no partial hold). The reads
     that need no lock go in one batch, the budget locks in a second, the writes with the COMMIT.
     """
     if req.worst_nano < 0:
         raise ValueError("worst_nano must not be negative")
-    exists, chain_rows, kill_rows, lineage_rows, budget_rows = yield from sql.batch(
+    exists, chain_rows, kill_rows, lineage_rows = yield from sql.batch(
         q(sql.RES_EXISTS, id=req.request_id),
         q(sql.CHAIN, leaf=req.key.scope_id),
-        q(sql.KILL_ACTIVE),
+        q(sql_stops.KILL_ACTIVE),
         q(sql.KEY_LINEAGE, id=req.key.id),
-        q(sql.CHAIN_BUDGETS, leaf=req.key.scope_id),
     )
     if exists:
         raise ConflictError(f"reservation {req.request_id} already exists")
-    chain = _chain(req.key.scope_id, chain_rows)
-    for scope in chain:
-        if scope.disabled_at is not None and scope.disabled_at <= req.now:
-            return _forbidden("scope_disabled", f"Scope {scope.path} is disabled.", scope.path)
     lineage = tuple(s(r, "id") for r in lineage_rows if s(r, "id") != req.key.id)
-    if (killed := _kill_switch(req, chain, kill_rows, lineage)) is not None:
-        return killed
+    chain = _open_chain(req, chain_rows, kill_rows, lineage)
+    if isinstance(chain, Refused):
+        return chain
     session: _Session | None = None
     if req.session is not None:
-        admitted = yield from _admit_session(ctx, req, chain[0])
-        if isinstance(admitted, Refused):
-            return admitted
-        session = admitted
-        budget_rows = yield q(sql.CHAIN_BUDGETS, leaf=session.scope.id)  # adds its own budget
-    leaf = session.scope if session else chain[0]
-    scopes = {c.id: c for c in [leaf, *chain]}
-    owners = _budget_owners(req, budget_rows)
-    locked = yield from _lock_budgets(req.now, owners, scopes)
+        entered = yield from _enter_session(ctx, req, chain[0], lineage)
+        if isinstance(entered, Refused):
+            return entered
+        session, chain, chain_rows = entered
+    leaf = chain[0]
+    scopes = {c.id: c for c in chain}
+    owners = _budget_owners(req, budget_rows(chain_rows))
+    locked, kills, fresh = yield from _lock_budgets(req, owners, scopes, leaf)
+    if (no := _stopped_behind_fence(req, _ends(leaf, session), kills, fresh, lineage)) is not None:
+        yield Tx.ROLLBACK  # drop a session row created above
+        return no
     if not any(_shared(budget, scopes) for budget, _, _ in locked):
         # No limit at all, or only a session's own budget, which the key's writer sets: fail
         # closed (ADR-0003, ADR-0030). A session budget narrows a shared one, never stands in.
         yield Tx.ROLLBACK  # drop a session row created above
-        return _forbidden("no_budget", "No active budget applies to this key.", leaf.path)
+        return forbidden("no_budget", "No active budget applies to this key.", leaf.path)
     checks: list[_Check] = []
     for budget, start, state in locked:
         verdict = check_admission(budget, state, req.worst_nano, req.now, ctx.currency)
         if verdict.refusal is not None:
             return (yield from _refuse(req, verdict.refusal, list(owners), session))
         checks.append((budget, start, state, verdict))
-    held = yield from _admit(req, leaf, session, checks)
+    held = yield from _admit(req, chain, session, checks)
     return replace(held, key_lineage=lineage)
 
 
-def _shared(budget: Budget, scopes: dict[str, _Scope]) -> bool:
+def _open_chain(
+    req: HoldRequest, rows: list[Row], kills: list[Row], lineage: tuple[str, ...]
+) -> list[Link] | Refused:
+    """The key's whole chain, with nothing on it that stops the call."""
+    chain = key_chain(req.key.scope_id, rows)
+    if isinstance(chain, Refused):
+        return chain
+    return stopped(req, chain, kills, lineage) or chain
+
+
+def _ends(leaf: Link, session: _Session | None) -> list[Link]:
+    """The leaf, then the row an idle restart renamed: a switch written without that row's lock (by
+    hand, or by an instance of 0.6.1 or older) may have committed on it after the first read."""
+    old = session.renamed if session is not None else None
+    return [leaf] if old is None else [leaf, Link(s(old, "id"), ScopeKind.SESSION, leaf.path)]
+
+
+def _stopped_behind_fence(
+    req: HoldRequest, ends: list[Link], kills: list[Row], rows: list[Row], lineage: tuple[str, ...]
+) -> Refused | None:
+    chain = whole(rows)
+    if chain is None or chain[0].id != ends[0].id:
+        return broken()
+    return stopped(req, [*ends[1:], *chain], kills, lineage)
+
+
+def _enter_session(
+    ctx: Ctx, req: HoldRequest, parent: Link, lineage: tuple[str, ...]
+) -> Flow[tuple[_Session, list[Link], list[Row]] | Refused]:
+    """Admit the session, then read the chain again from its scope: that adds its own budget."""
+    session = yield from _admit_session(ctx, req, parent, lineage)
+    if isinstance(session, Refused):
+        return session
+    rows = yield q(sql.CHAIN, leaf=session.scope.id)
+    chain = session_chain(session.scope.id, parent.id, rows)
+    if chain is None:
+        yield Tx.ROLLBACK  # drop a session row created above
+        return broken()
+    return session, chain, rows
+
+
+def _shared(budget: Budget, scopes: dict[str, Link]) -> bool:
     """A budget on a known, non-session scope of the chain (an unknown owner never counts)."""
     owner = scopes.get(budget.scope_id)
     return owner is not None and owner.kind is not ScopeKind.SESSION
 
 
 def _lock_budgets(
-    now: int, owners: dict[str, tuple[str, Period]], scopes: dict[str, _Scope]
-) -> Flow[list[tuple[Budget, int, PeriodState]]]:
-    """Lock each enabled budget (ascending id), read its grants and current period, one batch.
+    req: HoldRequest, owners: dict[str, tuple[str, Period]], scopes: dict[str, Link], leaf: Link
+) -> Flow[tuple[list[_Locked], list[Row], list[Row]]]:
+    """Lock the key row as the reservation's foreign key will, so that nothing is left to wait for
+    behind the fence; lock each enabled budget (ascending id), read its grants and current period;
+    then take the stop fence and read the switches and the chain again. One batch.
 
     The period start comes from the budget's period, which never changes once it is created.
     """
-    stmts: list[sql.Stmt] = []
+    stmts = [q(sql.KEY_SHARE_LOCK, id=req.key.id)]  # what the insert's foreign key will lock
     for budget_id, (_, period) in owners.items():
-        start = period_start(period, now)
+        start = period_start(period, req.now)
         stmts += [
             q(sql.BUDGET_LOCK, id=budget_id),
             q(sql.GRANTS_OF, id=budget_id),
             q(sql.PERIOD_ENSURE_LIVE, budget_id=budget_id, period_start=start),
             q(sql.PERIOD_GET, budget_id=budget_id, period_start=start),
         ]
-    results = yield from sql.batch(*stmts)
-    out: list[tuple[Budget, int, PeriodState]] = []
+    results = yield from sql.batch(*stmts, *fenced(leaf.id))
+    out: list[_Locked] = []
     for n, (scope_id, _) in enumerate(owners.values()):
-        rows, grants, _, found = results[4 * n : 4 * n + 4]
+        rows, grants, _, found = results[4 * n + 1 : 4 * n + 5]
         if not rows or rows[0]["disabled_at"] is not None:
             continue  # deleted or disabled since the chain was read: not a limit any more
         owner = scopes.get(scope_id)
         budget = budget_from(rows[0], grants, (owner.kind, owner.path) if owner else None)
-        start = period_start(budget.period, now)
+        start = period_start(budget.period, req.now)
         if not found or i(found[0], "period_start") != start:  # unreachable; never guess
             raise LedgerError(f"budget {budget.id}: no period row for {start}")
         out.append((budget, start, period_state(found[0])))
-    return out
-
-
-def _forbidden(reason: str, message: str, scope: str) -> Refused:
-    details = {"reason": reason, "scope": scope}
-    return Refused(Refusal(ErrorCode.FORBIDDEN, message, None, details))
-
-
-def _chain(leaf_id: str, rows: list[Row]) -> list[_Scope]:
-    if not rows:
-        raise NotFoundError(f"scope {leaf_id} does not exist")
-    return [
-        _Scope(s(r, "id"), ScopeKind(s(r, "kind")), s(r, "path"), oi(r, "disabled_at"))
-        for r in rows
-    ]
-
-
-def _kill_switch(
-    req: HoldRequest, chain: list[_Scope], rows: list[Row], lineage: tuple[str, ...]
-) -> Refused | None:
-    switches = [KillSwitch(KillTarget(s(r, "target_kind")), s(r, "target_ref")) for r in rows]
-    scope_ids = [c.id for c in chain]
-    hit = matching_kill_switch(
-        switches, req.key, scope_ids, req.model, req.providers, key_lineage=lineage
-    )
-    if hit is None:
-        return None
-    return Refused(
-        Refusal(ErrorCode.KILL_SWITCH, f"A {hit.target_kind.value} kill switch applies.")
-    )
+    return out, results[-2], results[-1]
 
 
 def _budget_owners(req: HoldRequest, rows: list[Row]) -> dict[str, tuple[str, Period]]:
@@ -191,7 +209,7 @@ def _budget_owners(req: HoldRequest, rows: list[Row]) -> dict[str, tuple[str, Pe
         if pattern is None or (
             isinstance(pattern, str) and model_filter_matches(pattern, req.model)
         ):
-            wanted[s(row, "id")] = (s(row, "scope_id"), Period(s(row, "period")))
+            wanted[s(row, "budget_id")] = (s(row, "id"), Period(s(row, "period")))
     if req.plan is not None:
         for planned in req.plan.budgets:  # a stale plan may add a budget, never remove one
             budget = planned.budget
@@ -216,7 +234,9 @@ def _state_of(row: Row) -> SessionState:
     )
 
 
-def _admit_session(ctx: Ctx, req: HoldRequest, parent: _Scope) -> Flow[_Session | Refused]:
+def _admit_session(
+    ctx: Ctx, req: HoldRequest, parent: Link, lineage: tuple[str, ...]
+) -> Flow[_Session | Refused]:
     defaults = req.key.session_defaults
     if defaults is None or req.session is None:
         raise ValueError("a session needs a key with session_defaults")
@@ -225,7 +245,7 @@ def _admit_session(ctx: Ctx, req: HoldRequest, parent: _Scope) -> Flow[_Session 
     # The key lock comes first: under it the count cannot go stale before this hold inserts its
     # session, and a hold racing to create the same session finds it (Postgres; SQLite has one
     # writer). One round trip; the statements still run in this order.
-    _, found, count = yield from sql.batch(
+    _, found, count, kills = yield from sql.batch(
         q(sql.SESSION_KEY_LOCK, id=req.key.id),
         q(sql.SCOPE_BY_PATH, path=path),
         q(
@@ -235,9 +255,14 @@ def _admit_session(ctx: Ctx, req: HoldRequest, parent: _Scope) -> Flow[_Session 
             prefix=prefix,
             since=req.now - HOUR_MS,
         ),
+        q(sql_stops.KILL_ACTIVE),  # under the session's lock, which a switch on it takes too
     )
     old = found[0] if found else None
-    decision = gate_session(defaults, _state_of(old) if old else None, req.now, i(count[0], "n"))
+    if old is not None and (no := _old_stopped(req, old, path, kills, lineage)) is not None:
+        return no  # before the gate: an idle session must not restart out of its switch
+    state = _state_of(old) if old else None
+    active = yield from _active(old, state, req.now)
+    decision = gate_session(defaults, state, req.now, i(count[0], "n"), active=active)
     if decision.refusal is not None:
         limit = LimitName(str(decision.refusal.details["limit"]))
         # A new-session rate refusal never closes the (idle, restartable) session.
@@ -247,7 +272,9 @@ def _admit_session(ctx: Ctx, req: HoldRequest, parent: _Scope) -> Flow[_Session 
     if decision.action is SessionAction.CONTINUE:
         if old is None:  # CONTINUE only follows an existing row
             raise LedgerError("session state machine: CONTINUE without a session row")
-        return _Session(_Scope(s(old, "id"), ScopeKind.SESSION, path), existed=True)
+        return _Session(Link(s(old, "id"), ScopeKind.SESSION, path), existed=True)
+    if (refusal := refuse_unstorable(defaults)) is not None:
+        return Refused(refusal)  # nothing written: the session of this name stays as it was
     if decision.action is SessionAction.RESTART:
         if old is None:
             raise LedgerError("session state machine: RESTART without a session row")
@@ -256,12 +283,32 @@ def _admit_session(ctx: Ctx, req: HoldRequest, parent: _Scope) -> Flow[_Session 
     if new is None:  # CREATE and RESTART always carry a fresh state
         raise LedgerError("session state machine: no new session state to create")
     scope = yield from _create_session(ctx, req, parent, path, new)
-    return _Session(scope, existed=False)
+    return _Session(scope, existed=False, renamed=old)  # CREATE: no row, so None
+
+
+def _old_stopped(
+    req: HoldRequest, old: Row, path: str, kills: list[Row], lineage: tuple[str, ...]
+) -> Refused | None:
+    """The stop on the session row itself, read before the gate decides anything about it."""
+    link = Link(s(old, "id"), ScopeKind.SESSION, path, oi(old, "disabled_at"))
+    return stopped(req, [link], kills, lineage)
+
+
+def _active(old: Row | None, state: SessionState | None, now: int) -> Flow[bool]:
+    """Whether an idle-looking session still has a call in flight or one that ended lately.
+
+    Read only when a restart is due, under the key lock that every hold of the session takes
+    first. A settle racing this read leaves its call in flight or just ended: either one counts.
+    """
+    if old is None or state is None or (since := restart_cutoff(state, now)) is None:
+        return False
+    found = yield q(sql.SESSION_ACTIVE, id=s(old, "id"), since=since)
+    return i(found[0], "n") > 0
 
 
 def _create_session(
-    ctx: Ctx, req: HoldRequest, parent: _Scope, path: str, new: SessionState
-) -> Flow[_Scope]:
+    ctx: Ctx, req: HoldRequest, parent: Link, path: str, new: SessionState
+) -> Flow[Link]:
     """Insert the session row (limits copied from the key) and its own budget, if any."""
     scope_id = ctx.new_id()
     yield q(
@@ -292,7 +339,7 @@ def _create_session(
             note=None,
             now=req.now,
         )
-    return _Scope(scope_id, ScopeKind.SESSION, path)
+    return Link(scope_id, ScopeKind.SESSION, path)
 
 
 def close_if_final(scope_id: str, limit: LimitName, now: int) -> Flow[None]:
@@ -303,7 +350,7 @@ def close_if_final(scope_id: str, limit: LimitName, now: int) -> Flow[None]:
     """
     yield q(sql.SCOPE_LOCK, id=scope_id)
     if limit is not LimitName.TIME:
-        pending = yield q(sql.SESSION_PENDING, id=scope_id)
+        pending = yield q(sql.SESSION_ACTIVE, id=scope_id, since=None)
         if i(pending[0], "n") > 0:
             return
     yield q(sql.SESSION_CLOSE, id=scope_id, now=now, reason=limit.value)
@@ -330,7 +377,7 @@ def _refuse(
 
 
 def _admit(
-    req: HoldRequest, leaf: _Scope, session: _Session | None, checks: list[_Check]
+    req: HoldRequest, chain: list[Link], session: _Session | None, checks: list[_Check]
 ) -> Flow[Held]:
     """Book the hold on every budget and insert the reservation, sent with the COMMIT."""
     items = tuple(HeldItem(b.id, start, req.worst_nano) for b, start, _, _ in checks)
@@ -343,7 +390,7 @@ def _admit(
             )
     lease_until = req.now + req.lease_ms
     session_id = session.scope.id if session else None
-    yield from sql.finish(*_hold_writes(req, leaf.id, session_id, checks, lease_until))
+    yield from sql.finish(*_hold_writes(req, chain[0].id, session_id, checks, lease_until))
     warnings = tuple(v.warning for _, _, _, v in checks if v.warning is not None)
     rooms = tuple(
         BudgetRoom(
@@ -353,7 +400,8 @@ def _admit(
         )
         for b, _, p, _ in checks
     )
-    return Held(req.request_id, lease_until, items, session_id, warnings, tuple(alerts), rooms)
+    ids = tuple(c.id for c in chain)
+    return Held(req.request_id, lease_until, items, session_id, ids, warnings, tuple(alerts), rooms)
 
 
 def _hold_writes(

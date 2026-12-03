@@ -76,6 +76,16 @@ class KeyRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class KeyChange:
+    """What one update of a key changes; None leaves the name and the policy as they are."""
+
+    policy: KeyPolicy | None = None
+    name: str | None = None
+    set_expiry: bool = False  # `expires_at` None then clears it
+    expires_at: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class StoredKey:
     """What lookup by prefix returns: the record plus the hex HMAC to compare against."""
 

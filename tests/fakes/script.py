@@ -42,6 +42,9 @@ class Script:
     headers: tuple[tuple[str, str], ...] = field(default_factory=tuple)  # extra response headers
     # JSON bytes in place of the shape's reply: the 200's body, or the error body when status >= 400
     body: bytes | None = None
+    # The tier an OpenAI-shaped answer names (chat and Responses, as the real API always does);
+    # None leaves the field out (M-46).
+    service_tier: str | None = "default"
 
     def stream_deltas(self) -> tuple[str, ...]:
         """Text pieces to stream, with the oversize piece and the extra empty events added."""

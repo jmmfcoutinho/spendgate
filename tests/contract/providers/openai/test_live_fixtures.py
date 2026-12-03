@@ -21,6 +21,7 @@ from tests.contract.providers.openai.conftest import FIXTURES, answer
 PRICES = Path(__file__).parents[4] / "src/spendgate/catalog/prices.yaml"
 RECORDED_MS = int(datetime(2026, 11, 25, tzinfo=UTC).timestamp()) * 1000
 ASKED: dict[str, Json] = {"stream": True, "stream_options": {"include_usage": True}}
+D = "default"  # the tier every live answer named (M-46)
 
 
 def relay_bytes(
@@ -35,8 +36,12 @@ def relay_bytes(
 @pytest.mark.parametrize(
     ("endpoint", "name", "usage"),
     [
-        (shapes.CHAT, "chat_completion_live.json", Usage(13, 16, reasoning_tokens=6)),
-        (shapes.RESPONSES, "responses_live.json", Usage(13, 5)),
+        (
+            shapes.CHAT,
+            "chat_completion_live.json",
+            Usage(13, 16, reasoning_tokens=6, service_tier=D),
+        ),
+        (shapes.RESPONSES, "responses_live.json", Usage(13, 5, service_tier=D)),
         (shapes.EMBEDDINGS, "embeddings_live.json", Usage(input_tokens=4)),
     ],
 )
@@ -50,7 +55,7 @@ def test_live_chat_stream_hides_the_injected_usage_chunk_and_reads_it(
     provider: OpenAIProvider,
 ) -> None:
     raw, out, usage = relay_bytes(provider, shapes.CHAT, "chat_stream_live.sse", {"stream": True})
-    assert usage == Usage(13, 15, reasoning_tokens=5)
+    assert usage == Usage(13, 15, reasoning_tokens=5, service_tier=D)
     assert b'"content":"OK"' in out and out.endswith(b"data: [DONE]\n\n")
     assert b'"prompt_tokens"' not in out and b'"prompt_tokens"' in raw
 
@@ -59,7 +64,7 @@ def test_live_chat_stream_is_relayed_unchanged_when_the_client_asked_for_usage(
     provider: OpenAIProvider,
 ) -> None:
     raw, out, usage = relay_bytes(provider, shapes.CHAT, "chat_stream_live.sse", ASKED)
-    assert out == raw and usage == Usage(13, 15, reasoning_tokens=5)
+    assert out == raw and usage == Usage(13, 15, reasoning_tokens=5, service_tier=D)
 
 
 def test_live_responses_stream_is_relayed_unchanged_and_completed_gives_usage(
@@ -67,7 +72,8 @@ def test_live_responses_stream_is_relayed_unchanged_and_completed_gives_usage(
 ) -> None:
     body: dict[str, Json] = {"stream": True}
     raw, out, usage = relay_bytes(provider, shapes.RESPONSES, "responses_stream_live.sse", body)
-    assert out == raw and usage == Usage(13, 17, reasoning_tokens=10)
+    # `auto` on response.created repeats the request; the terminal event names what served it.
+    assert out == raw and usage == Usage(13, 17, reasoning_tokens=10, service_tier=D)
 
 
 @pytest.fixture(scope="module")

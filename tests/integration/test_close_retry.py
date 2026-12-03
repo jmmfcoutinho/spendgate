@@ -118,6 +118,33 @@ async def test_cr_02_heartbeat_after_a_failed_settle_lets_the_sweeper_charge_the
 
 
 @async_test
+async def test_cr_02_a_failed_close_is_no_longer_owned(tmp_path: Path) -> None:
+    """One of the two guards that keep a hold nobody settles from being renewed."""
+    ledger = SettleDown()
+    async with open_stack(
+        tmp_path, wrap_ledger=ledger.wrap, pipeline_kwargs={"sleep": no_sleep}
+    ) as s:
+        await s.chat()
+        assert s.pipeline.owned() == frozenset()
+
+
+@async_test
+async def test_cr_02_an_unsettled_hold_is_not_renewed_even_while_owned(tmp_path: Path) -> None:
+    """The other guard: the renewal leaves out what is unsettled, whatever is still owned."""
+    ledger = SettleDown()
+    async with open_stack(
+        tmp_path, wrap_ledger=ledger.wrap, pipeline_kwargs={"sleep": no_sleep}
+    ) as s:
+        rid = (await s.chat()).headers["x-spendgate-request-id"]
+        before = await s.ledger.get_reservation(rid)
+        s.pipeline._owned.add(rid)
+        await beats(s, 2)
+        after = await s.ledger.get_reservation(rid)
+        assert before is not None and after is not None
+        assert after.lease_expires_at == before.lease_expires_at
+
+
+@async_test
 async def test_cr_02_an_unsettled_close_is_retried_by_the_heartbeat(tmp_path: Path) -> None:
     """CR-02: once the database is back, the next heartbeat settles at the usage."""
     ledger = SettleDown()

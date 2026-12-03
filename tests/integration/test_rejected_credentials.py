@@ -19,11 +19,12 @@ from tests.fakes.identity import TOKEN, Idp
 from tests.integration.harness import CHAT, MODELS, Stack, async_test, open_stack
 from tests.integration.uploads import second_key
 
+# Azure's own host: a 401 from any other may follow billed work and costs the hold (M-28).
 AZURE = """\
   azure:
     catalog_id: azure_openai/gpt-6-luna
     deployments:
-      - {provider: azure_openai, base_url: "https://a.upstream.test", auth: bearer_token,
+      - {provider: azure_openai, base_url: "https://a.openai.azure.com", auth: bearer_token,
          credential: entra}
 """
 DENIED = Script(status=403, body=json.dumps({"error": {"code": "x", "message": "no"}}).encode())

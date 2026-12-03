@@ -72,7 +72,7 @@ async def create_budget(call: Call) -> Response:
     strict = body.strict_overrun
     if strict is None:
         strict = call.ctx.settings.config.defaults.strict_overrun
-    made = await call.ctx.ledger.create_budget(
+    made = await call.ledger.create_budget(
         scope.id,
         Period(body.period),
         nano_of(call.ctx, body.cap, "cap"),
@@ -91,7 +91,7 @@ async def update_budget(call: Call) -> Response:
     await need_budget(call, budget_id)
     body = await call.body(BudgetUpdateIn)
     cap = None if body.cap is None else nano_of(call.ctx, body.cap, "cap")
-    await call.ctx.ledger.update_budget(
+    await call.ledger.update_budget(
         budget_id,
         actor=call.actor,
         now=call.now,
@@ -106,7 +106,7 @@ async def update_budget(call: Call) -> Response:
 async def delete_budget(call: Call) -> Response:
     budget_id = call.path("budget_id")
     await need_budget(call, budget_id)
-    await call.ctx.ledger.delete_budget(budget_id, actor=call.actor, now=call.now)
+    await call.ledger.delete_budget(budget_id, actor=call.actor, now=call.now)
     return no_content()
 
 
@@ -124,7 +124,7 @@ async def create_grant(call: Call) -> Response:
             "A grant needs a positive amount and valid_until after valid_from.",
             "valid_until",
         ) from None
-    grant_id = await call.ctx.ledger.create_grant(
+    grant_id = await call.ledger.create_grant(
         budget_id,
         amount_nano=amount,
         valid_from=start,
@@ -152,7 +152,7 @@ async def ack_overrun(call: Call) -> Response:
     budget_id = call.path("budget_id")
     await need_budget(call, budget_id)
     body = await call.body(AckIn)
-    await call.ctx.ledger.ack_overrun(budget_id, actor=call.actor, reason=body.reason, now=call.now)
+    await call.ledger.ack_overrun(budget_id, actor=call.actor, reason=body.reason, now=call.now)
     return respond(await _shown(call, budget_id))
 
 
@@ -194,7 +194,7 @@ async def engage_kill_switch(call: Call) -> Response:
     body = await call.body(KillSwitchCreateIn)
     kind = KillTarget(body.target_kind)
     switch = KillSwitch(kind, await _target_ref(call, kind, body.target_ref))
-    switch_id = await call.ctx.ledger.engage_kill_switch(
+    switch_id = await call.ledger.engage_kill_switch(
         switch, actor=call.actor, reason=body.reason, now=call.now
     )
     out: dict[str, object] = {
@@ -211,5 +211,5 @@ async def engage_kill_switch(call: Call) -> Response:
 
 
 async def lift_kill_switch(call: Call) -> Response:
-    await call.ctx.ledger.lift_kill_switch(call.path("switch_id"), actor=call.actor, now=call.now)
+    await call.ledger.lift_kill_switch(call.path("switch_id"), actor=call.actor, now=call.now)
     return no_content()

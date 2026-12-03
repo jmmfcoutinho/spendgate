@@ -14,6 +14,8 @@ from collections.abc import Mapping
 from typing import Final
 
 from spendgate.core.cost import Usage
+from spendgate.core.outcomes import Least
+from spendgate.providers.final_usage import FinalUsage
 from spendgate.providers.port import (
     UNREADABLE,
     Json,
@@ -43,6 +45,10 @@ class EventStreamError(StreamBroken, ValueError):
 
 class FrameTooLarge(EventStreamError, StreamLimitExceeded):
     """A frame longer than the event limit: both a framing error and a crossed limit."""
+
+
+class ErrorFrame(EventStreamError):
+    """A `:message-type: error` frame: the service says the call failed."""
 
 
 def as_obj(value: Json) -> Mapping[str, Json]:
@@ -185,6 +191,8 @@ def _to_event(headers: Mapping[str, str], payload: bytes) -> SseEvent:
         name = headers[":event-type"]
     elif kind == "exception":
         name = "exception:" + headers.get(":exception-type", "unknown")
+    elif kind == "error":
+        raise ErrorFrame("the stream ended with an error frame")
     else:
         raise EventStreamError("frame is neither an event nor an exception")
     try:
@@ -193,21 +201,34 @@ def _to_event(headers: Mapping[str, str], payload: bytes) -> SseEvent:
         raise EventStreamError("payload is not UTF-8") from exc
 
 
+_CONTENT = frozenset({"messageStart", "contentBlockStart", "contentBlockDelta"})
+
+
 class UsageCollector:
-    """Reads usage from the raw decoded events: the final `metadata` event carries it."""
+    """Reads usage from the raw decoded events: the final `metadata` event carries it.
+
+    It is doubtful (`FinalUsage`, M-39) when it cannot be read, when content or something unreadable
+    comes after it, or when a later one lowers it.
+    """
 
     def __init__(self) -> None:
-        self._usage: Usage | None = None
+        self._final = FinalUsage()
+        self.failed = False  # an exception frame, at any point of the stream
 
     def feed(self, event: SseEvent) -> None:
-        if event.event != "metadata":
-            return
-        usage = converse_usage(as_obj(load_json(event.data)).get("usage"))
-        if usage is not None:
-            self._usage = usage
+        self.failed = self.failed or (event.event or "").startswith("exception:")
+        body = load_json(event.data)
+        if event.event in _CONTENT or not isinstance(body, Mapping):
+            self._final.goes_on()
+        if event.event == "metadata" and as_obj(body).get("usage") is not None:
+            self._final.take(converse_usage(as_obj(body).get("usage")))
+
+    @property
+    def doubtful(self) -> bool:
+        return self._final.doubtful
 
     def result(self) -> Usage | None:
-        return self._usage
+        return self._final.result()
 
 
 class ChunkTranslator:
@@ -331,7 +352,7 @@ class BedrockStream:
     def feed(self, chunk: bytes) -> bytes:
         self._meter.add_bytes(len(chunk))
         out: list[SseEvent] = []
-        for event in self._decoder.feed(chunk):
+        for event in self._decode(chunk):
             self._meter.add_event()
             self._usage.feed(event)
             try:
@@ -340,6 +361,13 @@ class BedrockStream:
                 raise EventStreamError("event payload is not usable") from exc
         return b"".join(serialise(e) for e in out)
 
+    def _decode(self, chunk: bytes) -> list[SseEvent]:
+        try:
+            return self._decoder.feed(chunk)
+        except ErrorFrame:
+            self._usage.failed = True
+            raise
+
     def close(self) -> bytes:
         """Call at the end of the body: rejects a half frame, emits `[DONE]` if still owed."""
         self._decoder.close()
@@ -347,3 +375,10 @@ class BedrockStream:
 
     def usage(self) -> Usage | None:
         return self._usage.result()
+
+    def least(self) -> Least:
+        doubt = self._usage.failed or self._usage.doubtful
+        return Least.HOLD if doubt else Least.NOTHING
+
+    def tier(self) -> str | None:
+        return None  # Bedrock bills no service tier the gateway can read

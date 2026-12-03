@@ -5,7 +5,8 @@
     "chat answer with prompt_filter_results and content_filter_results": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/content-filter",
     "content filter 400 (code content_filter)": "https://learn.microsoft.com/azure/ai-foundry/openai/concepts/content-filter",
     "429 and retry-after-ms": "https://learn.microsoft.com/azure/ai-foundry/openai/quotas-limits",
-    "URL shapes and auth": "https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle"
+    "URL shapes and auth": "https://learn.microsoft.com/azure/foundry/openai/api-version-lifecycle",
+    "service_tier on answers and chunks (added 2026-12-02, M-46): believed from this page, which shows it in answers of deployments with priority processing; no Azure answer was measured": "https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/priority-processing"
   },
   "secrets": "none; all ids and text are placeholders"
 }

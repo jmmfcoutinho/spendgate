@@ -1,6 +1,7 @@
 """Generate the bundled Azure OpenAI catalog entries from the Azure Retail Prices API (#106).
 
-A maintainer tool, never run by the proxy (ADR-0028, point 5). Standard library only.
+A maintainer tool, never run by the proxy (ADR-0028, point 5). It uses the standard
+library, and the catalog's YAML reader to read the block back before it is written.
 
     uv run python scripts/azure_prices.py --download azure.json            # fetch the price list
     uv run python scripts/azure_prices.py --from-file azure.json --write   # regenerate the block
@@ -25,6 +26,12 @@ elsewhere (a cache-write or long-context meter, say) is left out the same way, a
 catalog already bundles keeps the bundled date (`scripts/price_dates.py`): Azure re-dates meters
 without changing their price.
 
+Priority processing. A Global or Data Zone deployment set to priority processing bills its own
+meters (`pp` in the name) and its answer says `service_tier: priority` (ADR-0053). Each such meter
+is read as the standard meter it reprices, and the entry lists `service_tiers: {priority: R}`, R
+being the largest ratio of a priority price to its standard twin in any Region, rounded up. An
+entry with no priority meter has no `service_tiers` (nothing known), never an empty one.
+
 How meters are read. Azure's meter names are abbreviations ("gpt 4.1 nano cached Inp glbl
 Tokens", "5.4 nano Inp Dz 1M Tokens"). A name is first checked against `SKIP_RULES` (variants
 spendgate never imports, each with its reason), then split into words: the deployment type,
@@ -34,8 +41,9 @@ reviewed reason). Anything else, and any product that mentions OpenAI and is not
 stops the run: a format change fails loudly instead of proposing a wrong price.
 
 Limits and lifecycle come from Microsoft's pages, not the API (`MODELS`, read on `READ_ON`):
-`max_output_tokens` and `context_window` from the Foundry models page, `deprecation_date` from
-the model retirement schedule. Long context uses the input-token threshold OpenAI uses, which the
+`max_output_tokens` and `context_window` from the Foundry models page (a token-billed
+transcription's from its page in Microsoft's catalog), `deprecation_date` from the model
+retirement schedule. Long context uses the input-token threshold OpenAI uses, which the
 models page says Azure shares; the multipliers come from Azure's own long-context meters.
 
 Exit codes: 0 done (or no drift); 1 `--check` found drift; 2 bad input, an unknown meter or a
@@ -55,13 +63,14 @@ import urllib.parse
 import urllib.request
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from decimal import ROUND_CEILING, Decimal, localcontext
 from email.message import Message
 from pathlib import Path
 from typing import IO, Any
 
+import price_block
 import price_download
 from price_dates import keep_unchanged_dates
 
@@ -127,17 +136,11 @@ class Model:
     limits_note: str | None = None  # where `max_output` comes from when not Microsoft's page
 
 
-# A token-billed transcript is held at its output limit (M-19). Microsoft's models page was not
-# checked for these, so they carry the limit OpenAI documents for the same model.
-_TRANSCRIPT_TOKENS = 2000
-
-
-def _transcribe(name: str, retires: str) -> Model:
-    note = (
-        f"max_output_tokens: the {_TRANSCRIPT_TOKENS} OpenAI documents for {name}, not verified"
-        " on Microsoft's models page."
-    )
-    tokens = _TRANSCRIPT_TOKENS
+# A token-billed transcript is held at its output limit (M-19): the "Token limits" of the model's
+# page in Microsoft's catalog, as the Foundry models page has none. OpenAI's pages say 2,000 for
+# each of them, gpt-4o-mini-transcribe included; the larger of the two is held.
+def _transcribe(name: str, tokens: int, retires: str) -> Model:
+    note = f"max_output_tokens: ai.azure.com/catalog/models/{name}, read 2026-12-01."
     return Model(
         name, "transcription", "transcribe_tokens", tokens, None, retires, limits_note=note
     )
@@ -199,9 +202,9 @@ MODELS: tuple[Model, ...] = (
     Model("text-embedding-3-small", "embedding", "embedding", retires="2028-02-09"),
     Model("text-embedding-ada-002", "embedding", "embedding", retires="2028-02-09"),
     Model("gpt-transcribe", "transcription", "transcribe_minutes", retires="2028-02-01"),
-    _transcribe("gpt-4o-transcribe", "2027-02-26"),
-    _transcribe("gpt-4o-mini-transcribe", "2027-06-15"),
-    _transcribe("gpt-4o-transcribe-diarize", "2027-04-15"),
+    _transcribe("gpt-4o-transcribe", 2000, "2027-02-26"),
+    _transcribe("gpt-4o-mini-transcribe", 4096, "2027-06-15"),
+    _transcribe("gpt-4o-transcribe-diarize", 2000, "2027-04-15"),
     Model("tts", "speech", "speech_characters", retires="2026-12-15"),
     Model("tts-hd", "speech", "speech_characters", retires="2026-12-15"),
 )
@@ -271,8 +274,7 @@ LEFT_OUT: Mapping[str, str] = {
 # Meter-name variants spendgate never imports (lower-cased name, regex search), with the reason.
 SKIP_RULES: tuple[tuple[str, str], ...] = (
     (r"batch", "Batch: a separate price; the gateway has no batch endpoint"),
-    (r"(^|[ -])pp([ -]|$)",
-     "Priority processing: needs service_tier, which the gateway refuses"),
+    (r"(^|[ -])pp([ -]|$)", "Priority processing: a service tier, see `priority_meter`"),
     (r"(^|[ -])(flex|fl)([ -]|$)", "Flex: needs service_tier, which the gateway refuses"),
     (r"12hr|12h($|[ -])", "12-hour cache write: needs prompt_cache_retention, which is refused"),
     (r"(^|[ -])(ft|fine tuned|rft|sft|trng|hstng|hosting|training|train|grader|dev)([ -]|$)"
@@ -300,7 +302,7 @@ _PRODUCTS = frozenset(
     }
 )
 _PRODUCTS_LEFT_OUT: Mapping[str, str] = {
-    "Azure OpenAI PP FT GPT4s": "priority processing and fine-tuned GPT-4 family",
+    "Azure OpenAI PP FT GPT4s": "fine-tuned GPT-4 family (its priority meters are read)",
     "Azure OpenAI Free Meter": "free meter",
     "Foundry Local Azure Open AI": "Foundry Local provisioned unit",
 }
@@ -318,7 +320,7 @@ _OUTPUT = frozenset({"opt", "outp", "output", "out", "outpt"})
 _MODALITY = {"aud": "audio", "txt": "text"}
 _MEASURE = {"unit": "hours", "characters": "characters"}
 _NOISE = frozenset({"tokens", "1m", "1k", "std"})
-_REGION = re.compile(r"^[a-z0-9]+$")
+_REGION = re.compile(r"[a-z0-9]+")
 _BY_NAME = {m.name: m for m in MODELS}
 
 
@@ -418,14 +420,17 @@ def skip_reason(name: str) -> str | None:
     return None
 
 
-def classify(name: str) -> Meter | Skip:
-    """The catalog meter an Azure OpenAI meter name prices; `ImportFailure` if unknown."""
+def classify(name: str, aliases: Mapping[str, str] | None = None) -> Meter | Skip:
+    """The catalog meter an Azure OpenAI meter name prices; `ImportFailure` if unknown.
+
+    `aliases` adds model words (to catalog model names) that only some meter names use.
+    """
     if (reason := skip_reason(name)) is not None:
         return Skip(reason)
     w = words(name)
     if w.model in LEFT_OUT:
         return Skip(f"{w.model}: {LEFT_OUT[w.model]}")
-    model = _BY_NAME.get(ALIASES.get(w.model, ""))
+    model = _BY_NAME.get((aliases or {}).get(w.model) or ALIASES.get(w.model, ""))
     if model is None:
         raise ImportFailure(f"unknown Azure OpenAI meter {name!r} (model words {w.model!r})")
     if w.dtype is None:
@@ -492,6 +497,23 @@ def per_unit(meter: str, unit: str, price: Decimal, name: str) -> Decimal:
 
 # --- reading the price list ------------------------------------------------------------------
 
+_PRIORITY = re.compile(r"(^|[ -])pp([ -]|$)")
+_PRIORITY_PRODUCT = "Azure OpenAI PP FT GPT4s"
+# Model words that only priority meters use; the standard meters spell these with "gpt".
+PRIORITY_ALIASES: Mapping[str, str] = {
+    "4.1": "gpt-4.1", "4.1 mini": "gpt-4.1-mini", "5": "gpt-5", "5 mini": "gpt-5-mini",
+    "5.1": "gpt-5.1", "5.2": "gpt-5.2",
+}  # fmt: skip
+
+
+def priority_meter(name: str) -> Meter | Skip | None:
+    """The standard meter a priority-processing meter reprices; None for any other meter."""
+    lowered = name.lower()
+    if not _PRIORITY.search(lowered):
+        return None
+    return classify(_PRIORITY.sub(" ", lowered).strip(), PRIORITY_ALIASES)
+
+
 # (model, deployment type) -> Region -> (meter, tier) -> what Azure lists.
 Table = dict[tuple[str, str], dict[str, dict[tuple[str, str], Seen]]]
 
@@ -500,14 +522,25 @@ Table = dict[tuple[str, str], dict[str, dict[tuple[str, str], Seen]]]
 class Read:
     table: Table
     skipped: dict[str, int]
+    priority: Table = field(default_factory=dict)  # the same, for priority-processing meters
 
 
 def read_items(items: Iterable[Mapping[str, Any]]) -> Read:
     """Classify every Azure OpenAI item; others (partner models) are ignored."""
     table: Table = defaultdict(lambda: defaultdict(dict))
+    priority: Table = defaultdict(lambda: defaultdict(dict))
     skipped: dict[str, int] = defaultdict(int)
     for item in items:
         product = str(item.get("productName", ""))
+        name = str(item.get("meterName", ""))
+        pp = priority_meter(name) if product in _PRODUCTS | {_PRIORITY_PRODUCT} else None
+        if isinstance(pp, Skip):
+            skipped[f"priority processing: {pp.reason}"] += 1
+            continue
+        if pp is not None:
+            region, seen = _seen(item, pp, name)
+            _put(priority[(pp.model, pp.dtype)][region], (pp.meter, pp.tier), seen)
+            continue
         if product in _PRODUCTS_LEFT_OUT:
             skipped[f"product {product}: {_PRODUCTS_LEFT_OUT[product]}"] += 1
             continue
@@ -515,19 +548,18 @@ def read_items(items: Iterable[Mapping[str, Any]]) -> Read:
             if _OPENAI_PRODUCT.search(product):
                 raise ImportFailure(f"unknown Azure OpenAI product {product!r}")
             continue
-        name = str(item.get("meterName", ""))
         found = classify(name)
         if isinstance(found, Skip):
             skipped[found.reason] += 1
             continue
         region, seen = _seen(item, found, name)
         _put(table[(found.model, found.dtype)][region], (found.meter, found.tier), seen)
-    return Read(table, dict(skipped))
+    return Read(table, dict(skipped), priority)
 
 
 def _seen(item: Mapping[str, Any], meter: Meter, name: str) -> tuple[str, Seen]:
     region = str(item.get("armRegionName", ""))
-    if not _REGION.match(region):
+    if not _REGION.fullmatch(region):
         raise ImportFailure(f"meter {name!r}: Region {region!r} is not an Azure Region slug")
     if item.get("currencyCode") != "USD" or item.get("type") != "Consumption":
         raise ImportFailure(f"meter {name!r} in {region}: not a USD consumption price")
@@ -586,6 +618,7 @@ class Entry:
     regions: tuple[str, ...]  # () = no `regions` field
     body: Body
     of_regions: int  # how many Regions Azure lists for this model and deployment type
+    tiers: tuple[tuple[str, str], ...] | None = None  # `service_tiers`: name, multiplier
 
 
 @dataclass
@@ -603,9 +636,35 @@ def build(read: Read) -> Built:
             regions = read.table.get((model.name, dtype))
             if regions:
                 made, lost = _entries(model, dtype, regions, need)
-                entries += made
+                tiers = service_tiers(regions, read.priority.get((model.name, dtype), {}))
+                entries += [replace(e, tiers=tiers) for e in made]
                 dropped += lost
     return Built(entries, dropped)
+
+
+def service_tiers(
+    standard: Mapping[str, Mapping[tuple[str, str], Seen]],
+    priority: Mapping[str, Mapping[tuple[str, str], Seen]],
+) -> tuple[tuple[str, str], ...] | None:
+    """`priority`: the largest ratio of a priority meter to its standard twin in its Region (or,
+    where that Region lists none, the cheapest twin anywhere), rounded up at 4 decimals: never
+    below what Azure bills. None without priority meters."""
+    ratios: list[Decimal] = []
+    for region, slots in sorted(priority.items()):
+        for key, seen in sorted(slots.items()):
+            twin = standard.get(region, {}).get(key)
+            prices = [s[key].price for s in standard.values() if key in s]
+            if twin is None and not prices:
+                raise ImportFailure(f"meter {seen.name!r} in {region}: no standard twin")
+            ratios.append(seen.price / (twin.price if twin is not None else min(prices)))
+    if not ratios:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 50
+        ratio = max(ratios).quantize(Decimal("0.0001"), rounding=ROUND_CEILING)
+    if ratio < 1:
+        raise ImportFailure(f"a priority price below the standard one ({ratio})")
+    return (("priority", dec(ratio)),)
 
 
 def _required(table: Table, model: str) -> set[tuple[str, str]]:
@@ -681,7 +740,44 @@ def render(built: Built, checked_on: date) -> str:
     for entry in built.entries:
         lines += entry_lines(entry, checked_on)
     lines.append(END)
-    return "\n".join(lines) + "\n"
+    block = "\n".join(lines) + "\n"
+    if not price_block.reads_back(block, [says(e, checked_on) for e in built.entries]):
+        raise ImportFailure("the generated block does not read back as the entries built")
+    return block
+
+
+def says(entry: Entry, checked_on: date) -> price_block.Entry:
+    """Every field the rendered entry must load to."""
+    model, (meters, long) = entry.model, entry.body
+    out: dict[str, Any] = {
+        "id": catalog_id(entry),
+        "mode": model.mode,
+        "currency": "USD",
+        "effective_from": entry.effective_from.isoformat(),
+        "source_url": SOURCE_URL,
+        "verified": True,
+        "checked_on": checked_on.isoformat(),
+        "note": note(entry),
+        "deployment_type": DEPLOYMENTS[entry.dtype][1],
+        "meters": dict(meters),
+    }
+    if entry.regions:
+        out["regions"] = list(entry.regions)
+    if entry.tiers is not None:
+        out["service_tiers"] = dict(entry.tiers)
+    if long is not None:
+        out["long_context"] = {
+            "threshold_input_tokens": LONG_CONTEXT_INPUT_TOKENS,
+            "input_multiplier": long[0],
+            "output_multiplier": long[1],
+        }
+    if model.max_output is not None:
+        out["limits"] = {"max_output_tokens": model.max_output}
+        if model.context is not None:
+            out["limits"]["context_window"] = model.context
+    if model.retires is not None:
+        out["deprecation_date"] = model.retires
+    return out
 
 
 HEADER_TEXT = (
@@ -690,27 +786,33 @@ HEADER_TEXT = (
     " regional.<model>. Where Regions differ, each price is scoped to its `regions` and there is"
     " no Region-less entry, so an unlisted Region is refused. Standard pay-as-you-go meters only:"
     " cache write is the 30-minute price (12-hour needs prompt_cache_retention, refused); Batch,"
-    " Priority,"
-    " Flex, provisioned, fine-tuned, Realtime, image and audio chat meters are not imported. Long"
+    " Flex, provisioned, fine-tuned, Realtime, image and audio chat meters are not imported."
+    " Priority processing meters give service_tiers.priority: the largest ratio to the standard"
+    " meter in any Region, rounded up (ADR-0053). Long"
     " context: OpenAI's threshold (272K input; Microsoft's models page says Azure uses OpenAI's),"
     " multipliers from Azure's long-context meters. Limits: Microsoft Foundry models page"
-    " (token-billed transcription: OpenAI's documented output limit, see each note);"
+    " (token-billed transcription: the model's page in Microsoft's catalog, see each note);"
     f" deprecation_date: the model retirement schedule (both read {READ_ON})."
 )
 HEADER = tuple(f"  # {line}" for line in textwrap.wrap(HEADER_TEXT, width=112))
 
 
-def entry_lines(entry: Entry, checked_on: date) -> list[str]:
-    model, (meters, long) = entry.model, entry.body
-    _, dtype, label = DEPLOYMENTS[entry.dtype]
+def note(entry: Entry) -> str:
+    label = DEPLOYMENTS[entry.dtype][2]
     count = f"{len(entry.regions)} of the {entry.of_regions}" if entry.regions else "all"
-    note = f"Azure Retail Prices API, {label}: {count} Regions Azure lists it in."
+    text = f"Azure Retail Prices API, {label}: {count} Regions Azure lists it in."
     if not entry.regions:
-        note = (
+        text = (
             f"Azure Retail Prices API, {label}: the same price in all {entry.of_regions} Regions."
         )
-    if model.limits_note is not None:
-        note = f"{note} {model.limits_note}"
+    if entry.model.limits_note is not None:
+        text = f"{text} {entry.model.limits_note}"
+    return text
+
+
+def entry_lines(entry: Entry, checked_on: date) -> list[str]:
+    model, (meters, long) = entry.model, entry.body
+    dtype = DEPLOYMENTS[entry.dtype][1]
     lines = [
         f"  - id: {catalog_id(entry)}",
         f"    mode: {model.mode}",
@@ -719,11 +821,14 @@ def entry_lines(entry: Entry, checked_on: date) -> list[str]:
         f"    source_url: {SOURCE_URL}",
         "    verified: true",
         f'    checked_on: "{checked_on.isoformat()}"',
-        f"    note: {json.dumps(note)}",
+        f"    note: {json.dumps(note(entry))}",
         f"    deployment_type: {dtype}",
     ]
     if entry.regions:
         lines += _wrapped("    regions: [", list(entry.regions), "]")
+    if entry.tiers is not None:
+        tiers = ", ".join(f'{name}: "{times}"' for name, times in entry.tiers)
+        lines.append(f"    service_tiers: {{ {tiers} }}")
     lines.append("    meters: { " + ", ".join(f'{m}: "{v}"' for m, v in meters) + " }")
     if long is not None:
         lines.append(
@@ -825,7 +930,7 @@ def write_atomic(path: Path, data: bytes) -> None:
 # --- downloading -----------------------------------------------------------------------------
 
 
-class _NoRedirects(urllib.request.HTTPRedirectHandler):
+class _NoRedirects(price_download.Redirects):
     def redirect_request(  # noqa: PLR0913, PLR0917 - the urllib signature
         self,
         req: urllib.request.Request,

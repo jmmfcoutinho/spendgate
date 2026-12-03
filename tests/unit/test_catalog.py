@@ -5,6 +5,7 @@ import copy
 import gc
 import hashlib
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime
 from decimal import Decimal
 from importlib import resources
@@ -24,6 +25,11 @@ from spendgate.core.cost import Usage, actual_cost
 from spendgate.core.errors import ErrorCode
 from spendgate.core.estimate import DEFAULT_IMAGE_TOKENS, image_tokens
 from spendgate.core.money import FxSnapshot, MissingFxRate, Money
+from spendgate.providers.azure_openai import AzureOpenAIProvider
+from spendgate.providers.bedrock import AwsCredentials, Bedrock
+from spendgate.providers.google import GoogleProvider
+from spendgate.providers.openai import OpenAIProvider
+from spendgate.providers.port import AuthMode, CleanRequest, Deployment, Json, Provider
 
 SHA = "ab" * 32
 
@@ -44,6 +50,10 @@ def entry(model: str = "openai/example", **over: object) -> dict[str, object]:
         "limits": {"max_output_tokens": 1000},
     }
     return base | over
+
+
+# An Anthropic entry also prices cache writes (M-27).
+CACHED = {"input_per_mtok": "2", "output_per_mtok": "8", "cache_write_per_mtok": "4"}
 
 
 def doc(*models: dict[str, object], **extra: object) -> dict[str, object]:
@@ -144,6 +154,64 @@ def test_m19_a_transcription_with_an_output_meter_needs_a_ceiling(meter: str) ->
     assert len(minutes.entries()) == 1  # no output meter: no ceiling needed
 
 
+@pytest.mark.parametrize("meter", OUTPUT_METERS)
+def test_m26_a_speech_entry_with_an_output_meter_needs_a_ceiling(meter: str) -> None:
+    meters = {"audio_output_per_mtok": "12", meter: "10"}
+    for limits in (None, {"context_window": 9}):
+        with pytest.raises(CatalogError, match=r"output meter needs limits\.max_output_tokens"):
+            build(doc(entry(mode="speech", meters=meters, limits=limits)))
+    assert len(build(doc(entry(mode="speech", meters=meters))).entries()) == 1
+    characters = entry(mode="speech", meters={"per_1k_characters": "1"}, limits=None)
+    assert len(build(doc(characters)).entries()) == 1  # no output meter: no ceiling needed
+
+
+@pytest.mark.parametrize("mode", ["chat", "responses", "messages"])
+def test_m27_an_anthropic_entry_prices_cache_writes(mode: str) -> None:
+    # A caller's cache_control makes Anthropic bill the write at up to twice the input price.
+    with pytest.raises(CatalogError, match="needs cache_write_per_mtok"):
+        build(doc(entry("anthropic/m", mode=mode)))
+    assert len(build(doc(entry("anthropic/m", mode=mode, meters=CACHED))).entries()) == 1
+    assert len(build(doc(entry("openai/m", mode=mode))).entries()) == 1
+
+
+@pytest.mark.parametrize("price", ["0", "2.5"])
+def test_m27_checks_the_presence_of_the_cache_write_price_only(price: str) -> None:
+    # A regression guard. The bill is twice the input price at 1 hour and 1.25 times at 5 minutes;
+    # neither is compared with the entry's price.
+    meters = CACHED | {"cache_write_per_mtok": price}
+    assert len(build(doc(entry("anthropic/m", mode="messages", meters=meters))).entries()) == 1
+
+
+@pytest.mark.parametrize("provider", ["bedrock", "google"])
+def test_m27_only_the_anthropic_adapter_forwards_a_callers_cache_marker(provider: str) -> None:
+    # A regression guard (it passes on 0.6.0), and why the rule names one provider: Bedrock and
+    # Google drop cache_control. OpenAI and Azure OpenAI refuse it (the next test).
+    adapters: dict[str, tuple[Provider, Deployment]] = {
+        "bedrock": (
+            Bedrock(lambda: AwsCredentials("AKIDEXAMPLE", "not-a-real-secret")),
+            Deployment("bedrock", "https://b.test", "m", AuthMode.SIGV4, "eu-west-1"),
+        ),
+        "google": (GoogleProvider(), Deployment("google", "https://g.test", "m", credential="k")),
+    }
+    adapter, deployment = adapters[provider]
+    part: Json = {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
+    body: dict[str, Json] = {"messages": [{"role": "user", "content": [part]}]}
+    sent = adapter.translate(
+        CleanRequest("/v1/chat/completions", "m", body, output_ceiling=5), deployment
+    )
+    assert b"cache" not in sent.body.lower()
+
+
+@pytest.mark.parametrize("make", [OpenAIProvider, AzureOpenAIProvider])
+def test_m27_the_openai_adapters_refuse_a_callers_cache_marker(
+    make: Callable[[], Provider],
+) -> None:  # a regression guard too
+    part: Json = {"type": "text", "text": "hi", "cache_control": {"type": "ephemeral"}}
+    body: dict[str, Json] = {"messages": [{"role": "user", "content": [part]}]}
+    refusal = make().validate(CleanRequest("/v1/chat/completions", "m", body, output_ceiling=5))
+    assert refusal is not None and "cache_control" in (refusal.param or "")
+
+
 # The most one image can bill, per provider, from each provider's vision docs (read 2026-11-22).
 # A bundled entry may lower its image ceiling below the estimator default, never below this.
 IMAGE_TOKEN_MINIMUM = {
@@ -200,7 +268,7 @@ def test_override_replaces_by_id_and_date_and_adds_new_models() -> None:
     bundled = doc(entry("openai/a"), entry("openai/b"))
     override = doc(
         entry("openai/a", meters={"input_per_mtok": "1", "output_per_mtok": "2"}),
-        entry("anthropic/c"),
+        entry("anthropic/c", meters=CACHED),
     )
     catalog = build(bundled, override)
     assert catalog.lookup("openai", "a", ms("2026-02-01")).meters.input_per_mtok == 1
@@ -370,6 +438,14 @@ def test_free_statuses_outside_429_and_529_are_rejected(statuses: list[int]) -> 
         build(doc(providers={"openai": {"free_statuses": statuses}}))
 
 
+def test_m28_only_anthropic_may_call_a_529_free() -> None:
+    """No other provider documents that a 529 is not charged (ADR-0044)."""
+    override = doc(providers={"bedrock": {"free_statuses": [429, 529]}})
+    with pytest.raises(CatalogError, match=r"bedrock.*529"):
+        build(doc(), override)
+    assert build(doc(providers={"bedrock": {"free_statuses": [429]}}))
+
+
 def test_free_statuses_must_be_integers() -> None:
     for bad in (["429"], [True], 429):
         with pytest.raises(CatalogError):
@@ -392,7 +468,7 @@ def test_provider_slugs_must_be_the_seven_module_names() -> None:
         "openai", "azure_openai", "anthropic", "bedrock", "google", "azure_speech", "elevenlabs",
     )  # fmt: skip
     for slug in PROVIDERS:
-        assert build(doc(entry(f"{slug}/m"))).lookup(slug, "m", ms("2026-02-01"))
+        assert build(doc(entry(f"{slug}/m", meters=CACHED))).lookup(slug, "m", ms("2026-02-01"))
     with pytest.raises(CatalogError, match="not one of"):
         build(doc(entry("vertex/gemini")))
     with pytest.raises(CatalogError, match="not one of"):

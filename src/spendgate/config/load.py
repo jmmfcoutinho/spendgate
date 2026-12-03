@@ -8,17 +8,24 @@ Fail closed: anything wrong raises one `ConfigError` listing every problem as `p
 import hashlib
 import stat
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
-from typing import NamedTuple
 from urllib.parse import urlsplit
 
 import yaml
 from pydantic import ValidationError
 
-from spendgate.config.schema import Config, DeploymentSpec, Provider
+from spendgate.config.route_price import (
+    Overrides,
+    Placement,
+    operator_entries,
+    placed_as,
+    price_issue,
+    shadowed_override,
+)
+from spendgate.config.schema import NO_VOICES, Config, DeploymentSpec, Provider
 from spendgate.config.secrets import AMBIENT, Secret, check_ref, credential_issues, resolve
 from spendgate.config.settings import (
     CheckReport,
@@ -26,15 +33,14 @@ from spendgate.config.settings import (
     Route,
     Settings,
     WebhookTarget,
-    is_vertex,
+    residency_region,
 )
 from spendgate.config.yamlio import load_yaml_bytes
-from spendgate.core.catalog import Catalog, CatalogError, ModelNotPriced, parse
+from spendgate.core.catalog import Catalog, CatalogError, parse
 from spendgate.core.money import FxSnapshot, MissingFxRate, MoneyError
 from spendgate.core.pepper import MIN_PEPPER_BYTES
 
 _LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})  # hostnames as `urlsplit` gives them
-_HINT = " (price it in a catalog.paths file, or draft a stand-in with `spendgate catalog draft`)"
 
 
 class ConfigError(Exception):
@@ -59,6 +65,7 @@ class _Ctx:
     env: Mapping[str, str]
     issues: Issues
     unpriced: list[str]
+    warnings: list[str] = field(default_factory=list)  # start-up warnings found while loading
 
 
 def _yaml_mapping(data: bytes, name: str) -> dict[str, object]:
@@ -226,11 +233,25 @@ def _deployment(
         base_url,
         spec.model or model_part,
         auth,
-        spec.region or prov.region,
+        _region(spec, prov, base_url, at, issues),
         spec.api_version or prov.api_version,
         credential,
         ambient,
     )
+
+
+def _region(
+    spec: DeploymentSpec, prov: Provider, base_url: str, at: str, issues: Issues
+) -> str | None:
+    """The deployment's region: an OpenAI data residency or FedRAMP host sets its own (ADR-0051)."""
+    region = spec.region or prov.region
+    host = residency_region(spec.provider, base_url)
+    if host is None:
+        return region
+    if region not in (None, host):
+        where = f"{at}.region" if spec.region else f"providers.{spec.provider}.region"
+        issues.append((where, f"must be {host} (the region of its base_url host) or unset"))
+    return host
 
 
 def credential_path(spec: DeploymentSpec, at: str) -> str:
@@ -238,101 +259,44 @@ def credential_path(spec: DeploymentSpec, at: str) -> str:
     return f"{at}.credential" if spec.credential else f"providers.{spec.provider}.credential"
 
 
-def _priced(
-    catalog: Catalog, catalog_id: str, region: str | None, now_ms: int | None, listed_only: bool
-) -> bool:
-    provider, _, model = catalog_id.partition("/")
-    if now_ms is None:  # date-independent: could any entry ever price this deployment?
-        return catalog.could_price(provider, model, region, listed_only=listed_only)
-    try:
-        catalog.lookup(provider, model, now_ms, region, listed_only=listed_only)
-    except ModelNotPriced:
-        return False
-    return True
-
-
-class _Placement(NamedTuple):
-    """Where a route's deployments are, and whether a region-less entry may price them."""
-
-    regions: list[str | None]
-    listed_only: bool  # a route with a Vertex AI deployment (ADR-0034)
-
-
-def _price_issue(
-    catalog: Catalog, catalog_id: str, where: _Placement, now_ms: int | None, ctx: _Ctx
-) -> str | None:
-    """Why the route's deployments do not share one price (ADR-0028, ADR-0034), or None."""
-    regions, listed_only = where
-    unpriced = [
-        r
-        for r in dict.fromkeys(regions)
-        if not _priced(catalog, catalog_id, r, now_ms, listed_only)
-    ]
-    provider, _, model = catalog_id.partition("/")
-    if unpriced:
-        ctx.unpriced.append(catalog_id)
-        if listed_only:
-            return _vertex_unpriced(catalog_id, unpriced, catalog.listed_regions(provider, model))
-        if len(unpriced) == len(set(regions)):
-            return f"{catalog_id} has no price in the catalog{_HINT}"
-        return f"{catalog_id} has no price in the catalog for {_places(unpriced)}{_HINT}"
-    split = catalog.split_by_region(provider, model, regions, now_ms, listed_only=listed_only)
-    if split is None:
-        return None
-    prices = ", ".join(f"{_places([r])} -> {e.price_id_in(r)}" for r, e in split.items())
-    return (
-        f"deployments resolve to different prices ({prices}); one route has one price, "
-        "so route differently-priced Regions as separate models"
-    )
-
-
-def _vertex_unpriced(catalog_id: str, unpriced: list[str | None], listed: tuple[str, ...]) -> str:
-    """A Vertex AI route never takes a region-less (Gemini API) price (ADR-0034)."""
-    known = (
-        f"Regions listed for that id: {', '.join(listed)}" if listed else "no entry of it lists one"
-    )
-    return (
-        f"{catalog_id} has no Vertex AI price for {_places(unpriced)}: a Vertex deployment is "
-        f"priced only by an entry that lists its Region, never by the region-less Gemini API "
-        f"price ({known}){_HINT}"
-    )
-
-
-def _places(regions: list[str | None]) -> str:
-    named = [f"region {r}" for r in regions if r is not None]
-    return ", ".join(named + ["a deployment without a region"] * (None in regions))
-
-
-def _routes(cfg: Config, catalog: Catalog, now_ms: int | None, ctx: _Ctx) -> dict[str, Route]:
+def _routes(
+    cfg: Config, catalog: Catalog, overrides: Overrides, now_ms: int | None, ctx: _Ctx
+) -> dict[str, Route]:
     issues = ctx.issues
     routes: dict[str, Route] = {}
     for alias, route in cfg.models.items():
         at = f"models.{alias}"
         provider, _, model_part = route.catalog_id.partition("/")
-        specs = [
-            (s, cfg.providers.get(s.provider, Provider()))
-            for s in route.deployments
-            if s.provider == provider
-        ]
-        regions = [s.region or prov.region for s, prov in specs]
-        listed_only = any(is_vertex(s.provider, s.auth or prov.auth) for s, prov in specs)
-        where = _Placement(regions or [None], listed_only)
-        problem = _price_issue(catalog, route.catalog_id, where, now_ms, ctx)
-        if problem is not None:
-            issues.append((f"{at}.catalog_id", problem))
-        deployments = []
+        mark, deployments, placed = len(issues), [], []
         for i, spec in enumerate(route.deployments):
             here = f"{at}.deployments.{i}"
             if spec.provider != provider:
                 issues.append((f"{here}.provider", f"must be {provider} (same catalog id only)"))
                 continue
-            built = _deployment(
-                spec, cfg.providers.get(provider, Provider()), model_part, here, ctx
-            )
+            prov = cfg.providers.get(provider, Provider())
+            built = _deployment(spec, prov, model_part, here, ctx)
             if built is not None:
                 deployments.append(built)
-        routes[alias] = Route(alias, route.catalog_id, tuple(deployments), listed_only)
+            placed.append(placed_as(spec, prov, built))
+        where = Placement([r for r, _ in placed] or [None], any(only for _, only in placed))
+        problem = price_issue(catalog, route.catalog_id, where, now_ms, ctx.unpriced)
+        if problem is None:  # every openai route with a region, not only residency hosts
+            found = shadowed_override(catalog, route.catalog_id, where.regions, overrides, now_ms)
+            problem = found.refusal
+            if found.warning is not None:
+                ctx.warnings.append(f"{at}: {found.warning}")
+        if problem is not None:  # reported before the deployments' own issues
+            issues.insert(mark, (f"{at}.catalog_id", problem))
+        routes[alias] = Route(alias, route.catalog_id, tuple(deployments), where.listed_only)
     return routes
+
+
+def _voice_warnings(cfg: Config) -> list[str]:
+    """One per ElevenLabs route while `elevenlabs.voices` lists no voice (ADR-0054)."""
+    if cfg.elevenlabs.voices:
+        return []
+    routes = (a for a, r in cfg.models.items() if r.catalog_id.startswith("elevenlabs/"))
+    return [f"models.{alias}: {NO_VOICES}" for alias in routes]
 
 
 def _bootstrap_issues(cfg: Config, catalog: Catalog, issues: Issues) -> None:
@@ -421,12 +385,26 @@ def _build(path: Path, env: Mapping[str, str], now_ms: int | None, unpriced: lis
         ledger_path = (base / backend.path).resolve()
         if (problem := _ledger_file_issue(ledger_path)) is not None:
             issues.append(("ledger.backend.path", problem))
-    routes = _routes(cfg, catalog, now_ms, ctx)
+    routes = _routes(cfg, catalog, Overrides(operator_entries(docs), name), now_ms, ctx)
+    ctx.warnings.extend(_voice_warnings(cfg))
     webhook = _webhook(cfg, ctx)
     _bootstrap_issues(cfg, catalog, issues)
     if issues or pepper is None:
         raise ConfigError(name, issues)
-    return Settings(path, cfg, catalog, docs, sha, fx, pepper, dsn, ledger_path, routes, webhook)
+    return Settings(
+        path,
+        cfg,
+        catalog,
+        docs,
+        sha,
+        fx,
+        pepper,
+        dsn,
+        ledger_path,
+        routes,
+        webhook,
+        tuple(ctx.warnings),
+    )
 
 
 def load(path: str | Path, *, env: Mapping[str, str], now_ms: int | None = None) -> Settings:
@@ -456,4 +434,6 @@ def check_config(
         settings.superseded_summary(),
         tuple(settings.unlisted_regions()),
         settings.entra_summary(env),
+        settings.outdated_overrides_summary(now_ms),
+        settings.override_warnings,
     )

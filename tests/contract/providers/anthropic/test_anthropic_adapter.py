@@ -13,7 +13,7 @@ import yaml
 from spendgate.core.catalog import parse
 from spendgate.core.cost import Usage, actual_cost
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.core.outcomes import ANTHROPIC_FREE_STATUSES, Outcome
+from spendgate.core.outcomes import ANTHROPIC_FREE_STATUSES, Least, Outcome
 from spendgate.providers.anthropic import (
     CURRENT_VERSION,
     AnthropicConfig,
@@ -355,10 +355,18 @@ def test_stream_with_garbled_usage_charges_the_hold() -> None:
     relay = relay_of(
         [
             SseEvent("message_start", "not json"),
-            SseEvent("message_delta", json.dumps({"usage": {"output_tokens": 3}})),
+            SseEvent(
+                "message_delta",
+                json.dumps(
+                    {
+                        "delta": {"stop_reason": "end_turn"},
+                        "usage": {"input_tokens": 12, "output_tokens": 3},
+                    }
+                ),
+            ),
         ]
     )
-    assert relay.usage() is None
+    assert (relay.usage(), relay.least()) == (Usage(input_tokens=12, output_tokens=3), Least.HOLD)
 
 
 def test_relay_survives_any_split_of_the_upstream_bytes() -> None:
@@ -472,7 +480,7 @@ def test_retry_after_in_http_date_form_is_ignored() -> None:
 
 
 @pytest.mark.parametrize("status", [400, 413, 422])
-def test_4xx_is_a_client_error_settled_free_without_failover(status: int) -> None:
+def test_4xx_is_a_client_error_without_failover(status: int) -> None:
     e = PROVIDER.error(err(status))
     assert e.code is ErrorCode.INVALID_REQUEST
     assert e.outcome(ANTHROPIC_FREE_STATUSES) is Outcome.CLIENT_ERROR

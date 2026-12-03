@@ -10,6 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import Response
 from starlette.routing import Route
@@ -22,15 +23,18 @@ from spendgate.gateway import admin_scopes as scopes
 from spendgate.gateway.admin_http import (
     AdminContext,
     Handler,
+    Places,
     authenticate,
     error_response,
     guarded,
 )
-from spendgate.gateway.observability import metrics_endpoint
+from spendgate.gateway.line_breaks import LineBreaksUnrouted
+from spendgate.gateway.observability import either_way, metrics_endpoint, no_redirects
 from spendgate.ledger.key_types import AdminScope
 
 READ, KEYS, MONEY = AdminScope.USAGE_READ, AdminScope.KEYS_WRITE, AdminScope.BUDGETS_WRITE
 BASE = "/admin/v1"
+_METRICS = ("/metrics", "/metrics/")
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,8 +84,9 @@ def _not_found(ctx: AdminContext) -> Callable[[Request], Awaitable[Response]]:
 
 
 def _unrouted(request: Request, exc: Exception) -> Response:
-    """Starlette's `.*` convertors do not match a newline, so such a URL reaches neither a route
-    nor the fallback and would get the plain-text 404 (FZ-02); this gives it the error shape."""
+    """The error shape, not Starlette's plain-text 404, for a path no route takes (FZ-02): one
+    outside `/admin/` on the admin port, and one with a line break, which `LineBreaksUnrouted`
+    refuses before routing because a route's `$` would take it for the path without the break."""
     return error_response(
         Refusal(ErrorCode.NOT_FOUND, "No such admin endpoint."), "sg_adm_unrouted"
     )
@@ -97,19 +102,23 @@ def _metrics_guard(ctx: AdminContext) -> Callable[[Request], Awaitable[Response 
 
 def create_admin_app(ctx: AdminContext, *, shared_port: bool) -> Starlette:
     """Admin routes plus `/metrics` (when `ctx.metrics` is set); see the module docstring."""
+    places = Places()
     routes = [
-        Route(BASE + op.path, guarded(ctx, op.scope, op.handler), methods=[op.method])
+        Route(BASE + op.path, guarded(ctx, op.scope, op.handler, places), methods=[op.method])
         for op in OPERATIONS
     ]
     if ctx.metrics is not None:
         guard = _metrics_guard(ctx) if shared_port else None
-        routes.append(Route("/metrics", metrics_endpoint(ctx.metrics, guard), methods=["GET"]))
+        routes += either_way("/metrics", metrics_endpoint(ctx.metrics, guard))
     routes.append(
         Route(
             "/admin/{path:path}", _not_found(ctx), methods=["GET", "POST", "PATCH", "PUT", "DELETE"]
         )
     )
-    return Starlette(routes=routes, exception_handlers={404: _unrouted})
+    refuse = Middleware(LineBreaksUnrouted, unrouted=_unrouted)
+    return no_redirects(
+        Starlette(routes=routes, middleware=[refuse], exception_handlers={404: _unrouted})
+    )
 
 
 def combine(data_app: ASGIApp, admin_app: ASGIApp) -> ASGIApp:
@@ -118,7 +127,7 @@ def combine(data_app: ASGIApp, admin_app: ASGIApp) -> ASGIApp:
 
     async def app(scope: Scope, receive: Receive, send: Send) -> None:
         path = scope.get("path", "")
-        if scope["type"] == "http" and (path == "/metrics" or path.startswith("/admin/")):
+        if scope["type"] == "http" and (path in _METRICS or path.startswith("/admin/")):
             await admin_app(scope, receive, send)
         else:
             await data_app(scope, receive, send)

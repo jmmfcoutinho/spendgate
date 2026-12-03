@@ -8,9 +8,10 @@ buffered (threat-model C-22). Bedrock decodes its own binary framing but counts 
 
 import re
 from collections.abc import Callable, Mapping
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from spendgate.core.cost import Usage
+from spendgate.core.outcomes import Least
 from spendgate.providers.port import (
     UNREADABLE,
     Json,
@@ -34,9 +35,14 @@ class StreamMeter:
         self._events = 0
 
     def add_bytes(self, count: int) -> None:
-        self._bytes += count
-        if self._bytes > self._limits.max_stream_bytes:
+        if self.take(count) < count:
             raise StreamLimitExceeded("stream is larger than the limit")
+
+    def take(self, count: int) -> int:
+        """How many of `count` more bytes are still within the stream limit."""
+        room = max(self._limits.max_stream_bytes - self._bytes, 0)
+        self._bytes += count
+        return min(count, room)
 
     def add_event(self) -> None:
         self._events += 1
@@ -51,16 +57,21 @@ class SseParser:
         self._limits = limits
         self._meter = StreamMeter(limits)
         self._buf = bytearray()
-        self._name: str | None = None
-        self._data: list[str] = []
+        self._scanned = 0  # bytes of `_buf` known to hold no line end: a long line is read once
+        # What an unfinished event holds is kept as bytes, never as `str` or one object per line:
+        # those take up to nine times the size, and every open stream may be holding one.
+        self._name: bytes | None = None
+        self._data = bytearray()  # the `data:` values so far, each followed by "\n"
         self._event_bytes = 0
 
     def feed(self, chunk: bytes) -> list[SseEvent]:
-        self._meter.add_bytes(len(chunk))
-        self._buf += chunk
+        # What is inside the stream limit is read first: a fault in it comes before the limit,
+        # whatever the chunking.
+        inside = self._meter.take(len(chunk))
+        self._buf += chunk[:inside]
         events: list[SseEvent] = []
         pos = 0
-        while match := _LINE_END.search(self._buf, pos):
+        while match := _LINE_END.search(self._buf, max(pos, self._scanned)):
             if match.start() - pos > self._limits.max_line_bytes:
                 raise StreamLimitExceeded("an SSE line is longer than the limit")
             if (event := self._line(bytes(self._buf[pos : match.start()]))) is not None:
@@ -69,8 +80,13 @@ class SseParser:
         del self._buf[:pos]
         # A pending final CR is a terminator, not a line byte (split-invariant, FZ-04).
         pending = len(self._buf) - 1 if self._buf.endswith(b"\r") else len(self._buf)
+        self._scanned = pending
         if pending > self._limits.max_line_bytes:  # a partial line already too long
             raise StreamLimitExceeded("an SSE line is longer than the limit")
+        if pending + self._event_bytes > self._limits.max_event_bytes:
+            raise StreamLimitExceeded("an SSE event is larger than the limit")
+        if inside < len(chunk):
+            raise StreamLimitExceeded("stream is larger than the limit")
         return events
 
     def close(self) -> list[SseEvent]:
@@ -84,28 +100,32 @@ class SseParser:
         return events
 
     def _line(self, raw: bytes) -> SseEvent | None:
-        try:
-            line = raw.decode()
-        except UnicodeDecodeError as exc:
-            raise StreamBroken("SSE line is not UTF-8") from exc
-        if not line:  # a blank line dispatches the event
-            return self._dispatch()
-        self._event_bytes += len(raw) + 1
+        # Size before content: which limit or fault ends a stream must not depend on its chunks.
+        if raw:
+            self._event_bytes += len(raw) + 1
         if self._event_bytes > self._limits.max_event_bytes:
             raise StreamLimitExceeded("an SSE event is larger than the limit")
-        field, _, value = line.partition(":")
-        if not field:  # ":comment" (keep-alives)
-            return None
-        value = value.removeprefix(" ")
-        if field == "event":
+        try:
+            raw.decode()
+        except UnicodeDecodeError as exc:
+            raise StreamBroken("SSE line is not UTF-8") from exc
+        if not raw:  # a blank line dispatches the event
+            return self._dispatch()
+        field, _, value = raw.partition(b":")  # no field name: ":comment" (keep-alives)
+        value = value.removeprefix(b" ")
+        if field == b"event":
             self._name = value
-        elif field == "data":
-            self._data.append(value)
+        elif field == b"data":
+            self._data += value
+            self._data += b"\n"
         return None
 
     def _dispatch(self) -> SseEvent | None:
-        event = SseEvent(self._name, "\n".join(self._data)) if self._data else None
-        self._name, self._data, self._event_bytes = None, [], 0
+        event = None
+        if self._data:
+            name = self._name.decode() if self._name is not None else None
+            event = SseEvent(name, self._data[:-1].decode())
+        self._name, self._data, self._event_bytes = None, bytearray(), 0
         if event is not None:
             self._meter.add_event()
         return event
@@ -116,6 +136,11 @@ def serialise(event: SseEvent) -> bytes:
     head = f"event: {event.event}\n" if event.event else ""
     body = "".join(f"data: {line}\n" for line in event.data.split("\n"))
     return f"{head}{body}\n".encode()
+
+
+def says_nothing(event: SseEvent) -> bool:
+    """An unnamed event with empty data or `[DONE]`: neither content nor usage (M-39)."""
+    return event.event is None and event.data.strip() in ("", "[DONE]")
 
 
 def asked_for_usage(body: Mapping[str, Json]) -> bool:
@@ -130,6 +155,25 @@ class EventUsageReader(Protocol):
     def feed(self, event: SseEvent) -> None: ...
 
     def result(self) -> Usage | None: ...
+
+    @property
+    def failed(self) -> bool:
+        """An event said the call failed (`StreamRelay.least`)."""
+        ...
+
+    @property
+    def doubtful(self) -> bool:
+        """`result` may not be the last word: it counts only above the hold (M-39)."""
+        ...
+
+
+@runtime_checkable
+class NamesTier(Protocol):
+    """A reader of answers that name a service tier (M-46)."""
+
+    def tier(self) -> str | None:
+        """The service tier named so far (`StreamRelay.tier`)."""
+        ...
 
 
 class SseRelay:
@@ -167,3 +211,10 @@ class SseRelay:
             return bounded(self._reader.result())
         except UNREADABLE:
             return None
+
+    def least(self) -> Least:
+        doubt = self._reader.failed or self._reader.doubtful
+        return Least.HOLD if doubt else Least.NOTHING
+
+    def tier(self) -> str | None:
+        return self._reader.tier() if isinstance(self._reader, NamesTier) else None

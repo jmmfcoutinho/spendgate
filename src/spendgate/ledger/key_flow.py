@@ -5,12 +5,15 @@ only: never a secret and never a hash.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 
+from spendgate.core.budgets import ScopeKind
+from spendgate.core.money import INT64_MAX
 from spendgate.core.policy import KeyPolicy
 from spendgate.core.sessions import LIMIT_FIELDS as _SESSION_FIELDS
 from spendgate.core.sessions import SessionDefaults
-from spendgate.ledger import keys, sql
+from spendgate.ledger import keys, sql, sql_keys
 from spendgate.ledger.common import Ctx, audit, oi, s
 from spendgate.ledger.key_types import (
     AdminScope,
@@ -20,7 +23,7 @@ from spendgate.ledger.key_types import (
     NewKey,
     StoredKey,
 )
-from spendgate.ledger.port import ConflictError, NotFoundError
+from spendgate.ledger.port import ConflictError, NotAuthorisedError, NotFoundError
 from spendgate.ledger.sql import Flow, Row, Value, q
 
 _ATTEMPTS = 5  # prefix collisions: 48 random bits, so one retry is already astronomically rare
@@ -170,32 +173,41 @@ def spec_of(rec: KeyRecord) -> KeySpec:
 
 
 def find_flow(prefix: str) -> Flow[StoredKey | None]:
-    rows = yield q(sql.KEY_BY_PREFIX, prefix=prefix)
+    rows = yield q(sql_keys.KEY_BY_PREFIX, prefix=prefix)
     if not rows:
         return None
     return StoredKey(record_from_row(rows[0]), s(rows[0], "secret_hash"))
 
 
 def get_flow(key_id: str) -> Flow[KeyRecord | None]:
-    rows = yield q(sql.KEY_GET, id=key_id)
+    rows = yield q(sql_keys.KEY_GET, id=key_id)
     return record_from_row(rows[0]) if rows else None
 
 
 def list_flow(kind: KeyKind, scope_id: str | None) -> Flow[tuple[KeyRecord, ...]]:
     if scope_id is None:
-        rows = yield q(sql.KEY_LIST, kind=kind.value)
+        rows = yield q(sql_keys.KEY_LIST, kind=kind.value)
     else:
-        rows = yield q(sql.KEY_LIST_SCOPE, kind=kind.value, scope_id=scope_id)
+        rows = yield q(sql_keys.KEY_LIST_SCOPE, kind=kind.value, scope_id=scope_id)
     return tuple(record_from_row(r) for r in rows)
+
+
+def _holds_keys(scope_id: str) -> Flow[None]:
+    """Keys go on org, project, service and user scopes. A key on a session scope would let
+    sessions nest without end. A kind never changes, so there is nothing to race."""
+    rows = yield q(sql.SCOPE_GET, id=scope_id)
+    if not rows:
+        raise NotFoundError(f"scope {scope_id} does not exist")
+    if rows[0]["kind"] == ScopeKind.SESSION.value:
+        raise ValueError("a key cannot be on a session scope; use the scope the session is under")
 
 
 def _insert(ctx: Ctx, spec: KeySpec, pepper: bytes, now: int, replaces: str | None) -> Flow[NewKey]:
     """Insert one key under a fresh prefix (retried on the rare collision); returns the secret."""
-    if not (yield q(sql.SCOPE_GET, id=spec.scope_id)):
-        raise NotFoundError(f"scope {spec.scope_id} does not exist")
+    yield from _holds_keys(spec.scope_id)
     for _ in range(_ATTEMPTS):
         prefix, secret = keys.new_prefix(), keys.new_secret()
-        if (yield q(sql.KEY_BY_PREFIX, prefix=prefix)):
+        if (yield q(sql_keys.KEY_BY_PREFIX, prefix=prefix)):
             continue
         key_id = ctx.new_id()
         _models_not_empty(spec.allowed_models)
@@ -212,7 +224,7 @@ def _insert(ctx: Ctx, spec: KeySpec, pepper: bytes, now: int, replaces: str | No
         )
         perms = sorted(p.value for p in spec.admin_scopes)
         yield q(
-            sql.KEY_FULL_INSERT,
+            sql_keys.KEY_FULL_INSERT,
             id=key_id,
             prefix=prefix,
             secret_hash=keys.hash_secret(secret, pepper),
@@ -241,7 +253,29 @@ def _insert(ctx: Ctx, spec: KeySpec, pepper: bytes, now: int, replaces: str | No
     raise ConflictError("could not find a free key prefix")
 
 
+def _limits_fit(policy: KeyPolicy | KeySpec, stored: KeyPolicy | None = None) -> None:
+    """Refuse a limit above int64 (M-21), unless the key has it already: an old key stays patchable
+    (and rotatable), and can only be given limits that fit."""
+    groups = (
+        ("limits", _LIMIT_FIELDS, policy, stored),
+        (
+            "session_defaults",
+            _SESSION_FIELDS,
+            policy.session_defaults,
+            stored.session_defaults if stored else None,
+        ),
+    )
+    for group, names, new, old in groups:
+        for name in names if new is not None else ():
+            value = getattr(new, name)
+            if value is None or value <= INT64_MAX or value == getattr(old, name, None):
+                continue
+            raise ValueError(f"{group}.{name} must be at most {INT64_MAX}")
+
+
 def create_key_flow(ctx: Ctx, spec: KeySpec, pepper: bytes, actor: str, now: int) -> Flow[NewKey]:
+    _limits_fit(spec)
+    now = ctx.at(now)
     made = yield from _insert(ctx, spec, pepper, now, None)
     yield from audit(
         ctx, now, actor, "key.create", ("key", made.record.id), None, _audit_view(made.record)
@@ -249,19 +283,59 @@ def create_key_flow(ctx: Ctx, spec: KeySpec, pepper: bytes, actor: str, now: int
     return made
 
 
-def must_get(key_id: str) -> Flow[KeyRecord]:
-    rows = yield q(sql.KEY_LOCK, id=key_id)
+def create_key_once_flow(
+    ctx: Ctx, spec: KeySpec, pepper: bytes, actor: str, now: int
+) -> Flow[NewKey | None]:
+    """None when the scope already has a key of that kind and name, revoked ones included."""
+    yield q(sql_keys.KEYS_OF_SCOPE_LOCK, id=spec.scope_id)
+    named = q(sql_keys.KEY_NAMED, scope_id=spec.scope_id, kind=spec.kind.value, name=spec.name)
+    if (yield named):
+        return None
+    return (yield from create_key_flow(ctx, spec, pepper, actor, now))
+
+
+def must_get(key_id: str, *, api_only: bool = False) -> Flow[KeyRecord]:
+    """The key, locked. `api_only`: an admin key is not found, and above all not locked. A write
+    made with an admin key holds that key's row already, so two of them reaching for each other's
+    would deadlock, and the revoke of either with them. A kind never changes: no need to lock it."""
+    if api_only:
+        seen = yield from get_flow(key_id)
+        if seen is None or seen.kind is not KeyKind.API:
+            raise NotFoundError(f"key {key_id} does not exist")
+    rows = yield q(sql_keys.KEY_LOCK, id=key_id)
     if not rows:
         raise NotFoundError(f"key {key_id} does not exist")
     return record_from_row(rows[0])
 
 
+def check_actor_flow(key_id: str, clock: Callable[[], int]) -> Flow[Callable[[], None]]:
+    """First in every admin write's transaction (ADR-0040): the actor's key as it is now, locked
+    until the write commits. The returned check is for the end of it: the write may have waited for
+    other rows meanwhile, and a lock holds off a revoke, not the clock.
+
+    Lock order: this row first, then whatever the write locks, never another admin key's row
+    (`must_get(api_only=True)`); the host commands, which lock admin keys, hold no actor's row."""
+    rows = yield q(sql_keys.KEY_ACTOR_LOCK, id=key_id)
+    row = rows[0] if rows else None
+    if row is None or row["kind"] != KeyKind.ADMIN.value or row["revoked_at"] is not None:
+        raise NotAuthorisedError("the admin key is revoked")
+    expires_at = oi(row, "expires_at")
+
+    def not_expired() -> None:
+        if expires_at is not None and clock() >= expires_at:
+            raise NotAuthorisedError("the admin key has expired")
+
+    not_expired()
+    return not_expired
+
+
 def revoke_flow(ctx: Ctx, key_id: str, actor: str, now: int) -> Flow[KeyRecord]:
     """Revoking twice keeps the first `revoked_at` and writes no second audit row."""
-    before = yield from must_get(key_id)
+    before = yield from must_get(key_id, api_only=ctx.api_keys_only)
+    now = ctx.at(now)
     if before.revoked_at is not None:
         return before
-    yield q(sql.KEY_REVOKE, id=key_id, now=now)
+    yield q(sql_keys.KEY_REVOKE, id=key_id, now=now)
     after = replace(before, revoked_at=now)
     yield from audit(
         ctx, now, actor, "key.revoke", ("key", key_id), _audit_view(before), _audit_view(after)
@@ -270,17 +344,26 @@ def revoke_flow(ctx: Ctx, key_id: str, actor: str, now: int) -> Flow[KeyRecord]:
 
 
 def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus pepper and actor
-    ctx: Ctx, key_id: str, grace_ms: int, pepper: bytes, actor: str, now: int
+    ctx: Ctx,
+    key_id: str,
+    grace_ms: int,
+    pepper: bytes,
+    actor: str,
+    now: int,
+    *,
+    revoke_old: bool = False,
 ) -> Flow[NewKey]:
-    """New key with the same settings; the old one expires after the grace period."""
+    """New key with the same settings; the old one expires after the grace period. `revoke_old`
+    ends it in the same transaction: an expiry waits for each gateway's clock, a revoke does not."""
     if grace_ms < 0:
         raise ValueError("grace_ms must not be negative")
-    old = yield from must_get(key_id)
+    old = yield from must_get(key_id, api_only=ctx.api_keys_only)
+    now = ctx.at(now)
     if old.revoked_at is not None or (old.expires_at is not None and now >= old.expires_at):
         raise ConflictError(f"key {key_id} is revoked or expired and cannot be rotated")
     made = yield from _insert(ctx, spec_of(old), pepper, now, key_id)
     until = now + grace_ms if old.expires_at is None else min(old.expires_at, now + grace_ms)
-    yield q(sql.KEY_SET_EXPIRY, id=key_id, expires_at=until)
+    yield q(sql_keys.KEY_SET_EXPIRY, id=key_id, expires_at=until)
     yield from audit(
         ctx, now, actor, "key.create", ("key", made.record.id), None, _audit_view(made.record)
     )
@@ -293,6 +376,8 @@ def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus 
         _audit_view(old),
         _audit_view(replace(old, expires_at=until)),
     )
+    if revoke_old:
+        yield from revoke_flow(ctx, key_id, actor, now)
     return made
 
 
@@ -306,12 +391,14 @@ def set_policy_flow(
     ctx: Ctx, policy: KeyPolicy, name: str | None, actor: str, now: int
 ) -> Flow[KeyRecord]:
     """Replace allowed models, limits and session defaults (the scope never changes)."""
-    before = yield from must_get(policy.id)
+    before = yield from must_get(policy.id, api_only=ctx.api_keys_only)
+    now = ctx.at(now)
     if policy.scope_id != before.scope_id:
         raise ValueError("a key cannot move to another scope; rotate into a new key instead")
     if before.kind is KeyKind.ADMIN:
         raise ValueError("an admin key has no policy; it has scopes")
     _models_not_empty(policy.allowed_models)
+    _limits_fit(policy, before.policy)
     KeySpec(
         before.scope_id,
         name or before.name,
@@ -329,7 +416,7 @@ def set_policy_flow(
         name=name or before.name,
         policy=policy,
     )
-    yield q(sql.KEY_SET_POLICY, id=policy.id, name=after.name, **_policy_columns(after.policy))
+    yield q(sql_keys.KEY_SET_POLICY, id=policy.id, name=after.name, **_policy_columns(after.policy))
     yield from audit(
         ctx, now, actor, "key.update", ("key", policy.id), _audit_view(before), _audit_view(after)
     )

@@ -24,6 +24,14 @@ models:
   # max_image_tokens: developers.openai.com/api/docs/guides/images-vision, read 2026-11-22: gpt-6-astra bills up to 30,000
   # patches x 1.2 = 36,000 tokens per image (detail original / auto); 45,000 = +25%. gpt-6-luna is not in that table, so it
   # keeps the estimator default (61,000).
+  # service_tiers (M-46, ADR-0053): each tier's prices over the Standard ones on the pricing page (the Fast, Flex and
+  # Ultrafast tabs, read 2026-12-02), the same ratio on every meter of a model unless noted. Fast is reported as `fast`, or
+  # as `priority` for GPT-5.6 and earlier (developers.openai.com/api/docs/guides/priority-processing, read 2026-12-02), so
+  # both names carry it. Ultrafast on gpt-6.2-astra and gpt-6.2-sol is 3x through 2027-02-28 and 6x from 2027-03-01
+  # (Pacific time): a second entry of each from 2027-03-01 (a UTC date, so the first hours of that day book 6x, never
+  # less). gpt-4o-mini's Fast ratio is 5/3, stored rounded up. gpt-5.4's Flex cached price
+  # is 0.13 against 0.25 (0.52) and its other Flex meters are half: the dearest ratio, 0.52, is stored. A model with no
+  # tier but Standard lists none ({}).
   - id: openai/gpt-6-astra
     mode: responses
     currency: USD
@@ -33,6 +41,7 @@ models:
     checked_on: "2026-11-13"
     note: "Flagship. Standard tier. Pricing page lists 10/1/50; model page adds cache write 12.50."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6", flex: "0.5" }
     meters: { input_per_mtok: "10", cached_input_per_mtok: "1", cache_write_per_mtok: "12.5", output_per_mtok: "50" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000, max_image_tokens: 45000 }
@@ -45,6 +54,7 @@ models:
     checked_on: "2026-11-13"
     note: "Small/cheap model. Standard tier."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "0.1", cached_input_per_mtok: "0.01", cache_write_per_mtok: "0.125", output_per_mtok: "0.5" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -77,6 +87,20 @@ models:
     checked_on: "2026-11-26"
     note: "Flagship. 8 / 0.40 cached / 10 cache write (30m; 12h 20) / 40. Max input 922,000 tokens."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "3" }
+    meters: { input_per_mtok: "8", cached_input_per_mtok: "0.4", cache_write_per_mtok: "10", output_per_mtok: "40" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.2-astra
+    mode: responses
+    currency: USD
+    effective_from: "2027-03-01"
+    source_url: https://developers.openai.com/api/docs/models/gpt-6.2-astra
+    verified: true
+    checked_on: "2026-11-26"
+    note: "Flagship. 8 / 0.40 cached / 10 cache write (30m; 12h 20) / 40. Max input 922,000 tokens."
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6" }
     meters: { input_per_mtok: "8", cached_input_per_mtok: "0.4", cache_write_per_mtok: "10", output_per_mtok: "40" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -89,6 +113,20 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.10 cached / 2.50 cache write (30m; 12h 5) / 10. Max input 922,000 tokens."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "3" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.2-sol
+    mode: responses
+    currency: USD
+    effective_from: "2027-03-01"
+    source_url: https://developers.openai.com/api/docs/models/gpt-6.2-sol
+    verified: true
+    checked_on: "2026-11-26"
+    note: "2 / 0.10 cached / 2.50 cache write (30m; 12h 5) / 10. Max input 922,000 tokens."
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -101,6 +139,7 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.10 cached (5%) / 2.50 cache write (30m) / 10."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -113,6 +152,7 @@ models:
     checked_on: "2026-11-26"
     note: "1 / 0.05 cached (5%) / 1.25 cache write (30m; 12h 2.50) / 5."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "1", cached_input_per_mtok: "0.05", cache_write_per_mtok: "1.25", output_per_mtok: "5" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -125,6 +165,7 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.20 cached (10%) / 2.50 cache write (30m) / 10."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -137,6 +178,7 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.20 cached / 2.50 cache write (30m, 1.25x input) / 12."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "12" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -149,6 +191,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.20 / 0.02 cached / 0.25 cache write (30m, 1.25x input) / 1.20."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", cache_write_per_mtok: "0.25", output_per_mtok: "1.2" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -161,6 +204,7 @@ models:
     checked_on: "2026-11-26"
     note: "5 / 0.50 cached / 30. No cache-write price listed."
     deployment_type: standard
+    service_tiers: { fast: "2.5", priority: "2.5", flex: "0.5" }
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -173,6 +217,7 @@ models:
     checked_on: "2026-11-26"
     note: "30 / 180, no cached-input discount. Responses API only. Long-context prices 60 / 270 (pricing page)."
     deployment_type: standard
+    service_tiers: { flex: "0.5" }
     meters: { input_per_mtok: "30", output_per_mtok: "180" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -185,6 +230,7 @@ models:
     checked_on: "2026-11-26"
     note: "2.50 / 0.25 cached / 15. No cache-write price listed."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.52" }
     meters: { input_per_mtok: "2.5", cached_input_per_mtok: "0.25", output_per_mtok: "15" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -197,6 +243,7 @@ models:
     checked_on: "2026-11-26"
     note: "30 / 180, no cached-input price. Responses API only."
     deployment_type: standard
+    service_tiers: { flex: "0.5" }
     meters: { input_per_mtok: "30", output_per_mtok: "180" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -209,6 +256,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.75 / 0.075 cached / 4.50."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "0.75", cached_input_per_mtok: "0.075", output_per_mtok: "4.5" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
   - id: openai/gpt-5.4-nano
@@ -220,6 +268,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.20 / 0.02 cached / 1.25. Deprecated; shutdown 2027-04-01 (deprecations page)."
     deployment_type: standard
+    service_tiers: { flex: "0.5" }
     meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", output_per_mtok: "1.25" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-04-01"
@@ -232,6 +281,7 @@ models:
     checked_on: "2026-11-26"
     note: "1.75 / 0.175 cached / 14."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
   - id: openai/gpt-5.2-pro
@@ -243,6 +293,7 @@ models:
     checked_on: "2026-11-26"
     note: "21 / 168, no cached-input price. Responses API only."
     deployment_type: standard
+    service_tiers: {}
     meters: { input_per_mtok: "21", output_per_mtok: "168" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
   - id: openai/gpt-5.1
@@ -254,6 +305,7 @@ models:
     checked_on: "2026-11-26"
     note: "1.25 / 0.125 cached / 10. Deprecated; shutdown 2027-04-01 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-04-01"
@@ -266,6 +318,7 @@ models:
     checked_on: "2026-11-26"
     note: "1.25 / 0.125 cached / 10. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2026-12-11"
@@ -278,6 +331,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.25 / 0.025 cached / 2. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "1.8", priority: "1.8", flex: "0.5" }
     meters: { input_per_mtok: "0.25", cached_input_per_mtok: "0.025", output_per_mtok: "2" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2026-12-11"
@@ -290,6 +344,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.05 / 0.005 cached / 0.40. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: { flex: "0.5" }
     meters: { input_per_mtok: "0.05", cached_input_per_mtok: "0.005", output_per_mtok: "0.4" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2026-12-11"
@@ -302,6 +357,7 @@ models:
     checked_on: "2026-11-26"
     note: "15 / 120, no cached-input price. Responses API only. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: {}
     meters: { input_per_mtok: "15", output_per_mtok: "120" }
     limits: { max_output_tokens: 272000, context_window: 400000 }
     deprecation_date: "2026-12-11"
@@ -314,6 +370,7 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.50 cached / 8. Deprecated; shutdown 2027-01-14 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-01-14"
@@ -326,6 +383,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.40 / 0.10 cached / 1.60. Deprecated; shutdown 2027-01-14 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
     meters: { input_per_mtok: "0.4", cached_input_per_mtok: "0.1", output_per_mtok: "1.6" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-01-14"
@@ -338,6 +396,7 @@ models:
     checked_on: "2026-11-26"
     note: "2.50 / 1.25 cached / 10. Deprecated; shutdown 2027-01-14 (deprecations page, gpt-4o-2024-08-06 and -11-20)."
     deployment_type: standard
+    service_tiers: { fast: "1.7", priority: "1.7" }
     meters: { input_per_mtok: "2.5", cached_input_per_mtok: "1.25", output_per_mtok: "10" }
     limits: { max_output_tokens: 16384, context_window: 128000 }
     deprecation_date: "2027-01-14"
@@ -350,6 +409,7 @@ models:
     checked_on: "2026-11-26"
     note: "0.15 / 0.075 cached / 0.60. Deprecated; shutdown 2027-01-14 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "1.6667", priority: "1.6667" }
     meters: { input_per_mtok: "0.15", cached_input_per_mtok: "0.075", output_per_mtok: "0.6" }
     limits: { max_output_tokens: 16384, context_window: 128000 }
     deprecation_date: "2027-01-14"
@@ -362,6 +422,7 @@ models:
     checked_on: "2026-11-26"
     note: "2 / 0.50 cached / 8. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
     limits: { max_output_tokens: 100000, context_window: 200000 }
     deprecation_date: "2026-12-11"
@@ -374,6 +435,7 @@ models:
     checked_on: "2026-11-26"
     note: "20 / 80, no cached-input price. Responses API only. Deprecated; shutdown 2026-12-11 (deprecations page)."
     deployment_type: standard
+    service_tiers: {}
     meters: { input_per_mtok: "20", output_per_mtok: "80" }
     limits: { max_output_tokens: 100000, context_window: 200000 }
     deprecation_date: "2026-12-11"
@@ -386,6 +448,7 @@ models:
     checked_on: "2026-11-26"
     note: "5 / 0.50 cached / 30. Points to the Instant model ChatGPT uses; the snapshot behind it changes."
     deployment_type: standard
+    service_tiers: {}
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
   - id: openai/gpt-5.3-codex
@@ -397,6 +460,7 @@ models:
     checked_on: "2026-11-26"
     note: "1.75 / 0.175 cached / 14. Deprecated; shutdown 2027-04-01 (deprecations page)."
     deployment_type: standard
+    service_tiers: { fast: "2", priority: "2" }
     meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-04-01"
@@ -460,6 +524,754 @@ models:
     verified: true
     checked_on: "2026-11-18"
     note: "0.006 USD per minute (pricing page lists 'Whisper'). Deprecated 2026-08-26; shutdown 2027-02-26 (deprecations page)."
+    meters: { audio_input_per_minute: "0.006" }
+    deprecation_date: "2027-02-26"
+
+  # --- OpenAI data residency and FedRAMP hosts (ADR-0051). A deployment on <region>.api.openai.com is priced only by an
+  # entry that lists that region. Pricing page (developers.openai.com/api/docs/pricing, read 2026-12-02): "Regional
+  # processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026" and
+  # "FedRAMP endpoints are also charged a 10% uplift". Hosts: the data residency guide (developers.openai.com/api/docs/
+  # guides/data-residency: us, eu, au, jp, in, ae with regional processing; ca, gb, kr, sg with storage only, whose page
+  # also says "Data residency endpoints are charged a 10% uplift") and the FedRAMP help article (gov.api.openai.com;
+  # help.openai.com/en/articles/20001070-chatgpt-enterprise-and-api-platform-for-fedramp).
+  # Neither page limits the uplift to some meters, so it scales every meter (price_multiplier). Release dates come from
+  # dated snapshots on the data residency guide or the model page; a model with no dated snapshot takes the uplift (the
+  # higher rate). Each entry copies its region-less entry's meters, service tiers and limits
+  # (tests/unit/test_openai_residency_catalog.py).
+  - id: openai/gpt-6-astra
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-13"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6", flex: "0.5" }
+    meters: { input_per_mtok: "10", cached_input_per_mtok: "1", cache_write_per_mtok: "12.5", output_per_mtok: "50" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000, max_image_tokens: 45000 }
+  - id: openai/gpt-6-luna
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-13"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "0.1", cached_input_per_mtok: "0.01", cache_write_per_mtok: "0.125", output_per_mtok: "0.5" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/text-embedding-3-small
+    mode: embedding
+    currency: USD
+    effective_from: "2026-11-13"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "0.02" }
+  - id: openai/gpt-6.2-astra
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "3" }
+    meters: { input_per_mtok: "8", cached_input_per_mtok: "0.4", cache_write_per_mtok: "10", output_per_mtok: "40" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.2-astra
+    mode: responses
+    currency: USD
+    effective_from: "2027-03-01"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6" }
+    meters: { input_per_mtok: "8", cached_input_per_mtok: "0.4", cache_write_per_mtok: "10", output_per_mtok: "40" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.2-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "3" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.2-sol
+    mode: responses
+    currency: USD
+    effective_from: "2027-03-01"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.1-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", ultrafast: "6", flex: "0.5" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6.1-terra
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1", cached_input_per_mtok: "0.05", cache_write_per_mtok: "1.25", output_per_mtok: "5" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.6-terra
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "12" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.6-luna
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", cache_write_per_mtok: "0.25", output_per_mtok: "1.2" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.5
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.5-2026-04-23 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2.5", priority: "2.5", flex: "0.5" }
+    meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.5-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.5-pro-2026-04-23 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { flex: "0.5" }
+    meters: { input_per_mtok: "30", output_per_mtok: "180" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.4
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.4-2026-03-05 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.52" }
+    meters: { input_per_mtok: "2.5", cached_input_per_mtok: "0.25", output_per_mtok: "15" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.4-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.4-pro-2026-03-05 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { flex: "0.5" }
+    meters: { input_per_mtok: "30", output_per_mtok: "180" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.4-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.4-mini-2026-03-17 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "0.75", cached_input_per_mtok: "0.075", output_per_mtok: "4.5" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.4-nano
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: gpt-5.4-nano-2026-03-17 was released on or after 2026-03-05; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { flex: "0.5" }
+    meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", output_per_mtok: "1.25" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2027-04-01"
+  - id: openai/gpt-5.2
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5.2-2025-12-11 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.2
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.2-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5.2-pro-2025-12-11 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "21", output_per_mtok: "168" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.2-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "21", output_per_mtok: "168" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.1
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5.1-2025-11-13 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2027-04-01"
+  - id: openai/gpt-5.1
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2027-04-01"
+  - id: openai/gpt-5
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5-2025-08-07 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5-mini-2025-08-07 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.8", priority: "1.8", flex: "0.5" }
+    meters: { input_per_mtok: "0.25", cached_input_per_mtok: "0.025", output_per_mtok: "2" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.8", priority: "1.8", flex: "0.5" }
+    meters: { input_per_mtok: "0.25", cached_input_per_mtok: "0.025", output_per_mtok: "2" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-nano
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5-nano-2025-08-07 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { flex: "0.5" }
+    meters: { input_per_mtok: "0.05", cached_input_per_mtok: "0.005", output_per_mtok: "0.4" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-nano
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { flex: "0.5" }
+    meters: { input_per_mtok: "0.05", cached_input_per_mtok: "0.005", output_per_mtok: "0.4" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-5-pro-2025-10-06 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "15", output_per_mtok: "120" }
+    limits: { max_output_tokens: 272000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-5-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "15", output_per_mtok: "120" }
+    limits: { max_output_tokens: 272000, context_window: 400000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/gpt-4.1
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-4.1-2025-04-14 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
+    limits: { max_output_tokens: 32768, context_window: 1047576 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4.1
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
+    limits: { max_output_tokens: 32768, context_window: 1047576 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4.1-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-4.1-mini-2025-04-14 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
+    meters: { input_per_mtok: "0.4", cached_input_per_mtok: "0.1", output_per_mtok: "1.6" }
+    limits: { max_output_tokens: 32768, context_window: 1047576 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4.1-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75" }
+    meters: { input_per_mtok: "0.4", cached_input_per_mtok: "0.1", output_per_mtok: "1.6" }
+    limits: { max_output_tokens: 32768, context_window: 1047576 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4o
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-4o-2024-11-20 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.7", priority: "1.7" }
+    meters: { input_per_mtok: "2.5", cached_input_per_mtok: "1.25", output_per_mtok: "10" }
+    limits: { max_output_tokens: 16384, context_window: 128000 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4o
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.7", priority: "1.7" }
+    meters: { input_per_mtok: "2.5", cached_input_per_mtok: "1.25", output_per_mtok: "10" }
+    limits: { max_output_tokens: 16384, context_window: 128000 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4o-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, gpt-4o-mini-2024-07-18 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.6667", priority: "1.6667" }
+    meters: { input_per_mtok: "0.15", cached_input_per_mtok: "0.075", output_per_mtok: "0.6" }
+    limits: { max_output_tokens: 16384, context_window: 128000 }
+    deprecation_date: "2027-01-14"
+  - id: openai/gpt-4o-mini
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.6667", priority: "1.6667" }
+    meters: { input_per_mtok: "0.15", cached_input_per_mtok: "0.075", output_per_mtok: "0.6" }
+    limits: { max_output_tokens: 16384, context_window: 128000 }
+    deprecation_date: "2027-01-14"
+  - id: openai/o3
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, o3-2025-04-16 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75", flex: "0.5" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
+    limits: { max_output_tokens: 100000, context_window: 200000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/o3
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "1.75", priority: "1.75", flex: "0.5" }
+    meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
+    limits: { max_output_tokens: 100000, context_window: 200000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/o3-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "Data residency hosts: no uplift, o3-pro-2025-06-10 was released before 2026-03-05."
+    regions: [ae, au, ca, eu, gb, in, jp, kr, sg, us]
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "20", output_per_mtok: "80" }
+    limits: { max_output_tokens: 100000, context_window: 200000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/o3-pro
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "FedRAMP host: 10% uplift (no release-date cut-off)."
+    regions: [gov]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "20", output_per_mtok: "80" }
+    limits: { max_output_tokens: 100000, context_window: 200000 }
+    deprecation_date: "2026-12-11"
+  - id: openai/chat-latest
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: {}
+    meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+  - id: openai/gpt-5.3-codex
+    mode: responses
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2" }
+    meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
+    limits: { max_output_tokens: 128000, context_window: 400000 }
+    deprecation_date: "2027-04-01"
+  - id: openai/text-embedding-3-large
+    mode: embedding
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "0.13" }
+  - id: openai/text-embedding-ada-002
+    mode: embedding
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "0.1" }
+  - id: openai/tts-1
+    mode: speech
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { per_1k_characters: "0.015" }
+    deprecation_date: "2027-01-06"
+  - id: openai/tts-1-hd
+    mode: speech
+    currency: USD
+    effective_from: "2026-11-26"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { per_1k_characters: "0.03" }
+    deprecation_date: "2027-01-06"
+  - id: openai/gpt-transcribe
+    mode: transcription
+    currency: USD
+    effective_from: "2026-11-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { audio_input_per_minute: "0.0045" }
+  - id: openai/whisper-1
+    mode: transcription
+    currency: USD
+    effective_from: "2026-11-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-02"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
     meters: { audio_input_per_minute: "0.006" }
     deprecation_date: "2027-02-26"
 
@@ -561,8 +1373,7 @@ models:
     meters: { audio_input_per_minute: "0.0187" }
     deprecation_date: "2028-02-01"
   # The transcript is billed per output token and no request field bounds it, so the hold takes
-  # limits.max_output_tokens (M-19): the 2000 OpenAI documents for gpt-4o-transcribe, not verified on
-  # Microsoft's models page.
+  # limits.max_output_tokens (M-19): ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01.
   - id: azure_openai/gpt-4o-transcribe
     mode: transcription
     currency: USD
@@ -579,8 +1390,7 @@ models:
     limits: { max_output_tokens: 2000 }
     deprecation_date: "2027-02-26"
   # The transcript is billed per output token and no request field bounds it, so the hold takes
-  # limits.max_output_tokens (M-19): the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on
-  # Microsoft's models page.
+  # limits.max_output_tokens (M-19): ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01.
   - id: azure_openai/gpt-4o-mini-transcribe
     mode: transcription
     currency: USD
@@ -594,7 +1404,7 @@ models:
       audio_input_per_mtok: "3.96"
       input_per_mtok: "1.65"
       output_per_mtok: "6.6"
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
 
   # >>> generated by scripts/azure_prices.py: do not edit by hand
@@ -602,11 +1412,12 @@ models:
   # deployment type and price: azure_openai/global.<model>, datazone.<model>, regional.<model>. Where Regions
   # differ, each price is scoped to its `regions` and there is no Region-less entry, so an unlisted Region is
   # refused. Standard pay-as-you-go meters only: cache write is the 30-minute price (12-hour needs
-  # prompt_cache_retention, refused); Batch, Priority, Flex, provisioned, fine-tuned, Realtime, image and audio chat
-  # meters are not imported. Long context: OpenAI's threshold (272K input; Microsoft's models page says Azure uses
-  # OpenAI's), multipliers from Azure's long-context meters. Limits: Microsoft Foundry models page (token-billed
-  # transcription: OpenAI's documented output limit, see each note); deprecation_date: the model retirement schedule
-  # (both read 2026-11-26).
+  # prompt_cache_retention, refused); Batch, Flex, provisioned, fine-tuned, Realtime, image and audio chat meters
+  # are not imported. Priority processing meters give service_tiers.priority: the largest ratio to the standard
+  # meter in any Region, rounded up (ADR-0053). Long context: OpenAI's threshold (272K input; Microsoft's models
+  # page says Azure uses OpenAI's), multipliers from Azure's long-context meters. Limits: Microsoft Foundry models
+  # page (token-billed transcription: the model's page in Microsoft's catalog, see each note); deprecation_date: the
+  # model retirement schedule (both read 2026-11-26).
   - id: azure_openai/global.gpt-6.2-astra
     mode: responses
     currency: USD
@@ -821,6 +1632,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -835,6 +1647,7 @@ models:
     note: "Azure Retail Prices API, Data Zone Standard: 8 of the 17 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.2", cached_input_per_mtok: "0.22", cache_write_per_mtok: "2.75", output_per_mtok: "11" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -850,6 +1663,7 @@ models:
     deployment_type: data_zone
     regions: [francecentral, germanywestcentral, italynorth, norwayeast, polandcentral, spaincentral, swedencentral,
               switzerlandnorth, westeurope]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.4", cached_input_per_mtok: "0.24", cache_write_per_mtok: "3", output_per_mtok: "12" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -905,6 +1719,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "12" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -921,6 +1736,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, norwayeast,
               polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus, westeurope,
               westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.2", cached_input_per_mtok: "0.22", cache_write_per_mtok: "2.75", output_per_mtok: "13.2" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -934,6 +1750,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", cache_write_per_mtok: "0.25", output_per_mtok: "1.2" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -950,6 +1767,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, norwayeast,
               polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus, westeurope,
               westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "0.22", cached_input_per_mtok: "0.022", cache_write_per_mtok: "0.275", output_per_mtok: "1.32" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -963,6 +1781,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
+    service_tiers: { priority: "2.5" }
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -978,6 +1797,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2.5" }
     meters: { input_per_mtok: "6", cached_input_per_mtok: "0.6", output_per_mtok: "36" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -994,6 +1814,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
               norwayeast, polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus,
               westeurope, westus, westus2, westus3]
+    service_tiers: { priority: "2.5" }
     meters: { input_per_mtok: "5.5", cached_input_per_mtok: "0.55", output_per_mtok: "33" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -1007,6 +1828,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.5", cached_input_per_mtok: "0.25", output_per_mtok: "15" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -1022,6 +1844,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "3", cached_input_per_mtok: "0.3", output_per_mtok: "18" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -1038,6 +1861,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
               norwayeast, polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus,
               westeurope, westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.75", cached_input_per_mtok: "0.275", output_per_mtok: "16.5" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
@@ -1077,6 +1901,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "0.75", cached_input_per_mtok: "0.075", output_per_mtok: "4.5" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-09-21"
@@ -1091,6 +1916,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "0.9", cached_input_per_mtok: "0.09", output_per_mtok: "5.4" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-09-21"
@@ -1106,6 +1932,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
               norwayeast, polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus,
               westeurope, westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "0.825", cached_input_per_mtok: "0.0825", output_per_mtok: "4.95" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-09-21"
@@ -1159,6 +1986,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-08-24"
@@ -1173,6 +2001,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.1", cached_input_per_mtok: "0.21", output_per_mtok: "16.8" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-08-24"
@@ -1187,6 +2016,7 @@ models:
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope,
               polandcentral, southcentralus, spaincentral, swedencentral, westeurope, westus, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.925", cached_input_per_mtok: "0.1925", output_per_mtok: "15.4" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-08-24"
@@ -1199,6 +2029,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-06-08"
@@ -1213,6 +2044,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "2.1", cached_input_per_mtok: "0.21", output_per_mtok: "16.8" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-06-08"
@@ -1227,6 +2059,7 @@ models:
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, polandcentral,
               southcentralus, spaincentral, swedencentral, westcentralus, westeurope, westus, westus2, westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.925", cached_input_per_mtok: "0.1925", output_per_mtok: "15.4" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-06-08"
@@ -1263,6 +2096,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1277,6 +2111,7 @@ models:
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
               southindia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.5", cached_input_per_mtok: "0.15", output_per_mtok: "12" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1292,6 +2127,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope, norwayeast,
               polandcentral, southcentralus, spaincentral, swedencentral, westcentralus, westeurope, westus, westus2,
               westus3]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.375", cached_input_per_mtok: "0.1375", output_per_mtok: "11" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1305,6 +2141,7 @@ models:
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.71875", cached_input_per_mtok: "0.171875", output_per_mtok: "13.75" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1389,6 +2226,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-02-09"
@@ -1401,6 +2239,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
+    service_tiers: { priority: "2" }
     meters: { input_per_mtok: "1.375", cached_input_per_mtok: "0.1375", output_per_mtok: "11" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-02-09"
@@ -1413,6 +2252,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
+    service_tiers: { priority: "1.8" }
     meters: { input_per_mtok: "0.25", cached_input_per_mtok: "0.025", output_per_mtok: "2" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1425,6 +2265,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
+    service_tiers: { priority: "1.8" }
     meters: { input_per_mtok: "0.275", cached_input_per_mtok: "0.0275", output_per_mtok: "2.2" }
     limits: { max_output_tokens: 128000, context_window: 400000 }
     deprecation_date: "2027-07-13"
@@ -1583,6 +2424,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
+    service_tiers: { priority: "1.75" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.5", output_per_mtok: "8" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-04-14"
@@ -1595,6 +2437,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
+    service_tiers: { priority: "1.751" }
     meters: { input_per_mtok: "2.2", cached_input_per_mtok: "0.55", output_per_mtok: "8.8" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-04-14"
@@ -1659,6 +2502,7 @@ models:
     checked_on: "2026-12-02"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
+    service_tiers: { priority: "1.75" }
     meters: { input_per_mtok: "0.4", cached_input_per_mtok: "0.1", output_per_mtok: "1.6" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-04-14"
@@ -1674,6 +2518,7 @@ models:
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
               norwayeast, polandcentral, southcentralus, spaincentral, swedencentral, westcentralus, westeurope,
               westus, westus2, westus3]
+    service_tiers: { priority: "1.7546" }
     meters: { input_per_mtok: "0.44", cached_input_per_mtok: "0.11", output_per_mtok: "1.76" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-04-14"
@@ -1687,6 +2532,7 @@ models:
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 20 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
+    service_tiers: { priority: "1.7546" }
     meters: { input_per_mtok: "0.55", cached_input_per_mtok: "0.138", output_per_mtok: "2.2" }
     limits: { max_output_tokens: 32768, context_window: 1047576 }
     deprecation_date: "2027-04-14"
@@ -2397,7 +3243,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Global Standard: the same price in all 24 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Global Standard: the same price in all 24 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "2.5", output_per_mtok: "10", audio_input_per_mtok: "6" }
     limits: { max_output_tokens: 2000 }
@@ -2409,7 +3255,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "2.75", output_per_mtok: "11", audio_input_per_mtok: "6.6" }
     limits: { max_output_tokens: 2000 }
@@ -2421,7 +3267,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westus, westus3]
     meters: { input_per_mtok: "2.75", output_per_mtok: "11", audio_input_per_mtok: "6.6" }
@@ -2434,7 +3280,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [northeurope]
     meters: { input_per_mtok: "3.3", output_per_mtok: "13.2", audio_input_per_mtok: "7.92" }
@@ -2447,7 +3293,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [swedencentral]
     meters: { input_per_mtok: "3.025", output_per_mtok: "12.1", audio_input_per_mtok: "7.26" }
@@ -2460,10 +3306,10 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "1.25", output_per_mtok: "5", audio_input_per_mtok: "3" }
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
   - id: azure_openai/datazone.gpt-4o-mini-transcribe
     mode: transcription
@@ -2472,10 +3318,10 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.375", output_per_mtok: "5.5", audio_input_per_mtok: "3.3" }
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
   - id: azure_openai/regional.gpt-4o-mini-transcribe
     mode: transcription
@@ -2484,11 +3330,11 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westus, westus3]
     meters: { input_per_mtok: "1.375", output_per_mtok: "5.5", audio_input_per_mtok: "3.3" }
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
   - id: azure_openai/regional.gpt-4o-mini-transcribe
     mode: transcription
@@ -2497,11 +3343,11 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [northeurope]
     meters: { input_per_mtok: "1.65", output_per_mtok: "6.6", audio_input_per_mtok: "3.96" }
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
   - id: azure_openai/regional.gpt-4o-mini-transcribe
     mode: transcription
@@ -2510,11 +3356,11 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: the 2000 OpenAI documents for gpt-4o-mini-transcribe, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [swedencentral]
     meters: { input_per_mtok: "1.513", output_per_mtok: "6.05", audio_input_per_mtok: "3.63" }
-    limits: { max_output_tokens: 2000 }
+    limits: { max_output_tokens: 4096 }
     deprecation_date: "2027-06-15"
   - id: azure_openai/global.gpt-4o-transcribe-diarize
     mode: transcription
@@ -2523,7 +3369,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe-diarize, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "2.5", output_per_mtok: "10", audio_input_per_mtok: "6" }
     limits: { max_output_tokens: 2000 }
@@ -2535,7 +3381,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe-diarize, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "2.75", output_per_mtok: "11", audio_input_per_mtok: "6.6" }
     limits: { max_output_tokens: 2000 }
@@ -2547,7 +3393,7 @@ models:
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
     checked_on: "2026-12-02"
-    note: "Azure Retail Prices API, Regional Standard: the same price in all 1 Regions. max_output_tokens: the 2000 OpenAI documents for gpt-4o-transcribe-diarize, not verified on Microsoft's models page."
+    note: "Azure Retail Prices API, Regional Standard: the same price in all 1 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: regional
     meters: { input_per_mtok: "3.3", output_per_mtok: "13.2", audio_input_per_mtok: "7.92" }
     limits: { max_output_tokens: 2000 }

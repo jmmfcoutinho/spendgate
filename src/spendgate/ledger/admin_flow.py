@@ -6,20 +6,31 @@ re-normalise `excess` so the invariant `S + H <= eff + ovr + exc` holds when the
 
 from dataclasses import replace
 
-from spendgate.core.budgets import Budget, Period, ScopeKind, effective_cap, period_start
-from spendgate.core.policy import KillSwitch
-from spendgate.ledger import sql
+from spendgate.core.budgets import (
+    Budget,
+    Grant,
+    Period,
+    ScopeKind,
+    effective_cap,
+    fits_int64,
+    period_start,
+)
+from spendgate.core.money import MAX_AMOUNT
+from spendgate.core.policy import KillSwitch, KillTarget
+from spendgate.ledger import sql, sql_keys, sql_stops
+from spendgate.ledger.booking import repair_periods
 from spendgate.ledger.common import (
     Ctx,
     audit,
     i,
     lock_budget,
-    normalise_budgets,
+    nano,
     oi,
     read_budget,
     renormalise_all_periods,
     s,
 )
+from spendgate.ledger.key_types import KeyKind
 from spendgate.ledger.port import (
     BudgetTotals,
     ConflictError,
@@ -28,6 +39,7 @@ from spendgate.ledger.port import (
     ScopeRow,
 )
 from spendgate.ledger.sql import Flow, Row, q
+from spendgate.ledger.stops import fence_out_holds, stoppable_scope
 
 _RANK = {k: n for n, k in enumerate(ScopeKind)}
 
@@ -55,6 +67,7 @@ def create_scope_flow(  # noqa: PLR0913 - mirrors the admin ScopeCreate body
         if _RANK[ScopeKind(s(rows[0], "kind"))] >= _RANK[kind]:
             raise ValueError("a scope must sit below its parent (org > project > service > user)")
         parent_path = s(rows[0], "path") + "/"
+    now = ctx.at(now)
     scope_id = ctx.new_id()
     path = f"{parent_path}{kind.value}:{name}"
     if (yield q(sql.SCOPE_BY_PATH, path=path)):
@@ -89,6 +102,7 @@ def update_scope_flow(
     rows = yield q(sql.SCOPE_GET, id=scope_id)
     if not rows:
         raise NotFoundError(f"scope {scope_id} does not exist")
+    now = ctx.at(now)
     yield q(sql.SCOPE_SET_NAME, id=scope_id, display_name=display_name)
     before = scope_row(rows[0])
     yield from audit(
@@ -109,6 +123,7 @@ def _budget_json(b: Budget) -> dict[str, int | str | None]:
         "period": b.period.value,
         "cap_nano": b.cap_nano,
         "soft_pct": b.soft_pct,
+        "model_filter": b.model_filter,
         "strict_overrun": int(b.strict_overrun),
     }
 
@@ -140,6 +155,7 @@ def create_budget_flow(  # noqa: PLR0913 - mirrors the admin BudgetCreate body
         raise NotFoundError(f"scope {scope_id} does not exist")
     if budget_id is not None and (yield q(sql.BUDGET_NOTE, id=budget_id)):
         raise ConflictError(f"budget {budget_id} already exists")
+    now = ctx.at(now)
     yield q(
         sql.BUDGET_INSERT,
         id=budget.id,
@@ -169,10 +185,17 @@ def update_budget_flow(  # noqa: PLR0913
     strict_overrun: bool | None,
     note: str | None = None,
 ) -> Flow[Budget]:
-    """Change the cap (even below spent: `excess` records it) and re-normalise (scenarios 7, 16)."""
+    """Change the cap (even below spent: `excess` records it) and re-normalise (scenarios 7, 16).
+
+    Any change also repairs period rows an earlier release damaged (M-22). A cap that would take
+    the effective cap past int64 is refused; lowering one that already does is not (M-21).
+    """
     before = yield from must_lock(budget_id)
-    if cap_nano is not None and cap_nano < 0:
-        raise ValueError("cap_nano must not be negative")
+    now = ctx.at(now)
+    if cap_nano is not None:
+        wanted = replace(before, cap_nano=cap_nano)  # validates the cap
+        if cap_nano > before.cap_nano:
+            _must_fit(wanted, now)
     yield q(
         sql.BUDGET_UPDATE,
         id=budget_id,
@@ -183,6 +206,7 @@ def update_budget_flow(  # noqa: PLR0913
     if note is not None:
         yield q(sql.BUDGET_SET_NOTE, id=budget_id, note=note)
     after = yield from must_lock(budget_id)
+    yield from repair_periods(ctx, after, actor, now)
     yield from renormalise_all_periods(after, now)
     yield from audit(
         ctx,
@@ -194,6 +218,13 @@ def update_budget_flow(  # noqa: PLR0913
         _budget_json(after),
     )
     return after
+
+
+def _must_fit(budget: Budget, now: int) -> None:
+    if not fits_int64(budget, now):
+        raise ValueError(
+            f"the cap plus the grants active at any one time must be at most {MAX_AMOUNT}"
+        )
 
 
 def must_lock(budget_id: str) -> Flow[Budget]:
@@ -214,7 +245,10 @@ def create_grant_flow(  # noqa: PLR0913
     reason: str,
     now: int,
 ) -> Flow[str]:
-    yield from must_lock(budget_id)
+    before = yield from must_lock(budget_id)
+    now = ctx.at(now)
+    grant = Grant(amount_nano, valid_from, valid_until)  # validates the amount and the window
+    _must_fit(replace(before, grants=(*before.grants, grant)), now)
     grant_id = ctx.new_id()
     yield q(
         sql.GRANT_INSERT,
@@ -243,6 +277,7 @@ def create_grant_flow(  # noqa: PLR0913
 
 def ack_overrun_flow(ctx: Ctx, budget_id: str, actor: str, reason: str, now: int) -> Flow[None]:
     budget = yield from must_lock(budget_id)
+    now = ctx.at(now)
     yield q(sql.BUDGET_ACK, id=budget_id)
     yield from audit(
         ctx,
@@ -258,35 +293,61 @@ def ack_overrun_flow(ctx: Ctx, budget_id: str, actor: str, reason: str, now: int
 def engage_kill_switch_flow(
     ctx: Ctx, switch: KillSwitch, actor: str, reason: str, now: int
 ) -> Flow[str]:
+    """A switch that could stop nothing is refused, not recorded: whoever engages it reads "engaged"
+    (ADR-0040, ADR-0045). Models and providers are config names; the admin API checks those."""
+    if switch.target_kind is KillTarget.KEY:
+        yield from _a_virtual_key(switch.target_ref)
+    if switch.target_kind is KillTarget.SCOPE:
+        yield from stoppable_scope(switch.target_ref)
+    now = ctx.at(now)
     switch_id = ctx.new_id()
     kind, ref = switch.target_kind.value, switch.target_ref
-    yield q(sql.KILL_INSERT, id=switch_id, kind=kind, ref=ref, reason=reason, actor=actor, now=now)
     yield from audit(
         ctx, now, actor, "kill.set", ("kill_switch", switch_id), None, {"kind": kind, "ref": ref}
+    )
+    yield from fence_out_holds(
+        sql_stops.KILL_INSERT, id=switch_id, kind=kind, ref=ref, reason=reason, actor=actor, now=now
     )
     return switch_id
 
 
+def _a_virtual_key(key_id: str) -> Flow[None]:
+    """Not an unknown key, and not an admin key: a switch stops calls, and an admin key makes none,
+    so accepting it would tell an operator in an incident that the key is stopped (ADR-0040).
+    Applying it instead would let any `budgets:write` key, a leaked one too, lock the operator's own
+    key out of the API that lifts it. A key's kind never changes, so there is nothing to race."""
+    rows = yield q(sql_keys.KEY_GET, id=key_id)
+    if not rows:
+        raise NotFoundError(f"key {key_id} does not exist")
+    if s(rows[0], "kind") == KeyKind.ADMIN.value:
+        raise ValueError(
+            "a kill switch does not stop an admin key: revoke it on the gateway's host with "
+            "`spendgate admin-keys revoke KEY_ID --local`"
+        )
+
+
 def lift_kill_switch_flow(ctx: Ctx, switch_id: str, actor: str, now: int) -> Flow[None]:
-    if not (yield q(sql.KILL_GET, id=switch_id)):
+    if not (yield q(sql_stops.KILL_GET, id=switch_id)):
         raise NotFoundError(f"kill switch {switch_id} does not exist")
-    yield q(sql.KILL_LIFT, id=switch_id, now=now)
+    now = ctx.at(now)
     yield from audit(ctx, now, actor, "kill.lift", ("kill_switch", switch_id), None, None)
+    yield from fence_out_holds(sql_stops.KILL_LIFT, id=switch_id, now=now)
 
 
 def disable_scope_flow(ctx: Ctx, scope_id: str, actor: str, now: int) -> Flow[None]:
     """A disabled scope refuses every hold whose chain contains it (ADR-0003)."""
-    if not (yield q(sql.SCOPE_GET, id=scope_id)):
-        raise NotFoundError(f"scope {scope_id} does not exist")
-    yield q(sql.SCOPE_DISABLE, id=scope_id, now=now)
+    yield from stoppable_scope(scope_id)
+    now = ctx.at(now)
     yield from audit(
         ctx, now, actor, "scope.disable", ("scope", scope_id), None, {"disabled_at": now}
     )
+    yield from fence_out_holds(sql.SCOPE_DISABLE, id=scope_id, now=now)
 
 
 def delete_budget_flow(ctx: Ctx, budget_id: str, actor: str, now: int) -> Flow[None]:
     """Soft delete: the budget stops applying; history and in-flight holds stay settleable."""
     yield from must_lock(budget_id)
+    now = ctx.at(now)
     yield q(sql.BUDGET_DISABLE, id=budget_id, now=now)
     yield from audit(
         ctx, now, actor, "budget.delete", ("budget", budget_id), None, {"disabled_at": now}
@@ -303,15 +364,12 @@ def currency_flow(currency: str) -> Flow[None]:
 
 def add_key_record_flow(key_id: str, scope_id: str, now: int) -> Flow[None]:
     """Idempotent: a key id that exists (made by a racing process) is left as it is."""
-    if (yield q(sql.KEY_GET, id=key_id)):
+    if (yield q(sql_keys.KEY_GET, id=key_id)):
         return
+    scope = yield q(sql.SCOPE_GET, id=scope_id)
+    if scope and scope[0]["kind"] == ScopeKind.SESSION.value:
+        raise ValueError("a key cannot be on a session scope; use the scope the session is under")
     yield q(sql.KEY_INSERT, id=key_id, scope_id=scope_id, now=now)
-
-
-def grant_expiry_flow(now: int) -> Flow[list[str]]:
-    """Sweeper pass: record `excess` where a grant expired since the last touch."""
-    rows = yield q(sql.GRANT_EXPIRED, now=now)
-    return (yield from normalise_budgets([s(r, "budget_id") for r in rows], now))
 
 
 # --- reads -----------------------------------------------------------------------------------
@@ -321,10 +379,14 @@ def budget_totals_flow(budget: Budget, now: int) -> Flow[BudgetTotals]:
     """One budget's current period row (zeros when nothing was spent) with its effective cap."""
     start = period_start(budget.period, now)
     found = yield q(sql.PERIOD_GET, budget_id=budget.id, period_start=start)
-    p = found[0] if found else {}
+    return totals_of(budget, now, found[0] if found else {})
+
+
+def totals_of(budget: Budget, now: int, p: Row) -> BudgetTotals:
+    """`p` is the budget's row for the current period, empty when it has none."""
     return BudgetTotals(
         budget.id,
-        start,
+        period_start(budget.period, now),
         effective_cap(budget, now),
         _n(p, "spent_nano"),
         _n(p, "held_nano"),
@@ -346,7 +408,7 @@ def totals_flow(scope_id: str, now: int) -> Flow[tuple[BudgetTotals, ...]]:
 
 
 def _n(row: Row, key: str) -> int:
-    return i(row, key) if row else 0
+    return nano(row, key) if row else 0
 
 
 def scope_row(r: Row) -> ScopeRow:

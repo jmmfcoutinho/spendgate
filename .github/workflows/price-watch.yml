@@ -51,25 +51,42 @@ jobs:
       - run: uv sync --frozen --all-extras
       - name: Download the AWS Price List
         run: |
+          # What follows prints text from a price source, and the log must not obey it: from
+          # here on a line that looks like a workflow command is only text. The token has its own
+          # line so that a failure to make one stops the step (it would not inside `echo`).
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
           mkdir -p "$RUNNER_TEMP/snapshot"
           uv run --no-sync python scripts/bedrock_prices.py --download "$RUNNER_TEMP/snapshot/aws"
       - name: Download the Azure Retail Prices
-        run: uv run --no-sync python scripts/azure_prices.py --download "$RUNNER_TEMP/snapshot/azure.json"
+        run: |
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          uv run --no-sync python scripts/azure_prices.py --download "$RUNNER_TEMP/snapshot/azure.json"
       - name: Download the Google Cloud Pricing API SKUs
         # The only step that sees the key; this workflow never runs on pull requests.
         env:
           GOOGLE_PRICING_API_KEY: ${{ secrets.GOOGLE_PRICING_API_KEY }}
-        run: uv run --no-sync python scripts/vertex_prices.py --download "$RUNNER_TEMP/snapshot/vertex"
+        run: |
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
+          uv run --no-sync python scripts/vertex_prices.py --download "$RUNNER_TEMP/snapshot/vertex"
       - name: Resolve the latest LiteLLM commit
         id: litellm
         run: |
-          sha="$(git ls-remote https://github.com/BerriAI/litellm refs/heads/main | cut -f1)"
+          for wait in 2 4 8 0; do # one passing error must not fail the run
+            sha="$(git ls-remote https://github.com/BerriAI/litellm refs/heads/main | cut -f1)"
+            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then break; fi
+            sleep "$wait"
+          done
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || { echo "could not resolve the LiteLLM commit" >&2; exit 1; }
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - name: Regenerate the generated blocks (exit 2 on any importer failure)
         env:
           LITELLM_SHA: ${{ steps.litellm.outputs.sha }}
         run: |
+          token="$(openssl rand -hex 16)"
+          echo "::stop-commands::$token"
           uv run --no-sync python scripts/price_watch.py --from-dir "$RUNNER_TEMP/snapshot" \
             --out "$RUNNER_TEMP/proposal" --litellm-commit "$LITELLM_SHA"
           cat "$RUNNER_TEMP/proposal/body.md" >> "$GITHUB_STEP_SUMMARY"

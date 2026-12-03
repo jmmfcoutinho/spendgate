@@ -76,7 +76,7 @@ async def test_t_adm_06_keys_write_alone_cannot_set_or_raise_session_budgets(
 
 @async_test
 async def test_m17_keys_write_on_a_budgetless_org_gets_no_spend_room(tmp_path: Path) -> None:
-    """The SG-PT-01 path: a new org with no budget, a key whose sessions carry a budget."""
+    """A new org with no budget, a key whose sessions carry a budget."""
     async with open_admin(tmp_path) as a:
         keys = await a.admin_key(KEYS)
         org = await a.ok("POST", f"{BASE}/scopes", 201, key=keys, json={"path": "org:evil"})

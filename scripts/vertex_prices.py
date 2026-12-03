@@ -295,16 +295,16 @@ def per_mtok(price: Mapping[str, Any]) -> Decimal:
     rate = price.get("rate") or {}
     tiers, unit = rate.get("tiers") or [], rate.get("unitInfo") or {}
     if price.get("currencyCode") != "USD" or unit.get("unit") != "count" or len(tiers) != 1:
-        raise InputError(f"{price.get('name')}: not one USD tier per token count")
+        raise InputError(f"{price.get('name')!r}: not one USD tier per token count")
     if Decimal(tiers[0].get("startAmount", {}).get("value", "0")) != 0:
-        raise InputError(f"{price.get('name')}: the tier does not start at 0")
+        raise InputError(f"{price.get('name')!r}: the tier does not start at 0")
     quantity = Decimal(unit.get("unitQuantity", {}).get("value", "0"))
     listed = money(tiers[0].get("listPrice") or {})
     if quantity <= 0 or listed <= 0:
-        raise InputError(f"{price.get('name')}: zero price or quantity")
+        raise InputError(f"{price.get('name')!r}: zero price or quantity")
     value = listed * MTOK / quantity
     if value * quantity != listed * MTOK:
-        raise InputError(f"{price.get('name')}: inexact price per million tokens")
+        raise InputError(f"{price.get('name')!r}: inexact price per million tokens")
     return value
 
 
@@ -313,18 +313,18 @@ def v1_per_token(sku: Mapping[str, Any]) -> Decimal:
     info = sku["pricingInfo"][-1]
     expr = info["pricingExpression"]
     if expr.get("usageUnit") != "count" or expr.get("baseUnitConversionFactor", 1) != 1:
-        raise InputError(f"SKU {sku['skuId']}: not priced per token count")
+        raise InputError(f"SKU {sku['skuId']!r}: not priced per token count")
     if len(expr["tieredRates"]) != 1 or Decimal(info.get("currencyConversionRate", 1)) != 1:
-        raise InputError(f"SKU {sku['skuId']}: not one USD tier")
+        raise InputError(f"SKU {sku['skuId']!r}: not one USD tier")
     return money(expr["tieredRates"][0]["unitPrice"])
 
 
 def exact_price(sku: Mapping[str, Any], prices: Mapping[str, Any]) -> Decimal:
     if sku["skuId"] not in prices:
-        raise InputError(f"SKU {sku['skuId']} has no downloaded price: download again")
+        raise InputError(f"SKU {sku['skuId']!r} has no downloaded price: download again")
     value = per_mtok(prices[sku["skuId"]])
     if abs(value / MTOK - v1_per_token(sku)) >= NANO:
-        raise InputError(f"SKU {sku['skuId']}: the v1 and v1beta prices disagree")
+        raise InputError(f"SKU {sku['skuId']!r}: the v1 and v1beta prices disagree")
     return value
 
 
@@ -702,7 +702,7 @@ def crosscheck(data: Source, catalog: Mapping[str, Any], day: str) -> tuple[list
 # --- download -----------------------------------------------------------------------------------
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
+class _NoRedirect(price_download.Redirects):
     def redirect_request(self, *args: object, **kwargs: object) -> None:
         return None  # a keyed request never follows a redirect: the key stays with Google
 
@@ -724,7 +724,7 @@ def fetch(url: str, key: str | None, sleep: Callable[[float], None] = time.sleep
     headers = {"User-Agent": "spendgate-price-importer", "Accept": "application/json"}
     if not url.startswith("https://"):
         raise InputError("only https URLs are fetched")
-    opener = urllib.request.build_opener(_NoRedirect) if key else urllib.request.build_opener()
+    opener = urllib.request.build_opener(_NoRedirect if key else price_download.SameHost)
     request = urllib.request.Request(  # noqa: S310 - https only, checked above
         url, headers=headers | ({"X-Goog-Api-Key": key} if key else {})
     )

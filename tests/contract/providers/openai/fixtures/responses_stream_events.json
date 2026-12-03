@@ -3,7 +3,8 @@
     "type": "response.created",
     "response": {
       "id": "resp_fixture",
-      "status": "in_progress"
+      "status": "in_progress",
+      "service_tier": "auto"
     }
   },
   {
@@ -25,7 +26,8 @@
           "reasoning_tokens": 100
         },
         "total_tokens": 1700
-      }
+      },
+      "service_tier": "default"
     }
   }
 ]

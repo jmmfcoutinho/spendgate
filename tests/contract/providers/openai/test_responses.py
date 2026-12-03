@@ -13,7 +13,7 @@ import yaml
 from spendgate.core.catalog import Catalog, parse
 from spendgate.core.cost import Usage, actual_cost
 from spendgate.core.errors import ErrorCode
-from spendgate.core.outcomes import Outcome
+from spendgate.core.outcomes import Least, Outcome
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.openai import OpenAIProvider
 from spendgate.providers.port import (
@@ -67,7 +67,11 @@ def cost(catalog: Catalog, model: str, usage: Usage) -> Decimal:
 
 
 CHAT_USAGE = Usage(
-    input_tokens=1200, output_tokens=500, cached_input_tokens=200, reasoning_tokens=100
+    input_tokens=1200,
+    output_tokens=500,
+    cached_input_tokens=200,
+    reasoning_tokens=100,
+    service_tier="default",  # the tier the answer names (M-46)
 )
 
 
@@ -78,7 +82,11 @@ def test_chat_usage_maps_input_output_cached_and_reasoning(provider: OpenAIProvi
 def test_chat_audio_tokens_move_to_the_audio_counters(provider: OpenAIProvider) -> None:
     usage = provider.usage(REQ, answer("chat_completion_audio.json"))
     assert usage == Usage(
-        input_tokens=200, output_tokens=50, audio_input_tokens=100, audio_output_tokens=30
+        input_tokens=200,
+        output_tokens=50,
+        audio_input_tokens=100,
+        audio_output_tokens=30,
+        service_tier="default",
     )
 
 
@@ -267,7 +275,8 @@ async def test_every_endpoint_works_against_the_fake_and_usage_is_read(
     assert response.status_code == 200
     assert fake.requests[0].headers["authorization"] == f"Bearer {SECRET}"
     if streams:
-        assert collect(parsed, provider, endpoint) == Usage(input_tokens=11, output_tokens=7)
+        tiered = Usage(input_tokens=11, output_tokens=7, service_tier="default")
+        assert collect(parsed, provider, endpoint) == tiered
         return
     usage = provider.usage(request, UpstreamResponse(200, {}, response.content))
     if endpoint == shapes.TRANSCRIPTIONS:
@@ -275,7 +284,7 @@ async def test_every_endpoint_works_against_the_fake_and_usage_is_read(
     elif endpoint == shapes.EMBEDDINGS:
         assert usage == Usage(input_tokens=11)
     else:
-        assert usage == Usage(input_tokens=11, output_tokens=7)
+        assert usage == Usage(input_tokens=11, output_tokens=7, service_tier="default")
 
 
 async def test_speech_against_the_fake_returns_audio_billed_by_characters(
@@ -406,21 +415,35 @@ def test_m13_only_end_of_stream_usage_is_final(provider: OpenAIProvider) -> None
     for kind in ("response.completed", "response.incomplete", "response.failed"):
         final = {"type": kind, "response": {"usage": partial}}
         assert collect([SseEvent(kind, json.dumps(final))], provider, shapes.RESPONSES) == Usage(
-            1, 1
+            1,
+            1,
+            service_tier="",  # no tier named: unknown (M-46)
         )
     usage_only = {"choices": [], "usage": running}
-    assert collect([SseEvent(None, json.dumps(usage_only))], provider) == Usage(1, 1)
+    assert collect([SseEvent(None, json.dumps(usage_only))], provider) == Usage(
+        1, 1, service_tier=""
+    )
 
 
 def test_m13_content_after_the_final_usage_makes_it_untrusted(provider: OpenAIProvider) -> None:
-    """Odd order (more answer after the usage-only chunk or a terminal event) is not trusted."""
+    """Odd order (more answer after the usage-only chunk or a terminal event) is not trusted: the
+    usage counts only above the hold (M-39)."""
+
+    def least(items: list[SseEvent], endpoint: str = shapes.CHAT) -> Least:
+        relay = provider.relay(CleanRequest(endpoint, "m", {}, stream=True))
+        for event in items:
+            relay.feed(serialise(event))
+        return relay.least()
+
     running = {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
     usage_only = SseEvent(None, json.dumps({"choices": [], "usage": running}))
     content = SseEvent(None, json.dumps({"choices": [{"index": 0, "delta": {"content": "x"}}]}))
-    assert collect([usage_only, content], provider) is None
-    assert collect([usage_only, SseEvent(None, "[DONE]")], provider) == Usage(1, 1)
+    assert least([usage_only, content]) is Least.HOLD
+    assert least([usage_only, SseEvent(None, "[DONE]")]) is Least.NOTHING
+    assert collect([usage_only, SseEvent(None, "[DONE]")], provider) == Usage(1, 1, service_tier="")
     usage = {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2}
     done = SseEvent(None, json.dumps({"type": "response.completed", "response": {"usage": usage}}))
     delta = SseEvent(None, json.dumps({"type": "response.output_text.delta", "delta": "x"}))
-    assert collect([done], provider, shapes.RESPONSES) == Usage(1, 1)
-    assert collect([done, delta], provider, shapes.RESPONSES) is None
+    assert collect([done], provider, shapes.RESPONSES) == Usage(1, 1, service_tier="")
+    assert least([done], shapes.RESPONSES) is Least.NOTHING
+    assert least([done, delta], shapes.RESPONSES) is Least.HOLD

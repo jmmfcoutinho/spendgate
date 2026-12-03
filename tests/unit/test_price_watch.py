@@ -20,10 +20,20 @@ CATALOG = """\
 catalog_version: 1
 models:
   - id: bedrock/model-a
+    mode: messages
+    currency: USD
+    source_url: https://example.com/
+    verified: false
+    limits: {max_output_tokens: 1000}
     effective_from: "2026-11-01"
     meters: {input_per_mtok: "1", output_per_mtok: "2"}
     checked_on: "2026-11-01"
   - id: azure_openai/global.model-b
+    mode: chat
+    currency: USD
+    source_url: https://example.com/
+    verified: false
+    limits: {max_output_tokens: 1000}
     effective_from: "2026-11-01"
     meters: {input_per_mtok: "3", output_per_mtok: "4"}
     checked_on: "2026-11-01"

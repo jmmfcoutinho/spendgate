@@ -333,7 +333,9 @@ def valid_usage(usage: Usage | None) -> None:
     assert isinstance(usage, Usage)
     for name in usage.__dataclass_fields__:
         value = getattr(usage, name)
-        if isinstance(value, Decimal):
+        if name == "service_tier":  # a name the answer gave, priced by the catalog (M-46)
+            assert value is None or isinstance(value, str), value
+        elif isinstance(value, Decimal):
             assert value.is_finite() and 0 <= value <= INT64_MAX, (name, value)
         else:
             assert isinstance(value, int) and not isinstance(value, bool)

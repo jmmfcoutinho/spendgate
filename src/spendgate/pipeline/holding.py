@@ -1,32 +1,27 @@
 """Step 7 in motion: the admission transaction, bounded, shielded, timed and traced.
 
 `Holder.hold` waits at most `hold_seconds` for the ledger's hold, then refuses with
-`ledger_unavailable` and nothing is sent (ADR-0012). The transaction runs in its own task, so
-neither a client cancel nor the deadline can strand a committed hold: whatever commits after the
-caller stopped waiting is released at 0, as nothing was sent.
+`ledger_unavailable` and nothing is sent (ADR-0012). The transaction runs in its own task, and so
+does giving it back, so neither a client cancel nor the deadline can strand a committed hold or a
+limit slot: whatever commits after the caller stopped waiting is released at 0, as nothing was sent.
 """
 
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
-from spendgate.core.errors import ErrorCode, Refusal
+from spendgate.core.errors import Refusal
 from spendgate.ledger.port import ConflictError, Held, HoldRequest, MoneyLedger, Refused
 from spendgate.pipeline import answers, tracing
+from spendgate.pipeline.answers import LEDGER_DOWN
 from spendgate.pipeline.closing import Call, Closer
 from spendgate.pipeline.model import Clock, Observer, report_ledger
 from spendgate.pipeline.settle import Book
 
-_LEDGER_RETRY_SECONDS = 5
 # How long a call waits for its hold. Above the Postgres lock and statement timeouts (2 s, 5 s),
 # so those usually answer first; this catches the rest (pool wait, slow server, SQLite busy).
 HOLD_SECONDS = 10.0
-LEDGER_DOWN = Refusal(
-    ErrorCode.LEDGER_UNAVAILABLE,
-    "The ledger is unavailable; try again.",
-    retry_after_seconds=_LEDGER_RETRY_SECONDS,
-)
-type Spawn = Callable[[Awaitable[None]], object]
+type Spawn = Callable[[Awaitable[None]], "asyncio.Future[None]"]
 
 
 class Holder:
@@ -74,15 +69,17 @@ class Holder:
                 # Too slow: refuse now. The task runs on, bounded by the ledger's own timeouts,
                 # and whatever it commits is released at 0; the caller frees the limits.
                 self._spawn(self._give_back(task, replace(call, admit=None), book))
-            else:  # the transaction may have committed: end it free, never swept at full
-                await self._closer.release_unsent(call.id, book)
+            else:
+                # The transaction may have committed: end it free, never swept at full. In its own
+                # task: a cancel of this wait then strands neither the hold nor the limits (M-35).
+                await asyncio.shield(self._spawn(self._give_back(task, call, book)))
             return LEDGER_DOWN
         return result.refusal if isinstance(result, Refused) else result
 
     async def _give_back(
         self, task: "asyncio.Future[Held | Refused]", call: Call, book: Book
     ) -> None:
-        """A cancel or the deadline cut the hold short: if it may commit, release it (unsent)."""
+        """The hold failed or was cut short: if it may commit, release it (unsent). Idempotent."""
         try:
             result = await task
         except Exception:

@@ -17,11 +17,12 @@ Each failure is recorded under a stable `AttemptError` code, never the class nam
 between httpx releases, and `calls.error_code` is a documented list (data-model.md).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import httpx
 
 from spendgate.core.failures import AttemptError
+from spendgate.pipeline.departure import DEPARTURE, Departure
 from spendgate.pipeline.model import Sender
 from spendgate.providers.port import UpstreamRequest, UpstreamResponse
 
@@ -59,6 +60,8 @@ class SendFailure:
     sent: bool
     timeout: bool  # a timeout after send is reported as 504
     code: AttemptError  # never the exception message (it may hold a URL)
+    status: int | None = None  # the answer's, when its body was too large to read
+    unbuilt: bool = False  # raised before sending: says nothing about the provider (ADR-0043)
 
 
 class SendError(Exception):
@@ -91,10 +94,18 @@ def build(up: UpstreamRequest) -> httpx.Request:
     return httpx.Request(up.method, up.url, headers=dict(up.headers), content=up.body)
 
 
-async def open_response(sender: Sender, up: UpstreamRequest) -> httpx.Response:
+async def open_response(
+    sender: Sender, up: UpstreamRequest, departure: Departure | None = None
+) -> httpx.Response:
     """Send and return the response with its body unread (streaming reads it with a relay)."""
     try:
-        return await sender.send(build(up), stream=True)
+        request = build(up)
+        if departure is not None:
+            request.extensions[DEPARTURE] = departure
+    except Exception as exc:
+        raise SendError(replace(classify(exc), unbuilt=True)) from exc
+    try:
+        return await sender.send(request, stream=True)
     except Exception as exc:
         raise SendError(classify(exc)) from exc
 
@@ -108,9 +119,8 @@ async def read_body(response: httpx.Response, max_bytes: int) -> UpstreamRespons
             if len(body) > max_bytes:
                 raise ResponseTooLarge
     except ResponseTooLarge as exc:
-        raise SendError(
-            SendFailure(sent=True, timeout=False, code=AttemptError.RESPONSE_TOO_LARGE)
-        ) from exc
+        code, status = AttemptError.RESPONSE_TOO_LARGE, response.status_code
+        raise SendError(SendFailure(True, False, code, status)) from exc
     except Exception as exc:
         raise SendError(classify(exc)) from exc
     finally:
@@ -119,10 +129,13 @@ async def read_body(response: httpx.Response, max_bytes: int) -> UpstreamRespons
 
 
 async def exchange(
-    sender: Sender, up: UpstreamRequest, max_bytes: int = MAX_RESPONSE_BYTES
+    sender: Sender,
+    up: UpstreamRequest,
+    departure: Departure | None = None,
+    max_bytes: int = MAX_RESPONSE_BYTES,
 ) -> UpstreamResponse:
     """A complete buffered answer. Raises `SendError` for every failure, sent or not."""
-    return await read_body(await open_response(sender, up), max_bytes)
+    return await read_body(await open_response(sender, up, departure), max_bytes)
 
 
 def upstream_timeout(connect_seconds: int) -> httpx.Timeout:

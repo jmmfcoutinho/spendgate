@@ -58,7 +58,7 @@ def test_enabled_without_the_extra_warns_and_serves_untraced(tmp_path: Path, mis
     config = tmp_path / "spendgate.yaml"
     config.write_text(textwrap.dedent(CONFIG), encoding="utf-8")
     out = run(WITHOUT_THE_EXTRA, str(config), missing)
-    assert out.stdout.splitlines() == ["False", "AsyncClient None"]
+    assert out.stdout.splitlines() == ["False", "ReportingSender None"]
     assert serve.OTEL_MISSING in out.stderr
 
 

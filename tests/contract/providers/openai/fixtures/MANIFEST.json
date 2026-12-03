@@ -5,7 +5,8 @@
     "chat usage/stream_options": "https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create",
     "transcription usage (tokens and duration), speech fields": "https://developers.openai.com/api/reference/resources/audio",
     "responses usage": "OpenAI Responses reference; same fields as tests/fakes/shapes_openai.py",
-    "errors": "OpenAI error object {error:{message,type,param,code}}"
+    "errors": "OpenAI error object {error:{message,type,param,code}}",
+  "service_tier": "added 2026-12-02 (M-46) as the live captures below carry it: on a plain answer, on every chat chunk, `auto` on response.created and the tier used on the terminal Responses event"
   },
   "live": {
     "recorded_on": "2026-11-25",

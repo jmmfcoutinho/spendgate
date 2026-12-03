@@ -10,7 +10,10 @@ import http.client
 import ssl
 import time
 import urllib.error
+import urllib.request
 from collections.abc import Callable
+from typing import IO
+from urllib.parse import urlsplit
 
 ATTEMPTS = 4
 DELAYS = (2.0, 4.0, 8.0)  # seconds before the second, third and fourth attempt
@@ -21,6 +24,52 @@ _SERVER_ERROR = 500
 
 class DownloadFailed(Exception):
     """The request failed for good; the message is safe to log."""
+
+
+class Redirects(urllib.request.HTTPRedirectHandler):
+    """A redirect to an address that cannot be read is an answer like any other, not a crash."""
+
+    def http_error_302(
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+    ) -> object:
+        try:
+            return super().http_error_302(req, fp, code, msg, headers)
+        except ValueError:
+            raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp) from None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+class SameHost(Redirects):
+    """Follows a redirect only over https to the same host: a source speaks for itself only."""
+
+    def redirect_request(  # noqa: PLR0913, PLR0917 - the urllib signature
+        self,
+        req: urllib.request.Request,
+        fp: IO[bytes],
+        code: int,
+        msg: str,
+        headers: http.client.HTTPMessage,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        if (host := _https_host(newurl)) is None or host != _https_host(req.full_url):
+            raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _https_host(url: str) -> str | None:
+    """The lower-cased host of an https URL on the default port; None for any other URL."""
+    try:
+        parts = urlsplit(url)
+        default = parts.scheme == "https" and parts.port in (None, 443) and "@" not in parts.netloc
+    except ValueError:  # a port or an address that is not one
+        return None
+    return parts.hostname if default else None
 
 
 def get(read: Callable[[], bytes], *, sleep: Callable[[float], None] = time.sleep) -> bytes:

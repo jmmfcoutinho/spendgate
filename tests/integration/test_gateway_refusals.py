@@ -329,6 +329,7 @@ def test_m12_a_hold_past_the_deadline_is_ledger_unavailable_and_released_when_it
             reservation = await s.ledger.get_reservation(stalled[0].request_ids[0])
             assert reservation is not None and reservation.state is ReservationState.RELEASED
             assert await s.totals() == (0, 0)
+            s.pipeline._holder._hold_s = 3_600  # the deadline was for the stalled hold alone
             again = await s.chat()  # the concurrency slot came back exactly once
             assert again.status_code == 200, again.text
 

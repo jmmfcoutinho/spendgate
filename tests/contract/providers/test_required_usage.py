@@ -13,6 +13,7 @@ from collections.abc import Mapping
 import pytest
 
 from spendgate.core.cost import Usage
+from spendgate.core.outcomes import Least
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.anthropic import AnthropicProvider
 from spendgate.providers.azure_openai import AzureOpenAIProvider
@@ -86,7 +87,7 @@ def test_m13_openai_usage_without_a_required_counter_is_unreadable(
 @pytest.mark.parametrize("provider", OPENAI_FAMILY, ids=["openai", "azure_openai"])
 def test_m13_openai_present_zero_counters_are_a_reading(provider: Provider) -> None:
     zero = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
-    assert read(provider, shapes.CHAT, {"usage": zero}) == Usage()
+    assert read(provider, shapes.CHAT, {"usage": zero}) == Usage(service_tier="")
     assert read(provider, shapes.RESPONSES, {"usage": {"input_tokens": 0, "output_tokens": 0}})
     assert read(provider, shapes.EMBEDDINGS, {"usage": {"prompt_tokens": 0}}) == Usage()
     tokens = {"type": "tokens", "input_tokens": 0, "output_tokens": 0}
@@ -155,18 +156,23 @@ def test_m13_openai_streamed_usage_without_a_required_counter_is_unreadable() ->
     assert streamed(provider, shapes.RESPONSES, [sse(done, "response.completed")]) is None
     zero: Json = {"input_tokens": 0, "output_tokens": 0}
     whole: dict[str, Json] = {"type": "response.completed", "response": {"usage": zero}}
-    assert streamed(provider, shapes.RESPONSES, [sse(whole, "response.completed")]) == Usage()
+    unnamed = Usage(service_tier="")  # an answer that names no tier (M-46)
+    assert streamed(provider, shapes.RESPONSES, [sse(whole, "response.completed")]) == unnamed
 
 
-def test_m13_openai_stream_with_a_later_unreadable_usage_is_unreadable() -> None:
-    """A good usage followed by one that does not parse: the earlier one cannot stand."""
+def test_m13_openai_stream_with_an_unreadable_usage_is_at_least_the_hold() -> None:
+    """A good usage beside one that does not parse cannot stand alone: it counts above the hold."""
     good = sse({"choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 1}})
     bad = sse({"choices": [], "usage": {"prompt_tokens": 12, "completion_tokens": "4000"}})
     done = SseEvent(None, "[DONE]")
     for provider in OPENAI_FAMILY:
-        assert streamed(provider, shapes.CHAT, [good, done]) == Usage(1, 1)
-        assert streamed(provider, shapes.CHAT, [good, bad]) is None
-        assert streamed(provider, shapes.CHAT, [bad, good]) is None
+        assert streamed(provider, shapes.CHAT, [good, done]) == Usage(1, 1, service_tier="")
+        for events in ([good, bad], [bad, good]):
+            relay = provider.relay(CleanRequest(shapes.CHAT, "m", {}, stream=True))
+            for event in events:
+                relay.feed(serialise(event))
+            assert (relay.usage(), relay.least()) == (Usage(1, 1, service_tier=""), Least.HOLD)
+        assert streamed(provider, shapes.CHAT, [bad]) is None
 
 
 def test_m13_speech_without_a_text_input_has_no_usage() -> None:
@@ -204,8 +210,9 @@ def test_m13_anthropic_stream_without_a_required_counter_is_unreadable() -> None
         {"type": "message_start", "message": {"usage": {"input_tokens": 12}}}, "message_start"
     )
     no_input = sse({"type": "message_start", "message": {"usage": {}}}, "message_start")
-    delta = sse({"type": "message_delta", "usage": {"output_tokens": 9}}, "message_delta")
-    no_output = sse({"type": "message_delta", "usage": {}}, "message_delta")
+    end: dict[str, Json] = {"type": "message_delta", "delta": {"stop_reason": "end_turn"}}
+    delta = sse({**end, "usage": {"output_tokens": 9}}, "message_delta")
+    no_output = sse({**end, "usage": {}}, "message_delta")
     assert streamed(provider, MESSAGES, [start, delta]) == Usage(input_tokens=12, output_tokens=9)
     assert streamed(provider, MESSAGES, [no_input, delta]) is None
     assert streamed(provider, MESSAGES, [start, no_output]) is None

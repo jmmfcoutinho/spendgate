@@ -163,10 +163,10 @@ def assemble(options: PipelineOptions, owned: set[str], spawn: Spawn) -> Parts:
     instance = options["instance"] or instance_id()
     router = candidates.Router(settings.routes, settings.health)
     forwarder = _forwarder(options, router, now, sleep, observer, max_request_s)
-    closer = Closer(settings, ledger, limits, observer, now, sleep, tracer)
+    hold_seconds = options["hold_seconds"]
+    closer = Closer(settings, ledger, limits, observer, now, sleep, tracer, hold_seconds)
     leases = Leases(settings.lease_ms, settings.heartbeat_ms)
     upkeep = Upkeep(ledger, closer, leases, owned, now, instance, settings.lease_ms, observer)
-    hold_seconds = options["hold_seconds"]
     return Parts(
         settings,
         ledger,

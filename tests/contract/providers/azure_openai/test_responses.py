@@ -11,10 +11,10 @@ from spendgate.core.catalog import Catalog, parse
 from spendgate.core.cost import Usage, actual_cost
 from spendgate.core.errors import ErrorCode
 from spendgate.core.money import Money
-from spendgate.core.outcomes import Outcome
+from spendgate.core.outcomes import Least, Outcome
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.azure_openai import AzureOpenAIProvider
-from spendgate.providers.port import CleanRequest, SseEvent, UpstreamResponse
+from spendgate.providers.port import CleanRequest, Deployment, SseEvent, UpstreamResponse
 from spendgate.providers.sse import serialise
 from tests.contract.providers.azure_openai.conftest import answer, fixture
 
@@ -29,6 +29,9 @@ def catalog() -> Catalog:
     return parse([doc], "0" * 64, ledger_currency="USD")
 
 
+TIER = "default"  # the tier the fixtures' answers name (M-46)
+
+
 def cost(catalog: Catalog, model: str, usage: Usage) -> Decimal:
     # The entry itself, not a lookup by date: retired models (gpt-4o-transcribe) are refused.
     entry = next(e for e in catalog.entries() if e.provider == "azure_openai" and e.model == model)
@@ -37,7 +40,7 @@ def cost(catalog: Catalog, model: str, usage: Usage) -> Decimal:
 
 def test_usage_ignores_azures_filter_annotations(provider: AzureOpenAIProvider) -> None:
     assert provider.usage(REQ, answer("chat_completion.json")) == Usage(
-        input_tokens=1000, output_tokens=50, cached_input_tokens=100
+        input_tokens=1000, output_tokens=50, cached_input_tokens=100, service_tier=TIER
     )
 
 
@@ -46,7 +49,9 @@ def test_stream_usage_and_the_injected_usage_chunk_is_hidden(provider: AzureOpen
     assert isinstance(items, list)
     relay = provider.relay(CleanRequest(shapes.CHAT, "m", {"stream": True}, stream=True))
     out = b"".join(relay.feed(serialise(SseEvent(None, json.dumps(i)))) for i in items)
-    assert relay.usage() == Usage(input_tokens=1000, output_tokens=50, cached_input_tokens=100)
+    assert relay.usage() == Usage(
+        input_tokens=1000, output_tokens=50, cached_input_tokens=100, service_tier=TIER
+    )
     assert b'"usage": {' not in out  # the chunk the client never asked for
     assert b"prompt_filter_results" in out  # Azure's first chunk passes through
 
@@ -132,7 +137,9 @@ def test_usage_prices_through_every_bundled_azure_text_entry(
     catalog: Catalog, provider: AzureOpenAIProvider, model: str, region: str | None
 ) -> None:
     usage = provider.usage(REQ, answer("chat_completion.json"))
-    assert usage == Usage(input_tokens=1000, output_tokens=50, cached_input_tokens=100)
+    assert usage == Usage(
+        input_tokens=1000, output_tokens=50, cached_input_tokens=100, service_tier=TIER
+    )
     entry = catalog.lookup("azure_openai", model, NOW_MS, region)
     m = entry.meters
     assert m.input_per_mtok is not None and m.output_per_mtok is not None
@@ -142,7 +149,13 @@ def test_usage_prices_through_every_bundled_azure_text_entry(
     assert actual_cost(entry, usage) == Money.from_amount(expected * entry.price_multiplier, "USD")
 
 
-def test_content_filter_400_is_a_free_client_error(provider: AzureOpenAIProvider) -> None:
+def test_m28_a_content_filter_400_is_charged_the_prompt(provider: AzureOpenAIProvider) -> None:
+    """Was `..._is_a_free_client_error`: it claimed the refused prompt is free. Its source, the
+    content-filter page, says nothing about charges; the FAQ says a 400 from a content filter is
+    charged if the service performed processing (ADR-0044)."""
+    target = Deployment("azure_openai", "https://example.openai.azure.com", "m")
+    resp = answer("error_content_filter.json", 400)
+    assert provider.least(REQ, target, resp) is Least.INPUT
     err = provider.error(answer("error_content_filter.json", 400))
     assert (err.code, err.status) == (ErrorCode.INVALID_REQUEST, 400)
     assert err.outcome({429}) is Outcome.CLIENT_ERROR

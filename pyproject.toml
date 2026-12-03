@@ -1,6 +1,6 @@
 [project]
 name = "spendgate"
-version = "0.6.1"
+version = "0.7.0"
 description = "A small, auditable LLM spend guard: SDK and proxy with hard budgets"
 readme = "README.md"
 authors = [{ name = "jmmfcoutinho" }]
@@ -117,6 +117,7 @@ pythonpath = ["scripts"]  # the maintainer scripts share modules, as when run di
 addopts = "--strict-markers --strict-config -m 'not live'"
 markers = [
     "slow: long-running test",
+    "memory: the rest of the peak-memory table (make test-memory); excluded from make test",
     "postgres: needs a Postgres server (SPENDGATE_TEST_POSTGRES_URL); loopback allowed",
     "docker: needs Docker; loopback allowed",
     "live: calls a real provider; never run in CI",

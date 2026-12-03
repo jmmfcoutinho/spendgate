@@ -13,23 +13,25 @@ and free-form subtrees nested up to the interpreter's JSON limit.
 Invariants: no accepted body carries a non-`data:` URL or a file reference in a media position
 (unless `remote_ok` for the OpenAI shapes), nor inline media that is not a png, jpeg, webp or gif
 image (M-14, even with `remote_ok`); only `Untranslatable` / `Refusal` are ever raised; an
-OpenAI body that `validate` accepts also translates, and the rebuilt upstream body is clean too; the
-Bedrock and Google bodies built from a chat body contain inline bytes only.
+OpenAI body that `validate` accepts also translates, and the rebuilt upstream body is clean too,
+unless it holds `NaN` or an infinity: that one is `invalid_request` when rendered and when
+translated (M-43); the Bedrock and Google bodies built from a chat body contain inline bytes only.
 """
 
 import copy
 import json
-from collections.abc import Mapping
+import math
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from hypothesis import strategies as st
 
-from spendgate.core.errors import Refusal
+from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.providers import openai_shapes as openai
 from spendgate.providers.anthropic import PATH as ANTHROPIC_PATH
 from spendgate.providers.anthropic import AnthropicProvider
 from spendgate.providers.bedrock_request import converse_body
-from spendgate.providers.google import chat_to_gemini
+from spendgate.providers.google_request import chat_to_gemini
 from spendgate.providers.openai import OpenAIProvider
 from spendgate.providers.port import AuthMode, CleanRequest, Deployment, Untranslatable
 from tests.fuzz.conftest import Case, run_fuzz
@@ -626,6 +628,7 @@ _PERTURB = st.one_of(
     _URLS,
     junk,
     media_part,
+    st.sampled_from([math.inf, -math.inf, math.nan]),  # no JSON carries one (M-43)
     st.sampled_from(["text", "image_url", "input_image", "image", "base64", "url", "file"]),
 )
 _ADD_KEYS = (
@@ -702,6 +705,47 @@ _DEPLOYMENT = Deployment(
 _CEILING = 64  # the output ceiling the pipeline would have held (M-15)
 
 
+def not_json(node: Any) -> bool:  # noqa: ANN401
+    """`NaN` or an infinity anywhere (`1e999` reads as one): no JSON can carry it, so the request
+    is `invalid_request` before the hold (docs/protocol.md "Size in translation", ADR-0049, M-43).
+
+    Spelled out here, not imported. A loop, not recursion: the free-form subtrees are deep.
+    """
+    stack: list[Any] = [node]
+    while stack:
+        item = stack.pop()
+        if isinstance(item, float) and not math.isfinite(item):
+            return True
+        stack.extend(
+            item.values() if isinstance(item, Mapping) else item if isinstance(item, list) else ()
+        )
+    return False
+
+
+# Client fields whose value is never sent (docs/protocol.md section 2): the model is the
+# deployment's, and the one ceiling the hold was sized with replaces the client's spellings (M-15).
+_NOT_SENT = frozenset({"model", "max_tokens", "max_completion_tokens", "max_output_tokens"})
+
+
+# Every Untranslatable is `invalid_request`: only the message (no field) says why it was refused.
+NOT_FINITE = "The body holds a number that is not finite."
+
+
+def _refused_as_not_json(step: Callable[[], object]) -> None:
+    try:
+        step()
+    except Untranslatable as exc:
+        refusal = exc.refusal
+        assert refusal.code is ErrorCode.INVALID_REQUEST
+        assert (refusal.message, refusal.param) == (NOT_FINITE, None), refusal
+        return
+    raise AssertionError("a body holding NaN or an infinity was accepted for sending")
+
+
+def _no_constant(name: str) -> object:
+    raise AssertionError(f"the sent body holds {name}, which is not JSON")
+
+
 def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     endpoint, body, remote_ok = case
     refusal = openai.validate(endpoint, body, {"file": b"x"}, remote_ok=remote_ok)
@@ -717,18 +761,22 @@ def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     kind = {openai.CHAT: "chat", openai.RESPONSES: "responses"}.get(endpoint)
     bad = violations(kind, body, remote_ok=remote_ok) if kind else []
     assert not bad, f"accepted a body with a media reference outside the allowlist: {bad[:3]}"
-    if endpoint != openai.TRANSCRIPTIONS:
-        sent = OpenAIProvider(remote_ok=remote_ok).translate(
-            CleanRequest(
-                endpoint, "m", body, stream=body.get("stream") is True, output_ceiling=_CEILING
-            ),
-            _DEPLOYMENT,
+    if endpoint == openai.TRANSCRIPTIONS:
+        return
+    provider = OpenAIProvider(remote_ok=remote_ok)
+    request = CleanRequest(
+        endpoint, "m", body, stream=body.get("stream") is True, output_ceiling=_CEILING
+    )
+    if not_json([v for k, v in body.items() if k not in _NOT_SENT]):  # rendered before the hold
+        _refused_as_not_json(lambda: provider.render(request).wire)
+        _refused_as_not_json(lambda: provider.translate(request, _DEPLOYMENT))
+        return
+    # Parsed strictly, so a field `_NOT_SENT` wrongly exempts would show up here as sent.
+    rebuilt = json.loads(provider.translate(request, _DEPLOYMENT).body, parse_constant=_no_constant)
+    if kind:
+        assert not violations(kind, rebuilt, remote_ok=remote_ok), (
+            "the rebuilt upstream body is not clean"
         )
-        rebuilt = json.loads(sent.body)
-        if kind:
-            assert not violations(kind, rebuilt, remote_ok=remote_ok), (
-                "the rebuilt upstream body is not clean"
-            )
 
 
 def check_anthropic(case: tuple[dict[str, Any], dict[str, str]]) -> None:

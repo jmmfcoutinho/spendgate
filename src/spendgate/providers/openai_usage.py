@@ -8,16 +8,26 @@ Each endpoint accepts only its own usage shape, so a chat answer cannot pass for
 transcription. The input and output counters are required (embeddings have no output): a missing
 one is unreadable, never 0, or a call that produced output would book as free. The detail
 counters are optional, since most answers have no cached, reasoning or audio part, but a present
-one must be a count.
+one must be a count. A transcription's input is audio but for what its answer calls text: audio
+costs more, and which tokens are audio is not for us to guess (M-40).
+
+Chat and Responses usage carries the service tier the answer names (M-46): a plain answer's, the
+usage chunk's (every chat chunk that names one must name the same), or the terminal Responses
+event's.
+The earlier Responses events repeat what the request asked for (`auto`), not what served it.
 """
 
 import math
 from collections.abc import Mapping
+from dataclasses import replace
 from decimal import Decimal
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode
+from spendgate.core.service_tiers import STANDARD, UNKNOWN, UNNAMED
+from spendgate.providers import billing
 from spendgate.providers import openai_shapes as shapes
+from spendgate.providers.final_usage import FinalUsage
 from spendgate.providers.port import (
     INT64_MAX,
     Json,
@@ -27,6 +37,7 @@ from spendgate.providers.port import (
     load_json,
     retry_after_seconds,
 )
+from spendgate.providers.sse import says_nothing
 
 _CONTEXT_CODES = frozenset({"context_length_exceeded", "string_above_max_length"})
 # `error.code` values that say our key, account or configured model is wrong whatever was sent,
@@ -68,20 +79,60 @@ def _details(usage: Mapping[str, Json], *keys: str) -> Mapping[str, Json]:
     return {}
 
 
-def _text_usage(u: Mapping[str, Json], in_key: str, out_key: str | None) -> Usage:
-    """Chat (`prompt_tokens`/`completion_tokens`) and Responses (`input_tokens`/...) usage."""
-    inp = _details(u, "prompt_tokens_details", "input_tokens_details", "input_token_details")
+_INPUT_DETAILS = ("prompt_tokens_details", "input_tokens_details", "input_token_details")
+
+
+def _text_usage(
+    u: Mapping[str, Json], in_key: str, out_key: str | None, *, audio: bool = False
+) -> Usage:
+    """Chat (`prompt_tokens`/`completion_tokens`) and Responses (`input_tokens`/...) usage.
+
+    `audio`: the input is audio, so what the usage does not call text is audio (`_spoken`).
+    """
+    inp = _details(u, *_INPUT_DETAILS)
     out = _details(u, "completion_tokens_details", "output_tokens_details")
-    audio_in, audio_out = _count(inp, "audio_tokens"), _count(out, "audio_tokens")
+    total = _count(u, in_key, required=True)
+    audio_in = _spoken(inp, total) if audio else _count(inp, "audio_tokens")
+    audio_out = _count(out, "audio_tokens")
+    cached = _count(inp, "cached_tokens", null_is_zero=True)
     return Usage(
-        input_tokens=max(_count(u, in_key, required=True) - audio_in, 0),
+        input_tokens=max(total - audio_in, 0),
         output_tokens=max((_count(u, out_key, required=True) if out_key else 0) - audio_out, 0),
-        cached_input_tokens=_count(inp, "cached_tokens", null_is_zero=True),
+        # Cached tokens are counted over text and audio together. Those that may be audio get no
+        # discount, so that what is booked is never below the bill, however they were split (M-41).
+        cached_input_tokens=max(cached - audio_in, 0),
         cache_write_tokens=_count(inp, "cache_write_tokens"),
         reasoning_tokens=_count(out, "reasoning_tokens"),
         audio_input_tokens=audio_in,
         audio_output_tokens=audio_out,
     )
+
+
+def _unsplit(details: Mapping[str, Json]) -> bool:
+    """No audio tokens, for an answer about a clip: the split is missing or cannot be right."""
+    return not details.get("audio_tokens")
+
+
+def _spoken(details: Mapping[str, Json], total: int) -> int:
+    """A transcription's audio tokens: all its input when unsplit, else all that is not text."""
+    if _unsplit(details):
+        return total
+    audio = _count(details, "audio_tokens")
+    return max(audio, total - _count(details, "text_tokens", null_is_zero=True))
+
+
+def unsplit(response: UpstreamResponse) -> bool:
+    """Whether a token-billed transcription does not say how much of its input was audio (M-40)."""
+    body = load_json(response.body)
+    usage = body.get("usage") if isinstance(body, Mapping) else None
+    if not isinstance(usage, Mapping) or not usage.get("input_tokens"):
+        return False
+    if usage.get("type") == "duration":
+        return False  # billed by seconds (`_duration`): its token counters are not read
+    try:
+        return _unsplit(_details(usage, *_INPUT_DETAILS))
+    except ValueError:
+        return True
 
 
 def _duration(u: Mapping[str, Json]) -> Usage:
@@ -114,7 +165,7 @@ def _by_endpoint(u: Mapping[str, Json], endpoint: str) -> Usage | None:
     in_key, out_key = keys
     if endpoint == shapes.EMBEDDINGS and in_key not in u:
         in_key = "input_tokens"  # embeddings usage is spelled either way
-    return _text_usage(u, in_key, out_key)
+    return _text_usage(u, in_key, out_key, audio=transcription)
 
 
 def parse_usage(value: Json, endpoint: str) -> Usage | None:
@@ -130,11 +181,36 @@ def parse_usage(value: Json, endpoint: str) -> Usage | None:
 def usage_of(response: UpstreamResponse, endpoint: str) -> Usage | None:
     """Usage of a non-streamed answer. Speech is audio bytes, so it has none (None)."""
     body = load_json(response.body)
-    return parse_usage(body.get("usage"), endpoint) if isinstance(body, Mapping) else None
+    if not isinstance(body, Mapping):
+        return None
+    return tiered(parse_usage(body.get("usage"), endpoint), body, endpoint)
+
+
+# Endpoints whose answers name the service tier that served them (M-46).
+_TIERED = frozenset({shapes.CHAT, shapes.RESPONSES})
+
+
+def reported_tier(holder: Mapping[str, Json]) -> str:
+    """The tier an answer object names: `UNNAMED` when it has none (no field, null or ""),
+    `UNKNOWN` when it is not a string."""
+    tier = holder.get("service_tier")
+    if tier is None or tier == UNNAMED:
+        return UNNAMED
+    return tier if isinstance(tier, str) else UNKNOWN
+
+
+def tiered(usage: Usage | None, holder: Mapping[str, Json], endpoint: str) -> Usage | None:
+    """`usage` with the tier `holder` names, on an endpoint whose answers name one."""
+    if usage is None or endpoint not in _TIERED:
+        return usage
+    return replace(usage, service_tier=reported_tier(holder))
 
 
 # Responses events that end the answer; only their `response.usage` is the final usage.
 _TERMINAL_EVENTS = frozenset({"response.completed", "response.incomplete", "response.failed"})
+# Echoes that name no dearer tier: `auto` (the request named none) and `default`, which the
+# gateway sends on OpenAI's own hosts; an answer that names none there is priced by its own rule.
+_ASKED_NONE = frozenset({"auto", STANDARD})
 
 
 class OpenAIStreamUsage:
@@ -142,31 +218,65 @@ class OpenAIStreamUsage:
 
     A compatible upstream may also put running totals on content chunks (or on
     `response.in_progress`); those are partial, so a stream cut after one must still be charged
-    the full hold (M-13) and they are ignored here. A final usage object that does not parse
-    breaks the reading for good: an earlier, smaller one must not stand in for it.
+    the full hold (M-13) and they are ignored here. A final usage object that does not parse, one
+    that a later one lowers, or one the answer goes on after, is doubtful (`FinalUsage`, M-39).
     """
 
     def __init__(self, endpoint: str) -> None:
         self._endpoint = endpoint
-        self._usage: Usage | None = None
-        self._broken = False
+        self._final = FinalUsage()
+        self._tiers: set[str] = set()  # every tier the stream named where it says what served it
+        self._asked: str | None = None  # a tier a Responses stream's early events echo
+        self.failed = False  # an error event, or `response.failed`
 
     def feed(self, event: SseEvent) -> None:
-        obj = load_json(event.data)  # "[DONE]" and malformed events simply carry nothing
+        obj = load_json(event.data)  # malformed events simply carry nothing
+        self.failed = self.failed or billing.failed_event(event.event, obj)
         if not isinstance(obj, Mapping):
+            if not says_nothing(event):
+                self._final.goes_on()
             return
         holder = _final_holder(obj)
+        # A chat chunk or a terminal Responses event; the earlier Responses events carry the
+        # request's echo inside `response`, never at the top. One that names none says nothing.
+        named = reported_tier(obj if holder is None else holder)
+        if named != UNNAMED:
+            self._tiers.add(named)
+        elif isinstance(echo := obj.get("response"), Mapping):
+            asked = echo.get("service_tier")
+            if isinstance(asked, str) and asked not in _ASKED_NONE:
+                self._asked = asked
         if holder is None:
             if _continues(obj):
-                self._usage = None  # the answer went on after its "final" usage: untrusted
-            return
-        if (raw := holder.get("usage")) is not None:
-            found = parse_usage(raw, self._endpoint)
-            self._broken = self._broken or found is None
-            self._usage = found
+                self._final.goes_on()
+            else:  # a chunk without `choices`
+                self._final.aside(self._read(obj.get("usage"), obj))
+        elif (raw := holder.get("usage")) is not None:
+            self._final.take(self._read(raw, holder))
+
+    def _read(self, raw: Json, holder: Mapping[str, Json]) -> Usage | None:
+        return tiered(parse_usage(raw, self._endpoint), holder, self._endpoint)
+
+    @property
+    def doubtful(self) -> bool:
+        return self._final.doubtful
+
+    def tier(self) -> str | None:
+        """What the stream named: the tier its chunks named (`UNKNOWN` for two), else a tier other
+        than `auto` or `default` that a Responses stream's early events echo (the request's, as
+        the deployment set it); None when it named none."""
+        if self._tiers:
+            return next(iter(self._tiers)) if len(self._tiers) == 1 else UNKNOWN
+        return self._asked
 
     def result(self) -> Usage | None:
-        return None if self._broken else self._usage
+        """The final usage at the tier the stream named, wherever it named it, as `tier` says for a
+        cut stream: a Responses stream whose last event names none takes its echo."""
+        usage = self._final.result()
+        named = self.tier()
+        if usage is None or usage.service_tier is None or named is None:
+            return usage
+        return replace(usage, service_tier=named)
 
 
 def _final_holder(obj: Mapping[str, Json]) -> Mapping[str, Json] | None:
@@ -200,9 +310,7 @@ def map_error(
     An `error.code` in `faults` marks a deployment fault (Azure passes its own codes as well).
     """
     status = response.status
-    body = load_json(response.body)
-    err = body.get("error") if isinstance(body, Mapping) else None
-    err = err if isinstance(err, Mapping) else {}
+    err = error_object(response)
     code, text, param = err.get("code"), err.get("message"), err.get("param")
     message = text[:_MAX_MESSAGE] if isinstance(text, str) else ""
     provider_code = code if isinstance(code, str) else ""
@@ -223,3 +331,48 @@ def _code_for(status: int, provider_code: str) -> ErrorCode:
         return ErrorCode.INVALID_REQUEST
     # 401/403/404 mean our key, model or deployment is wrong; 408 and 5xx are the provider's.
     return ErrorCode.UPSTREAM_UNAVAILABLE
+
+
+# Codes that name a fault of the request itself. That they are sent only before generation is our
+# reading: no page says so, and none says otherwise.
+_INPUT_CODES = _CONTEXT_CODES | {
+    "unsupported_parameter",
+    "unsupported_value",
+    "unknown_parameter",
+    "missing_required_parameter",
+    "invalid_type",
+    "invalid_value",
+}
+
+
+def may_have_output(response: UpstreamResponse) -> bool:
+    """Whether the model may have written something before OpenAI or Azure sent this error.
+
+    Read 2026-11-30 and 2026-12-01 (ADR-0044 has the quotes): OpenAI blocks requests by classifiers
+    "that are run as model outputs are generated", and stops one with a 403 even mid-stream. A 400
+    can follow the output too: "Could not finish the message because max_tokens or model output
+    limit was reached", of which Microsoft's staff say "the service can sometimes fail mid
+    generation and return a generic token limit style error". So an error is a rejected input only
+    when it can be read and says what it rejects (and `billing` finds no word of an answer in it).
+    """
+    error = error_object(response)
+    code, kind, message = (_text(error.get(key)) for key in ("code", "type", "message"))
+    if not (code or kind or message):
+        return True  # no error we can read: never cheaper than one we can
+    status = str(response.status)
+    if kind not in ("", "invalid_request_error") or code not in {"", status, *_INPUT_CODES}:
+        return True
+    if status == "400":
+        return code not in _INPUT_CODES and not _text(error.get("param"))
+    return status == "403" and code != ""  # a refusal nobody explains
+
+
+def _text(value: Json) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def error_object(response: UpstreamResponse) -> Mapping[str, Json]:
+    """The `error` object of an answer; empty when there is none."""
+    body = load_json(response.body)
+    error = body.get("error") if isinstance(body, Mapping) else None
+    return error if isinstance(error, Mapping) else {}

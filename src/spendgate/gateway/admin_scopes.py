@@ -26,7 +26,8 @@ from spendgate.gateway.admin_models import (
     ScopeUpdateIn,
     SessionDefaultsIn,
 )
-from spendgate.ledger.key_types import AdminScope, KeyKind, KeyRecord, KeySpec
+from spendgate.ledger.admin_port import KeyFilters
+from spendgate.ledger.key_types import AdminScope, KeyChange, KeyKind, KeyRecord, KeySpec
 from spendgate.ledger.port import NotFoundError, ScopeRow
 
 _MS = 1_000
@@ -81,7 +82,7 @@ async def create_scope(call: Call) -> Response:
         if found is None:
             raise ApiError(ErrorCode.NOT_FOUND, "The parent scope does not exist.", "path")
         parent_id = found.id
-    row = await call.ctx.ledger.create_scope(
+    row = await call.ledger.create_scope(
         kind, name, parent_id, now=call.now, actor=call.actor, display_name=body.display_name
     )
     return respond(scope_json(row), 201)
@@ -99,7 +100,7 @@ async def update_scope(call: Call) -> Response:
     body = await call.body(ScopeUpdateIn)
     if "display_name" not in body.model_fields_set:
         return respond(scope_json(row))
-    changed = await call.ctx.ledger.update_scope(
+    changed = await call.ledger.update_scope(
         row.id, display_name=body.display_name, actor=call.actor, now=call.now
     )
     return respond(scope_json(changed))
@@ -126,24 +127,29 @@ def _sessions(body: SessionDefaultsIn | None, required: bool) -> SessionDefaults
     return SessionDefaults(**body.model_dump(), required=required)
 
 
+# What a key without session defaults counts as: what a new key's defaults give it.
+_NO_SESSIONS = SessionDefaults(max_new_sessions_per_hour=DEFAULT_NEW_SESSIONS_PER_HOUR)
+
+
 def _session_room_grows(
     before: SessionDefaults | None, after: SessionDefaults | None
 ) -> str | None:
-    """The field by which `after` lets sessions spend more than `before`, or None.
+    """The field by which `after` limits sessions less than `before` (or sets a budget), or None.
 
-    That is a session budget set or raised, or `max_new_sessions_per_hour` lifted or raised. A key
-    without session defaults counts as the defaults a new key gets: no session budget, 60 an hour.
+    Setting, raising or clearing the session budget; raising or lifting the new-session bound;
+    dropping `required`. Absent defaults compare as `_NO_SESSIONS` on both sides, so removing the
+    object and putting another back is judged like the one step it adds up to: no order of calls
+    gets further than a single call.
     """
-    if after is None:
-        return None
-    old_budget = before.budget_nano if before else None
-    old_rate = before.max_new_sessions_per_hour if before else DEFAULT_NEW_SESSIONS_PER_HOUR
-    new_budget, new_rate = after.budget_nano, after.max_new_sessions_per_hour
-    if new_budget is not None and (old_budget is None or new_budget > old_budget):
+    old, new = before or _NO_SESSIONS, after or _NO_SESSIONS
+    if new.budget_nano != old.budget_nano and (
+        old.budget_nano is None or new.budget_nano is None or new.budget_nano > old.budget_nano
+    ):
         return "session_defaults.budget_nano"
+    old_rate, new_rate = old.max_new_sessions_per_hour, new.max_new_sessions_per_hour
     if old_rate is not None and (new_rate is None or new_rate > old_rate):
         return "session_defaults.max_new_sessions_per_hour"
-    return None
+    return "session_required" if old.required and not new.required else None
 
 
 def _check_session_room(
@@ -176,7 +182,7 @@ async def create_key(call: Call) -> Response:
         sessions,
         expires_at=body.expires_at,
     )
-    made = await call.ctx.keys.create_key(spec, actor=call.actor, now=call.now)
+    made = await call.keys.create_key(spec, actor=call.actor, now=call.now)
     return respond(key_json(made.record) | {"secret": made.secret}, 201)
 
 
@@ -191,20 +197,15 @@ async def need_api_key(call: Call) -> KeyRecord:
 async def list_keys(call: Call) -> Response:
     scope_ref = call.query("scope_id")
     scope_id = None if scope_ref is None else (await need_scope(call, scope_ref)).id
-    include_revoked = call.query("include_revoked") == "true"
-    rows = [
-        r
-        for r in await call.ctx.ledger.list_keys(scope_id)
-        if include_revoked or r.revoked_at is None
-    ]
+    filters = KeyFilters(
+        scope_id, call.query("on_session") == "true", call.query("include_revoked") == "true"
+    )
     cursor = decode_cursor(call.query("cursor"), (int,))
     start = int(cursor[0]) if cursor else 0
     limit = call.limit()
-    shown = rows[start : start + limit]
-    more = start + limit < len(rows)
-    return respond(
-        page([key_json(r) for r in shown], encode_cursor(start + limit) if more else None)
-    )
+    rows = await call.ctx.ledger.list_keys_page(filters, offset=start, limit=limit + 1)
+    nxt = encode_cursor(start + limit) if len(rows) > limit else None
+    return respond(page([key_json(r) for r in rows[:limit]], nxt))
 
 
 async def get_key(call: Call) -> Response:
@@ -240,41 +241,31 @@ def _patched_policy(current: KeyPolicy, body: KeyUpdateIn) -> KeyPolicy:
 
 
 async def update_key(call: Call) -> Response:
-    current = await need_api_key(call)
     body = await call.body(KeyUpdateIn)
     given = body.model_fields_set
-    record = current
-    policy = None
-    if given & {"name", "allowed_models", "limits", "session_defaults", "session_required"}:
-        policy = _patched_policy(current.policy, body)
-        _check_session_room(call, current.policy.session_defaults, policy.session_defaults)
-    # Expiry first: a key a rotation replaced, or one already expired, refuses a later expiry
-    # (`conflict`), and then nothing else in the body is applied either.
-    if "expires_at" in given:
-        record = await call.ctx.ledger.set_key_expiry(
-            current.id, body.expires_at, actor=call.actor, now=call.now
-        )
-        call.ctx.keys.invalidate(current.id)
-    if policy is not None:
-        record = await call.ctx.keys.set_key_policy(
-            policy,
-            name=body.name,
-            actor=call.actor,
-            now=call.now,
-        )
+
+    def decide(current: KeyRecord) -> KeyChange:
+        """On the row as locked: what it says now is what the change is checked against."""
+        policy = None
+        if given & {"name", "allowed_models", "limits", "session_defaults", "session_required"}:
+            policy = _patched_policy(current.policy, body)
+            _check_session_room(call, current.policy.session_defaults, policy.session_defaults)
+        return KeyChange(policy, body.name, "expires_at" in given, body.expires_at)
+
+    record = await call.keys.update_key(call.path("key_id"), decide, actor=call.actor, now=call.now)
     return respond(key_json(record))
 
 
 async def revoke_key(call: Call) -> Response:
     current = await need_api_key(call)
-    revoked = await call.ctx.keys.revoke_key(current.id, actor=call.actor, now=call.now)
+    revoked = await call.keys.revoke_key(current.id, actor=call.actor, now=call.now)
     return respond(key_json(revoked))
 
 
 async def rotate_key(call: Call) -> Response:
     current = await need_api_key(call)
     body = await call.body(RotateIn, optional=True)
-    made = await call.ctx.keys.rotate_key(
+    made = await call.keys.rotate_key(
         current.id, grace_ms=body.grace_seconds * _MS, actor=call.actor, now=call.now
     )
     return respond(key_json(made.record) | {"secret": made.secret}, 201)

@@ -11,10 +11,20 @@ from spendgate.ledger.settle_flow import settle_flow
 from spendgate.ledger.sql import Batch, Row, Stmt
 
 HELD, OURS, WINNERS = 1_000, 1_800, 2_500
+BUDGET: Row = {
+    "id": "b1",
+    "scope_id": "s1",
+    "period": "month",
+    "cap_nano": 1_000_000,
+    "soft_pct": 80,
+    "model_filter": None,
+    "strict_overrun": 1,
+    "review_required_at": None,
+    "disabled_at": None,
+}
 _EMPTY = {
     sql.RES_SETTLE,  # already terminal
     sql.CALL_LATE,  # already rewritten by the winner
-    sql.ITEM_BUDGETS_LOCK,
     sql.ITEM_GRANTS,
     sql.ITEM_PERIODS,
 }
@@ -31,6 +41,8 @@ class LostRace:
             return [{"state": "expired", "charged_nano": self.charged}]
         if stmt.sql == sql.ITEMS_OF:
             return [{"budget_id": "b1", "period_start": 0, "held_nano": HELD}]
+        if stmt.sql == sql.ITEM_BUDGETS_LOCK:
+            return [BUDGET]
         if stmt.sql == sql.CALL_SWEEPER_ROW:
             self.charged = WINNERS
             return [{"attempt": 1}]

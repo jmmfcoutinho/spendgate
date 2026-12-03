@@ -136,11 +136,13 @@ def test_an_adapter_exposes_exactly_the_port_and_no_other_public_hooks(adapter: 
         "name",
         "validate",
         "prepare",
+        "render",
         "translate",
         "response",
         "relay",
         "usage",
         "error",
+        "least",
     }
     public = {n for n in dir(type(adapter)) if not n.startswith("_")}
     assert public == port, f"extra: {public - port}, missing: {port - public}"
@@ -157,5 +159,5 @@ def test_the_adapter_name_is_its_module_name() -> None:
 )
 def test_every_relay_has_the_stream_relay_methods(relay_type: type) -> None:
     members = typing.get_protocol_members(StreamRelay)
-    assert members == {"feed", "close", "usage"}
+    assert members == {"feed", "close", "usage", "least", "tier"}
     assert all(callable(getattr(relay_type, m)) for m in members)

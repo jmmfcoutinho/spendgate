@@ -6,6 +6,9 @@ module is the loop itself and the classification of each attempt. Failover happe
 attempt for which `not_processed` holds (never sent, or a `free_statuses` answer) and costs 0;
 every other result ends the request (M-01/M-13). The provider's own 429 is never a budget error.
 
+The breaker: every attempt runs inside `with admitted.permit:`, so its half-open place is given back
+however it ends, and tells the router what `core.verdicts` makes of its end (ADR-0043).
+
 Streaming: a streaming request uses the same pick/attempt/failover code up to the
 response head (`open_response`), classifies a non-2xx exactly like a buffered call, and on a 2xx
 returns `Live` (the unread response plus its relay). The attempt stays in flight in the `Book`
@@ -26,8 +29,10 @@ from spendgate.core.catalog import Catalog
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.failures import AttemptError, CallErrorCode
 from spendgate.core.outcomes import Outcome
+from spendgate.core.verdicts import Verdict, of_answer, of_error, of_status
 from spendgate.ledger.port import AttemptRecord
-from spendgate.pipeline.candidates import Cause, Router, Target, retry_hint
+from spendgate.pipeline.candidates import Admitted, Cause, Router, Target, retry_hint
+from spendgate.pipeline.departure import Departure
 from spendgate.pipeline.faults import Fault, fault_of
 from spendgate.pipeline.forward_results import (
     Answered,
@@ -36,10 +41,12 @@ from spendgate.pipeline.forward_results import (
     Retry,
     exhausted,
     failure_for,
+    free_statuses,
     unavailable,
+    worth,
 )
 from spendgate.pipeline.model import AttemptEvent, Clock, Observer, Sender
-from spendgate.pipeline.settle import Book, Flight, Reading, attempt_record, read_usage
+from spendgate.pipeline.settle import Book, Flight, Reading, attempt_record
 from spendgate.pipeline.streaming import Live
 from spendgate.pipeline.transport import SendError, SendFailure, exchange, open_response, read_body
 from spendgate.providers.port import SseLimits, Untranslatable, UpstreamError, UpstreamResponse
@@ -48,10 +55,7 @@ _MS = 1000
 _HTTP_OK = 200
 _HTTP_REDIRECT = 300
 _HTTP_ERROR = 400
-_HTTP_SERVER_ERROR = 500
 _MAX_ERROR_BYTES = 1024 * 1024  # an error answer to a streaming request is read whole, capped
-_HTTP_UNAUTHORIZED = 401  # only our credential is sent, so a 401 is never the caller's doing
-_HTTP_TIMEOUT = 408
 # Longest a request waits for a cooling deployment. At least `HealthConfig.throttle_max_ms`, so a
 # 429 without Retry-After is always outwaited; a longer Retry-After is refused at once instead.
 MAX_WAIT_MS = 1_000
@@ -83,20 +87,25 @@ class Forwarder:
         attempts = waited = 0
         start = self._now()
         while attempts < self._max:
-            target = self._router.pick(job.targets, tried, self._now())
-            if target is None:
-                target = self._same_again(retries, last)
-            if target is None:
+            job.waiting.check()  # stopped while it waited: nothing more is sent (M-31)
+            admitted = self._router.pick(job.targets, tried, self._now())
+            if admitted is None:
+                admitted = self._same_again(retries, last)
+            if admitted is None:
                 pause = self._pause(job, tried, waited, start)
-                if pause is None:
-                    break
-                await self._sleep(pause / _MS)  # a wait costs no attempt: nothing is sent
-                waited += pause
-                continue
+                if pause is not None:
+                    await self._sleep(pause / _MS)  # a wait costs no attempt: nothing is sent
+                    waited += pause
+                    continue
+                if not retries:  # nothing else could even be tried
+                    admitted = self._router.pick(job.targets, tried, self._now(), beside=True)
+            if admitted is None:
+                break
             attempts += 1
-            tried.add(target.label)
-            last = target
-            step = await self._attempt(job, book, target)
+            with admitted.permit:
+                last = admitted.target
+                tried.add(last.label)
+                step = await self._attempt(job, book, admitted)
             if not isinstance(step, Retry):
                 return step
             retries.append(step)
@@ -120,49 +129,54 @@ class Forwarder:
             return None
         return pause
 
-    def _same_again(self, retries: list[Retry], last: Target | None) -> Target | None:
+    def _same_again(self, retries: list[Retry], last: Target | None) -> Admitted | None:
         """No other candidate: a connect failure (never sent) is tried once more on the same one."""
         if last is None or not retries or retries[-1].cause is not Cause.UNREACHABLE:
             return None
-        return last if last.shared.health.allow(self._now()) else None
+        return self._router.again(last, self._now())
 
     async def _attempt(
-        self, job: Job, book: Book, target: Target
+        self, job: Job, book: Book, admitted: Admitted
     ) -> Retry | Answered | Failed | Live:
+        target = admitted.target
         try:
             # Token refreshes are blocking network calls: `prepare` runs them in a worker thread,
             # so a slow identity provider never stalls the other requests on this event loop.
             await job.provider.prepare(target.deployment)
             upstream = job.provider.translate(job.request, target.deployment)
+            job.check_within_hold(upstream)
         except Untranslatable as refused:
             return Failed(refused.refusal, 400)  # never sent: nothing recorded, hold released
         except Exception as exc:
             internal = Refusal(ErrorCode.INTERNAL_ERROR, "The upstream request could not be built.")
             return Failed(internal, 500, fault=fault_of("routing.translate", exc))
         started = self._now()
-        book.flight = Flight(
-            book.next_number, target.provider, target.label, started, target.deployment.region
-        )
+        admitted.permit.sent = True
+        region, left = target.deployment.region, Departure()
+        book.flight = Flight(book.next_number, target.provider, target.label, started, region, left)
         try:
             if job.request.stream:
-                opened = await open_response(self._sender, upstream)
+                opened = await open_response(self._sender, upstream, left)
                 if _HTTP_OK <= opened.status_code < _HTTP_REDIRECT:
-                    return await self._live(job, book, target, started, opened)
+                    return await self._live(job, book, admitted, started, opened)
+                left.answered(opened.status_code, free=opened.status_code in job.free_statuses)
                 response = await read_body(opened, _MAX_ERROR_BYTES)
             else:
-                response = await exchange(self._sender, upstream)
+                response = await exchange(self._sender, upstream, left)
         except SendError as exc:
-            return self._send_failed(job, book, target, started, exc.failure)
+            return self._send_failed(job, book, admitted, started, exc.failure)
         # The attempt stays in flight until `_record` writes its outcome: whatever raises between
         # here and there (an adapter, say) is charged as a sent call, never released (CR-01).
         if _HTTP_OK <= response.status < _HTTP_REDIRECT:
-            return self._answered(job, book, target, started, response)
-        return self._rejected(job, book, target, started, response)
+            return self._answered(job, book, admitted, started, response)
+        return self._rejected(job, book, admitted, started, response)
 
     async def _live(
-        self, job: Job, book: Book, target: Target, started: int, opened: httpx.Response
+        self, job: Job, book: Book, admitted: Admitted, started: int, opened: httpx.Response
     ) -> Live | Failed:
-        """A 2xx stream head: the attempt stays in flight (sent, unfinished) until it ends."""
+        """A 2xx stream head: the attempt stays in flight (sent, unfinished) until it ends.
+        A head is an answer and counts as one; a stream the provider breaks takes that back."""
+        target = admitted.target
         try:
             relay = job.provider.relay(job.request, self._limits)
         except Exception as exc:
@@ -179,8 +193,7 @@ class Forwarder:
             )
             refusal = Refusal(ErrorCode.INTERNAL_ERROR, "The stream could not be relayed.")
             return Failed(refusal, 500, fault=fault_of("routing.relay", exc))
-        self._router.succeeded(target, self._now(), started)
-        broke = lambda: self._router.failed(target, self._now())  # noqa: E731 - a one-line callback
+        self._tell(admitted, Verdict.WORKING, started)
         return Live(
             opened,
             relay,
@@ -188,9 +201,12 @@ class Forwarder:
             target.provider,
             target.label,
             started,
-            broke,
-            target.deployment.region,
+            lambda verdict: self._tell(admitted, verdict, started),
+            target.deployment,
         )
+
+    def _tell(self, admitted: Admitted, verdict: Verdict, started: int) -> None:
+        self._router.tell(admitted, verdict, self._now(), started)
 
     # --- outcomes of one attempt ---------------------------------------------------------------
 
@@ -246,13 +262,16 @@ class Forwarder:
             self._observer.on_attempt(event)
 
     def _send_failed(
-        self, job: Job, book: Book, target: Target, started: int, failure: SendFailure
+        self, job: Job, book: Book, admitted: Admitted, started: int, failure: SendFailure
     ) -> Retry | Failed:
-        now = self._now()
+        target = admitted.target
+        said = of_error(failure.code, failure.status, by_code_only=job.by_code_only)
+        verdict = Verdict.SILENT if failure.unbuilt else said
+        self._tell(admitted, verdict, started)
+        admitted.permit.sent = failure.sent or verdict is not Verdict.SILENT
         if not failure.sent:  # connect/DNS/TLS before the request left: free, fail over
             # No cooldown: a slow DNS answer is not the provider asking us to wait. It counts
             # towards the breaker, which opens only at the failure-rate threshold.
-            self._router.failed(target, now)
             self._record(
                 job,
                 book,
@@ -264,7 +283,6 @@ class Forwarder:
                 error_code=failure.code,
             )
             return Retry(Cause.UNREACHABLE, None)
-        self._router.failed(target, now)
         outcome = Outcome.TIMEOUT if failure.timeout else Outcome.UPSTREAM_5XX
         self._record(
             job,
@@ -281,14 +299,15 @@ class Forwarder:
         return unavailable(target.provider, "The provider connection failed.", 502)
 
     def _unreadable(  # noqa: PLR0913, PLR0917 - one attempt's facts and the trace
-        self, job: Job, book: Book, target: Target, started: int, status: int, fault: Fault
+        self, job: Job, book: Book, admitted: Admitted, started: int, status: int, fault: Fault
     ) -> Failed:
         """An adapter raised on a sent request: usage is unreadable, so the full hold (CR-01)."""
-        self._router.failed(target, self._now())
+        said = of_error(AttemptError.ADAPTER_ERROR, status, by_code_only=job.by_code_only)
+        self._tell(admitted, said, started)
         self._record(
             job,
             book,
-            target,
+            admitted.target,
             started,
             Outcome.INTERNAL_ERROR,
             status,
@@ -299,19 +318,18 @@ class Forwarder:
         return Failed(internal, 500, fault=fault)
 
     def _answered(
-        self, job: Job, book: Book, target: Target, started: int, response: UpstreamResponse
+        self, job: Job, book: Book, admitted: Admitted, started: int, response: UpstreamResponse
     ) -> Answered | Failed:
         """A 2xx: usage is read from the raw answer, then the body is put in the client's shape."""
+        target = admitted.target
         try:
-            reading = read_usage(
-                self._catalog, book.pricing.entry, job.provider.usage(job.request, response)
-            )
+            reading, least, tier = worth(self._catalog, job, book, target, response)
         except Exception as exc:  # an adapter must not raise, but if it does it was still sent
             fault = fault_of("routing.usage", exc)
-            return self._unreadable(job, book, target, started, response.status, fault)
-        book.note(reading)
+            return self._unreadable(job, book, admitted, started, response.status, fault)
+        book.note(reading, least, tier)
         outcome = Outcome.OK if reading.cost else Outcome.OK_NO_USAGE
-        self._router.succeeded(target, self._now(), started)
+        self._tell(admitted, Verdict.WORKING, started)
         self._record(
             job,
             book,
@@ -332,28 +350,30 @@ class Forwarder:
         return Answered(converted)
 
     def _rejected(
-        self, job: Job, book: Book, target: Target, started: int, response: UpstreamResponse
+        self, job: Job, book: Book, admitted: Admitted, started: int, response: UpstreamResponse
     ) -> Retry | Failed:
         """A non-2xx answer: failover only when `not_processed`, otherwise it ends the request."""
+        target = admitted.target
         status = response.status
         if status < _HTTP_ERROR:  # a redirect or 1xx we never asked for: charged, fail closed
-            self._router.failed(target, self._now())
+            self._tell(admitted, of_status(status), started)  # a 1xx or 3xx: no code to read
             self._record(
                 job, book, target, started, Outcome.UPSTREAM_5XX, status, not_processed=False
             )
             return unavailable(target.provider, "The provider answered unexpectedly.", 502)
         try:
             err = job.provider.error(response)
+            reading, least, tier = worth(self._catalog, job, book, target, response)
         except Exception as exc:  # unknown what the provider did with it: charged, fail closed
             fault = fault_of("routing.error", exc)
-            return self._unreadable(job, book, target, started, status, fault)
-        free = job.free_statuses
+            return self._unreadable(job, book, admitted, started, status, fault)
+        free = free_statuses(job, response)
         now = self._now()
         if err.not_processed(free):
             quota = err.code is ErrorCode.UPSTREAM_UNAVAILABLE  # e.g. insufficient_quota on a 429
             cause = Cause.QUOTA if quota else Cause.THROTTLED
             retry_s, unknown = retry_hint(err, response.headers, now)
-            cooldown = self._router.cool(target, now, retry_s, cause, unknown=unknown)
+            cooldown = self._router.cool(admitted, now, retry_s, cause, unknown=unknown)
             self._record(
                 job,
                 book,
@@ -366,7 +386,31 @@ class Forwarder:
                 error_code=err.code,
             )
             return Retry(cause, retry_s)
-        self._feed_health(target, _everyones_fault(status, err), now, started)
+        book.note(reading, least, tier)
+        return self._charged(job, book, admitted, started, status, err, free, reading)
+
+    def _charged(  # noqa: PLR0913, PLR0917 - one attempt's facts
+        self,
+        job: Job,
+        book: Book,
+        admitted: Admitted,
+        started: int,
+        status: int,
+        err: UpstreamError,
+        free: frozenset[int],
+        reading: Reading,
+    ) -> Failed:
+        """An answered error that ends the request. A charged throttle cools its deployment as a
+        free one does, inside the attempt's permit, and says nothing else to the breaker."""
+        target = admitted.target
+        failed, now = failure_for(err, target.provider), self._now()
+        cooldown: int | None = None
+        if failed.cool is None:
+            fault, loose = err.deployment_fault, err.by_code_only
+            verdict = of_answer(status, deployment_fault=fault, by_code_only=loose)
+            self._tell(admitted, verdict, started)
+        else:
+            cooldown = self._router.cool(admitted, now, failed.cool_s, failed.cool)
         self._record(
             job,
             book,
@@ -375,25 +419,8 @@ class Forwarder:
             err.outcome(free),
             status,
             not_processed=False,
+            cooldown_ms=cooldown,
             error_code=err.code,
+            reading=reading,
         )
-        return failure_for(err, target.provider)
-
-    def _feed_health(self, target: Target, everyones: bool, now: int, started: int) -> None:
-        if everyones:
-            self._router.failed(target, now)
-        else:
-            self._router.succeeded(target, now, started)  # it answered: the request was bad
-
-
-def _everyones_fault(status: int, err: UpstreamError) -> bool:
-    """Whether a sent, answered error counts towards the deployment's shared breaker.
-
-    Only what would fail for every caller does: the provider's 5xx or 408, a 401, or a code the
-    adapter reads as our credential or deployment being wrong (`deployment_fault`). Any other 4xx,
-    a 403 or 404 included, answered this one request: counting it would let one key take the
-    deployment away from every other key (ADR-0033).
-    """
-    if status >= _HTTP_SERVER_ERROR or status in {_HTTP_TIMEOUT, _HTTP_UNAUTHORIZED}:
-        return True
-    return err.deployment_fault
+        return failed

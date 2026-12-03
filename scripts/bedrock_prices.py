@@ -1,7 +1,8 @@
 """Generate the bundled Bedrock catalog entries from the AWS Price List bulk API (issue #105).
 
-A maintainer tool, like `scripts/litellm_prices.py`: standard library and PyYAML only, never
-imported by `spendgate` and never run by the proxy (ADR-0014, ADR-0028).
+A maintainer tool, like `scripts/litellm_prices.py`: the standard library, PyYAML and the
+catalog's YAML reader. Never imported by `spendgate` and never run by the proxy (ADR-0014,
+ADR-0028).
 
     uv run python scripts/bedrock_prices.py --download prices/           # fetch the two offers
     uv run python scripts/bedrock_prices.py --from-dir prices/ --write   # rewrite the block
@@ -55,6 +56,7 @@ from pathlib import Path
 from typing import IO, Any
 from urllib.parse import urlsplit
 
+import price_block
 import price_download
 import yaml
 from price_dates import keep_unchanged_dates
@@ -168,6 +170,8 @@ _SKIP_SUFFIX = {
     "_LatencyOptimized": "latency-optimized inference (the adapter never asks for it)",
     "-custom-model": "a custom (imported or fine-tuned) model",
 }
+_REGION_CODE = re.compile(r"[a-z0-9]{1,20}(-[a-z0-9]{1,20}){0,6}")
+_VERSION = re.compile(r"[0-9]{1,20}")  # goes into a comment of the block
 _MODALITY = re.compile(
     r"-(?:input|output)-(?:audio|image|video)-token-count|-speech-(?:input|output)-tokens"
 )
@@ -241,10 +245,18 @@ def _read_json(path: Path) -> dict[str, Any]:
     return data
 
 
+def region_codes(offer: str, index: Mapping[str, Any]) -> list[str]:
+    """The Region codes an index names. Each becomes a file name, so it must look like one."""
+    codes = sorted(index.get("regions", {}))
+    for code in codes:
+        if not _REGION_CODE.fullmatch(code):
+            raise InputError(f"{offer}: region_index.json names {code!r}, not a Region code")
+    return codes
+
+
 def region_files(directory: Path, offer: str) -> list[tuple[str, Path]]:
     """The Region files the offer's region_index.json names, all of which must be present."""
-    index = _read_json(directory / offer / "region_index.json")
-    regions = sorted(index.get("regions", {})) if isinstance(index, dict) else []
+    regions = region_codes(offer, _read_json(directory / offer / "region_index.json"))
     if not regions:
         raise InputError(f"{directory / offer / 'region_index.json'} lists no Regions")
     return [(r, directory / offer / f"{r}.json") for r in regions]
@@ -272,7 +284,10 @@ def read_region(
     """Every on-demand Standard token price of a mapped model in one Region file."""
     if data.get("offerCode") != offer:
         raise InputError(f"{offer}/{region}.json is offer {data.get('offerCode')!r}")
-    into.versions.setdefault(offer, str(data.get("version")))
+    version = str(data.get("version"))
+    if not _VERSION.fullmatch(version):
+        raise InputError(f"{offer}/{region}.json: version {version!r} is not a number")
+    into.versions.setdefault(offer, version)
     terms = data.get("terms", {}).get("OnDemand", {})
     for sku, product in sorted(data.get("products", {}).items()):
         attrs = product.get("attributes", {})
@@ -308,10 +323,10 @@ def _add_prices(
 ) -> None:
     key, region, usagetype = row
     if len(prices) != 1:
-        raise InputError(f"{usagetype} in {region}: {len(prices)} on-demand prices, expected one")
+        raise InputError(f"{usagetype!r} in {region}: {len(prices)} on-demand prices, expected one")
     unit, usd, effective = prices[0]
     if unit not in UNITS:
-        raise InputError(f"{usagetype} in {region}: unit {unit!r} is not a token unit")
+        raise InputError(f"{usagetype!r} in {region}: unit {unit!r} is not a token unit")
     if usd == 0 and what.meter in CACHE_WRITES:
         # Free cache writes (Amazon Nova) get no meter, so they bill at the input price, the
         # catalog's conservative fallback; the marker only explains that in the note. A zero
@@ -319,7 +334,7 @@ def _add_prices(
         into.prices.append(Price(key, region, FREE_WRITE, what.scope, what.long, usd, effective))
         return
     if usd <= 0:
-        raise InputError(f"{usagetype} in {region}: price {usd} is not positive")
+        raise InputError(f"{usagetype!r} in {region}: price {usd} is not positive")
     per_mtok = (usd * UNITS[unit]).normalize()
     into.prices.append(Price(key, region, what.meter, what.scope, what.long, per_mtok, effective))
 
@@ -684,7 +699,40 @@ def render_block(entries: Sequence[Entry], offer: Offer, checked_on: str) -> str
     for entry in entries:
         lines += render_entry(entry, checked_on)
     lines.append(END)
-    return "\n".join(lines) + "\n"
+    block = "\n".join(lines) + "\n"
+    if not price_block.reads_back(block, [says(e, checked_on) for e in entries]):
+        raise InputError("the generated block does not read back as the entries built")
+    return block
+
+
+def says(entry: Entry, checked_on: str) -> price_block.Entry:
+    """Every field the rendered entry must load to."""
+    spec, price = entry.spec, entry.price
+    out: dict[str, Any] = {
+        "id": entry.catalog_id,
+        "mode": "messages",
+        "currency": "USD",
+        "effective_from": price.effective.isoformat(),
+        "source_url": SOURCE_URL,
+        "verified": True,
+        "checked_on": checked_on,
+        "deployment_type": _DEPLOYMENT[entry.kind],
+        "note": note(entry),
+        "meters": {m: dec(v) for m, v in price.meters},
+        "limits": {k: spec.limits[k] for k in _LIMITS if k in spec.limits},
+    }
+    if entry.regions:
+        out["regions"] = list(entry.regions)
+    if spec.deprecation:
+        out["deprecation_date"] = spec.deprecation
+    if price.long:
+        threshold, inp, output = price.long
+        out["long_context"] = {
+            "threshold_input_tokens": threshold,
+            "input_multiplier": dec(inp),
+            "output_multiplier": dec(output),
+        }
+    return out
 
 
 def split_catalog(text: str) -> tuple[str, str, str]:
@@ -712,7 +760,7 @@ def block_checked_on(block: str) -> str | None:
 # --- downloading -------------------------------------------------------------------------------
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
+class _NoRedirect(price_download.Redirects):
     def redirect_request(  # noqa: PLR0913, PLR0917 (the stdlib's signature)
         self,
         req: urllib.request.Request,
@@ -759,11 +807,12 @@ def download(dest: Path, get: Callable[[str], bytes] = fetch) -> int:
             raise DownloadError(f"{offer}: region_index.json is not JSON") from None
         if not isinstance(index, dict):
             raise DownloadError(f"{offer}: region_index.json is not a JSON object")
+        regions = region_codes(offer, index)
         (dest / offer).mkdir(parents=True)
-        for region, info in sorted(index.get("regions", {}).items()):
-            path = str(info.get("currentVersionUrl", ""))
+        for region in regions:
+            path = str(index["regions"][region].get("currentVersionUrl", ""))
             if not re.fullmatch(
-                rf"/offers/v1\.0/aws/{offer}/\d+/{re.escape(region)}/index\.json", path
+                rf"/offers/v1\.0/aws/{offer}/[0-9]+/{re.escape(region)}/index\.json", path
             ):
                 raise DownloadError(f"{offer} {region}: unexpected file path {path!r}")
             (dest / offer / f"{region}.json").write_bytes(get(f"https://{HOST}{path}"))

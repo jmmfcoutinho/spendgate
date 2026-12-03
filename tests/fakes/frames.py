@@ -25,12 +25,14 @@ def _header(name: str, value: str) -> bytes:
     return bytes([len(n)]) + n + bytes([_STRING_HEADER]) + struct.pack(">H", len(v)) + v
 
 
-def eventstream_frame(event_type: str, payload: Mapping[str, object]) -> bytes:
+def eventstream_frame(
+    event_type: str, payload: Mapping[str, object], *, kind: str = "event"
+) -> bytes:
     """One real AWS event-stream message (prelude CRC, headers, JSON payload, message CRC)."""
     headers = (
-        _header(":event-type", event_type)
+        _header(f":{kind}-type", event_type)
         + _header(":content-type", "application/json")
-        + _header(":message-type", "event")
+        + _header(":message-type", kind)
     )
     body = json.dumps(payload).encode()
     total = 16 + len(headers) + len(body)

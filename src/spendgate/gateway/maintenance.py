@@ -14,12 +14,14 @@ from typing import Protocol
 from spendgate.config import Settings
 from spendgate.gateway.logs import log_event
 from spendgate.gateway.metrics import Metrics
-from spendgate.ledger.port import SweepResult
+from spendgate.ledger.port import SweepResult, SweepStopped
 from spendgate.ledger.usage import RetentionResult
+from spendgate.pipeline.alerts import log_sweep
 from spendgate.pipeline.model import Clock
 
 _DAY_MS = 86_400_000
 _SWEEP_BATCH = 100
+_LOGGED_ROWS = 10  # of the rows a sweep could not process; the next pass names them again
 
 
 class MaintainedLedger(Protocol):
@@ -30,6 +32,10 @@ class MaintainedLedger(Protocol):
     async def delete_calls_older_than(
         self, days: int, now: int, batch: int = 1_000
     ) -> RetentionResult: ...
+
+
+class StuckRows(Exception):
+    """A sweep went through, but left rows it could not process."""
 
 
 class Maintenance:
@@ -60,11 +66,30 @@ class Maintenance:
 
     async def _sweep(self) -> None:
         while True:
-            expired = len((await self._ledger.sweep_expired(self._now(), _SWEEP_BATCH)).expired)
-            if self._metrics is not None:
-                self._metrics.sweeper_expired.inc(expired)  # each one charged in full
-            if expired < _SWEEP_BATCH:  # a full batch means more may be waiting
-                return
+            try:
+                done = await self._ledger.sweep_expired(self._now(), _SWEEP_BATCH)
+            except SweepStopped as stopped:  # what it committed is never due again: report it now
+                self._report(stopped.done)
+                self._report_failed(stopped.done)
+                raise stopped.error from None
+            self._report(done)
+            if len(done.expired) < _SWEEP_BATCH:  # a full batch means more may be waiting
+                break
+        self._report_failed(done)
+        if done.failed:  # the rest of the sweep is done: these stay held and are tried again
+            raise StuckRows(f"{len(done.failed)} could not be processed")
+
+    def _report(self, done: SweepResult) -> None:
+        log_sweep(done, self._settings.ledger_currency)
+        if self._metrics is not None:
+            self._metrics.sweeper_expired.inc(len(done.expired))  # each one charged in full
+
+    def _report_failed(self, done: SweepResult) -> None:
+        for row in done.failed[:_LOGGED_ROWS]:
+            named = {"budget_id" if row.budget else "request_id": row.id}
+            log_event(
+                self._logger, "sweep_row_failed", logging.ERROR, error_class=row.error, **named
+            )
 
     async def _retain(self) -> None:
         now = self._now()

@@ -14,7 +14,10 @@ from http import HTTPStatus
 from spendgate.core.audio import AudioError, measure
 from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
+from spendgate.core.outcomes import Least
+from spendgate.core.sent import Sent
 from spendgate.providers import azure_speech_shapes as shapes
+from spendgate.providers import billing
 from spendgate.providers import openai_shapes as openai
 from spendgate.providers.azure_openai_auth import AccessToken, EntraTokens
 from spendgate.providers.port import (
@@ -28,11 +31,14 @@ from spendgate.providers.port import (
     UpstreamRequest,
     UpstreamResponse,
     never_raises_error,
+    never_raises_least,
     never_raises_response,
     never_raises_usage,
 )
 
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
+# What Microsoft answers a refused key with: free (`least`). Only a 401 has the token replaced.
+_KEY_REFUSED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
 
 type TokenSource = Callable[[], AccessToken]
 
@@ -66,6 +72,12 @@ class AzureSpeech:
         except Untranslatable as refused:
             return refused.refusal
         return None
+
+    def render(self, req: CleanRequest) -> Sent:
+        # The `definition` part is ours, a fixed few bytes inside the slack, and the audio is sent
+        # byte for byte: nothing the caller wrote is translated.
+        self._check(req)
+        return Sent(req.body, lambda: b"{}")
 
     async def prepare(self, deployment: Deployment) -> None:
         """Entra: fetch the token in a worker thread when none is cached outside the margin."""
@@ -112,6 +124,24 @@ class AzureSpeech:
         if response.status == HTTPStatus.UNAUTHORIZED:  # perhaps revoked; a 403 denies one request
             self._tokens.rejected()
         return shapes.map_error(response)
+
+    @never_raises_least
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """Microsoft does not say that a rejected transcription is free, and its meter suggests
+        otherwise: "Speech to text hours are measured as the hours of audio sent to the service"
+        (azure.microsoft.com/pricing/details/speech). Only a refused key is free: "Connection
+        requests without a valid Ocp-Apim-Subscription-Key or Authorization header are rejected
+        with a status of 403 or 401" (speech-service/troubleshooting). That page is about the Speech
+        SDK and silent on billing; that a fast transcription 403 is a refused key is our reading.
+        The rest costs the whole hold, which is the input part: the meter is the audio sent, and
+        a transcript adds nothing to it.
+        """
+        if response.status < HTTPStatus.BAD_REQUEST:
+            return billing.answered(response)
+        ours = response.status in _KEY_REFUSED
+        own = billing.at_host(deployment.base_url, *billing.AZURE_SPEECH)
+        err = shapes.map_error(response)
+        return billing.rejected(response, err, own=own, output=True, ours=ours)
 
     def _check(self, req: CleanRequest) -> bytes:
         if req.endpoint != TRANSCRIPTIONS:

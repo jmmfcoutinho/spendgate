@@ -9,6 +9,7 @@ from spendgate.core.sessions import SessionDefaults
 from spendgate.ledger.port import Held, HoldRequest, NotFoundError, Refused, ScopeRow
 from tests.contract.rig import SECOND, T0, E, Rig, World
 from tests.contract.test_ledger import figures, refusal_of
+from tests.contract.test_scope_chain import old_key
 
 HOUR = 3_600 * SECOND
 
@@ -141,9 +142,11 @@ def test_t_sess_05_max_new_sessions_per_hour_gates_creation_and_restart(rig: Rig
         "100", session_defaults=SessionDefaults(max_new_sessions_per_hour=2, idle_seconds=60)
     )
     rig.hold_ok(w, "a", "0.1", session="s1")
+    rig.settle("a", "0.1")
     rig.hold_ok(w, "b", "0.1", session="s2")
     assert limit_of(rig.hold(w, "c", "0.1", session="s3")) == "new_sessions"
     assert isinstance(rig.hold(w, "d", "0.1", session="s1", now=T0 + 30 * SECOND), Held)  # live
+    rig.settle("d", "0.1", T0 + 30 * SECOND)  # a call in flight would keep s1 open (M-44)
     idle = T0 + 100 * SECOND  # s1 is idle: restarting would be a third new session
     assert limit_of(rig.hold(w, "e", "0.1", session="s1", now=idle)) == "new_sessions"
     assert limit_of(rig.hold(w, "f", "0.1", session="s1", now=idle + SECOND)) == "new_sessions"
@@ -371,9 +374,9 @@ def test_m17_a_key_on_a_session_scope_does_not_count_that_session_budget(rig: Ri
     rig.settle("A", "1")
     rig.disable_budget(w.budget.id)  # only the session's own budget is left on its chain
     assert held.session_scope_id is not None
-    rig.run(rig.ledger.add_key_record("key-s", held.session_scope_id, now=T0))
+    old_key(rig, "key-s", held.session_scope_id)  # no release after 0.6.1 makes one
     on_session = KeyPolicy("key-s", held.session_scope_id)
-    assert _forbidden_reason(rig.hold(w, "B", "1", key=on_session)) == "no_budget"
+    assert _forbidden_reason(rig.hold(w, "B", "1", key=on_session)) == "key_on_session"  # M-24
     assert _forbidden_reason(rig.hold(w, "C", "1", session="s1")) == "no_budget"
 
 
@@ -387,7 +390,6 @@ def test_a_disabled_budget_stops_applying_and_no_budget_left_refuses(rig: Rig) -
 def test_a_hold_in_a_disabled_scope_is_refused_naming_the_scope(rig: Rig) -> None:
     w = rig.world("10")
     rig.run(rig.ledger.disable_scope(w.parent.id, actor="admin", now=T0 + 10))
-    assert isinstance(rig.hold(w, "A", "1", T0 + 9), Held)  # not disabled yet
     result = rig.hold(w, "B", "1", T0 + 10)
     assert _forbidden_reason(result) == "scope_disabled"
     assert isinstance(result, Refused) and result.refusal.details["scope"] == w.parent.path

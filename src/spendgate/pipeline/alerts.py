@@ -14,6 +14,8 @@ from datetime import UTC, datetime
 
 from spendgate.core.budgets import BudgetAlert, Period
 from spendgate.core.money import Money
+from spendgate.ledger.port import SweepResult
+from spendgate.pipeline.settle import log_full
 
 BUDGET_LOGGER = "spendgate.budget"
 FIELDS_ATTR = "spendgate_fields"  # the record attribute the gateway's JSON formatter reads
@@ -53,3 +55,11 @@ def log_alerts(alerts: Iterable[BudgetAlert], currency: str, logger: logging.Log
             logger.warning("budget %s", text, extra={FIELDS_ATTR: fields})
         except Exception:  # noqa: S112 - the next alert may still log
             continue
+
+
+def log_sweep(done: SweepResult, currency: str) -> None:
+    """What a sweep did to budgets: no request is there to report it. A budget it blocked, and the
+    holds that filled a period, as a settlement reports them (M-22)."""
+    log_alerts(done.alerts, currency)
+    for request_id in done.full:
+        log_full(request_id)

@@ -11,7 +11,8 @@ from datetime import UTC, datetime, timedelta
 
 from spendgate.cli.client import EXIT_REFUSED, Client, CliError, Json
 from spendgate.cli.render import dash, money, table
-from spendgate.core.money import MoneyError, parse_amount
+from spendgate.core.errors import ErrorCode
+from spendgate.core.money import AmountTooLarge, MoneyError, parse_limit
 from spendgate.gateway.admin_http import money_json
 
 type Output = tuple[Json, str]
@@ -28,7 +29,9 @@ def items(data: Json, key: str = "data") -> list[Json]:
 def amount(text: str) -> Json:
     """`"50 EUR"` as an API Money object."""
     try:
-        parsed = parse_amount(text)
+        parsed = parse_limit(text)
+    except AmountTooLarge as exc:
+        raise CliError(EXIT_REFUSED, str(exc)) from None
     except MoneyError:
         raise CliError(EXIT_REFUSED, f"{text!r} is not an amount like '50 EUR'") from None
     return dict(money_json(parsed.nano, parsed.currency))
@@ -80,6 +83,18 @@ async def _key_rows(c: Client, keys: list[Json], *, paths: bool = True) -> str:
     return table(("ID", "NAME", "SCOPE", "PREFIX", "EXPIRES", "REVOKED"), rows)
 
 
+async def _on_key(c: Client, method: str, path: str, body: Json | None = None) -> Json:
+    """One call on `/keys/{id}`. The API answers `not_found` for an admin key, which someone
+    stopping a leaked one must not read as "it does not exist" (ADR-0040)."""
+    try:
+        return await c.call(method, f"{BASE}/keys/{path}", body=body)
+    except CliError as exc:
+        if not str(exc).startswith(ErrorCode.NOT_FOUND.value):
+            raise
+        hint = "for an admin key use `spendgate admin-keys` with --local on the gateway's host"
+        raise CliError(exc.code, f"{exc} ({hint})") from None
+
+
 async def keys_create(c: Client, a: Namespace) -> Output:
     limits = _compact(
         rpm=a.rpm, tpm=a.tpm, max_concurrent=a.max_concurrent, max_output_tokens=a.max_output_tokens
@@ -114,29 +129,36 @@ async def keys_update(c: Client, a: Namespace) -> Output:
         )
     body: Json = {}
     if changes:
-        current = await c.call("GET", f"{BASE}/keys/{a.key_id}")
+        current = await _on_key(c, "GET", a.key_id)
         kept = current.get("limits")
         body["limits"] = {**(kept if isinstance(kept, dict) else {}), **changes}
     if models is not None:
         body["allowed_models"] = models
-    done = await c.call("PATCH", f"{BASE}/keys/{a.key_id}", body=body)
+    done = await _on_key(c, "PATCH", a.key_id, body)
     return done, f"updated {done['id']}"
 
 
 async def keys_list(c: Client, a: Namespace) -> Output:
     query = _strs(scope_id=a.scope, include_revoked="true" if a.include_revoked else None)
+    if a.on_session:
+        query |= {"on_session": "true", "limit": "500"}
     data = await c.call("GET", f"{BASE}/keys", query=query)
+    while a.on_session and data["next_cursor"]:  # all of them: these are for cleaning up
+        more = await c.call(
+            "GET", f"{BASE}/keys", query=query | {"cursor": str(data["next_cursor"])}
+        )
+        data = more | {"data": items(data) + items(more)}
     return data, await _key_rows(c, items(data), paths=not _json(a))
 
 
 async def keys_revoke(c: Client, a: Namespace) -> Output:
-    done = await c.call("POST", f"{BASE}/keys/{a.key_id}/revoke")
+    done = await _on_key(c, "POST", f"{a.key_id}/revoke")
     return done, f"revoked {done['id']}"
 
 
 async def keys_rotate(c: Client, a: Namespace) -> Output:
     body = _compact(grace_seconds=a.grace_seconds)
-    made = await c.call("POST", f"{BASE}/keys/{a.key_id}/rotate", body=body)
+    made = await _on_key(c, "POST", f"{a.key_id}/rotate", body)
     note = "the old key stays valid for the grace period"
     text = f"new key {made['id']}; {note}\n\nsecret (shown once, store it now): {made['secret']}"
     return made, text
@@ -269,6 +291,7 @@ async def status(c: Client, a: Namespace) -> Output:
     alerts = items(data, "budget_alerts")
     lines.append(
         f"budget alerts: {len(alerts)}"
+        + (" (there are more)" if data.get("budget_alerts_truncated") else "")
         + "".join(f"\n  {x['kind']}  scope {x['scope_id']}" for x in alerts)
     )
     return data, "\n".join(lines)

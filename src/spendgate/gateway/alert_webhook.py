@@ -16,11 +16,12 @@ import hmac
 import json
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime
 
 import httpx
 
-from spendgate.config import WebhookTarget
+from spendgate.config import Secret, WebhookTarget
 from spendgate.core.budgets import AlertKind
 from spendgate.gateway.logs import log_event, redact
 from spendgate.gateway.metrics import Metrics
@@ -117,6 +118,11 @@ class WebhookAlerts(logging.Handler):
     def logger(self) -> logging.Logger:
         """Where this handler's own events go (`spendgate.call`), never the budget logger."""
         return self._logger
+
+    def resign(self, secret: Secret) -> None:
+        """Sign from the next delivery on with `secret` (it was rotated); one under way keeps its
+        signature through its retries."""
+        self._target = replace(self._target, signing_secret=secret)
 
     def pending(self) -> int:
         """Warnings queued and not yet taken by the poster."""

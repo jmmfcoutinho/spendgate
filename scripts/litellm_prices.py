@@ -69,6 +69,7 @@ from decimal import Context, Decimal
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import price_download
 import yaml
 
 from spendgate.core.litellm import (
@@ -83,6 +84,7 @@ from spendgate.core.litellm import (
     convert_meters,
     dec_str,
     draft_entry,
+    entry_problem,
     header,
     index,
     long_contexts,
@@ -153,12 +155,17 @@ def raw_url(commit: str) -> str:
 
 
 def download(url: str) -> bytes:
+    opener = urllib.request.build_opener(price_download.SameHost)
     request = urllib.request.Request(url, headers={"User-Agent": "spendgate-price-crosscheck"})  # noqa: S310
+
+    def read() -> bytes:
+        with opener.open(request, timeout=TIMEOUT_SECONDS) as resp:
+            return price_download.read_whole(resp, MAX_BYTES)
+
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as resp:  # noqa: S310
-            body: bytes = resp.read(MAX_BYTES + 1)
-    except OSError as exc:
-        raise InputError(f"cannot download {url} ({type(exc).__name__}: {exc})") from None
+        body = price_download.get(read)
+    except price_download.DownloadFailed as exc:
+        raise InputError(f"cannot download {url} ({exc})") from None
     if len(body) > MAX_BYTES:
         raise InputError(f"{url} is larger than {MAX_BYTES} bytes; refusing it")
     return body
@@ -767,6 +774,14 @@ def schema_errors(validator: "Draft202012Validator", entry: Mapping[str, Any]) -
     )
 
 
+def draft_errors(validator: "Draft202012Validator", entry: Mapping[str, Any]) -> list[str]:
+    """Why a draft is left out: the schema, else the rules `spendgate catalog import` applies."""
+    if errors := schema_errors(validator, entry):
+        return errors
+    problem = entry_problem(entry)
+    return [] if problem is None else [problem]
+
+
 def dump_catalog(entries: Sequence[Mapping[str, Any]], top: str) -> str:
     body = yaml.safe_dump(
         {"catalog_version": 1, "models": list(entries)}, sort_keys=False, width=100
@@ -784,7 +799,7 @@ def run_import(source: Source, names: Sequence[str], today: date) -> tuple[str, 
             problems.append(f"{name}: not a mappable LiteLLM entry for our providers")
             continue
         entry = draft_entry(m, source, today)
-        if errors := schema_errors(validator, entry):
+        if errors := draft_errors(validator, entry):
             problems.append(f"{name}: draft does not validate ({'; '.join(errors)})")
             continue
         entries.append(entry)
@@ -799,7 +814,7 @@ def run_override(source: Source, ours: Iterable[Ours], today: date) -> tuple[str
         if entry_id in have or (m := base_entry(variants)) is None:
             continue
         entry = draft_entry(m, source, today)
-        if schema_errors(validator, entry):
+        if draft_errors(validator, entry):
             skipped.append(m.key)
             continue
         entries.append(entry)

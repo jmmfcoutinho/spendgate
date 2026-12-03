@@ -8,10 +8,11 @@ valid YAML with nodes replaced (huge or negative numbers, NaN, wrong types, odd 
 inline secret values, duplicated keys, anchors and tags), byte-level damage, or plain junk.
 
 Invariants: only the documented error types are raised (`ApiError` for cursors and times,
-`UsageQueryError` for the query, `ConfigError` for the configuration); a cursor round-trips and
-decodes to exactly the requested types; times land in range; user-controlled strings reach the SQL
-only as bound parameters; no secret value (an inline secret pasted into the YAML, a secret an
-`env:` reference resolved to) appears in any configuration error.
+`UsageQueryError` for the query, `ConfigError` for the configuration); a cursor whose parts a list
+could have made round-trips and decodes to exactly the requested types, and any other is refused;
+times land in range; user-controlled strings reach the SQL only as bound parameters; no secret
+value (an inline secret pasted into the YAML, a secret an `env:` reference resolved to) appears in
+any configuration error.
 """
 
 import contextlib
@@ -50,7 +51,29 @@ NOW = 1_800_000_000_000
 _URLSAFE = string.ascii_letters + string.digits + "-_="
 
 _SHAPES = [(int,), (int, str), (str, int), (int, int, str), (str,)]
-_PARTS = st.lists(st.one_of(st.integers(-(2**70), 2**70), st.text(max_size=20)), max_size=4)
+# The rule the cursors follow, spelled out here and not imported: what the ledger cannot store is
+# `invalid_request`, a cursor that is not well formed too (docs/protocol.md section 6, T-ADM-28).
+# Well formed is a part a list could have put there: an integer in 0..2^63 - 1, or text with no
+# NUL character and no half of a surrogate pair.
+_INT64_MAX = 2**63 - 1
+_EDGES: st.SearchStrategy[int | str] = st.sampled_from(
+    [-1, 0, _INT64_MAX, _INT64_MAX + 1, -(2**63), "\x00", "a\x00b", "\ud800", "x\udfff"]
+)
+_PARTS = st.lists(st.one_of(st.integers(-(2**70), 2**70), st.text(max_size=20), _EDGES), max_size=4)
+
+
+def well_formed(part: object) -> bool:
+    if isinstance(part, bool):
+        return False
+    if isinstance(part, int):
+        return 0 <= part <= _INT64_MAX
+    return (
+        isinstance(part, str)
+        and "\x00" not in part
+        and not any("\ud800" <= c <= "\udfff" for c in part)
+    )
+
+
 _RAW_CURSORS = st.one_of(
     st.none(),
     st.text(max_size=60),
@@ -89,13 +112,23 @@ def check_cursor(case: tuple[str | None, tuple[type, ...]]) -> None:
     else:
         assert out is not None and len(out) == len(shape)
         assert all(type(v) is t for v, t in zip(out, shape, strict=True))
+        assert all(map(well_formed, out)), f"read as a position: {out!r}"
 
 
 def check_cursor_roundtrip(parts: list[int | str]) -> None:
+    """A cursor a list could have made is that position again; any other one is refused."""
     shape = tuple(type(p) for p in parts)
     if not parts:
         return
-    assert decode_cursor(encode_cursor(*parts), shape) == tuple(parts)
+    expected = all(map(well_formed, parts))
+    try:
+        out = decode_cursor(encode_cursor(*parts), shape)
+    except ApiError as exc:
+        assert not expected, f"refused a cursor a list could have made: {parts!r}"
+        assert exc.refusal.code is ErrorCode.INVALID_REQUEST and exc.refusal.param == "cursor"
+        return
+    assert expected, f"read a cursor no list could have made as a position: {parts!r}"
+    assert out == tuple(parts)
 
 
 # --- times -------------------------------------------------------------------------------------

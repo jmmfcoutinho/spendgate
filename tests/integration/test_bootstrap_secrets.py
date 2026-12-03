@@ -221,7 +221,7 @@ async def test_a_failure_after_the_first_key_keeps_its_secret_in_the_file(
 ) -> None:
     """Each secret is synced to the file as its key is created, not when the run ends."""
     config = write_config(tmp_path, monkeypatch)
-    real, made = KeyService.create_key, list[int]()
+    real, made = KeyService.create_key_once, list[int]()
 
     async def second_fails(self: KeyService, *args: object, **kwargs: object) -> object:
         if made:
@@ -229,7 +229,7 @@ async def test_a_failure_after_the_first_key_keeps_its_secret_in_the_file(
         made.append(1)
         return await real(self, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(KeyService, "create_key", second_fails)
+    monkeypatch.setattr(KeyService, "create_key_once", second_fails)
     out = tmp_path / "keys.jsonl"
     with pytest.raises(RuntimeError):
         await serve._migrate(

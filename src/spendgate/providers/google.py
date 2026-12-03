@@ -1,25 +1,29 @@
 """Google adapter: Gemini API (API key) and Vertex AI (service account or ADC), chat only.
 
-One adapter, two auth strategies, one wire shape. `translate()` rebuilds a Gemini body from
-validated OpenAI chat fields (refusing what it cannot carry, never dropping silently);
+One adapter, two auth strategies, one wire shape. `render()` rebuilds a Gemini body from validated
+OpenAI chat fields (`google_request`, refusing what it cannot carry, never dropping silently);
 `response()` and `relay()` map answers back (`google_shapes`, `google_stream`).
 """
 
 import json
 import re
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
+from functools import partial
 from http import HTTPStatus
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.core.media import IMAGE_MIME_TYPES, inline_image
+from spendgate.core.outcomes import Least
+from spendgate.core.sent import Sent
+from spendgate.providers import billing
 from spendgate.providers.google_credentials import (
     Credentials,
     VertexTokens,
     application_default,
     service_account,
 )
+from spendgate.providers.google_request import JSON_FIELDS, STRUCTURED, chat_to_gemini
 from spendgate.providers.google_shapes import (
     as_list,
     as_text,
@@ -35,7 +39,6 @@ from spendgate.providers.port import (
     AuthMode,
     CleanRequest,
     Deployment,
-    Json,
     SseLimits,
     StreamRelay,
     Untranslatable,
@@ -44,21 +47,16 @@ from spendgate.providers.port import (
     UpstreamResponse,
     held_ceiling,
     never_raises_error,
+    never_raises_least,
     never_raises_response,
     never_raises_usage,
     retry_after_seconds,
+    wire_json,
 )
 from spendgate.providers.sse import asked_for_usage
 
 CHAT = "/v1/chat/completions"
 _SAFE = re.compile(r"[A-Za-z0-9._-]+")  # config values that land in the URL path
-# Gemini's image-understanding page lists png, jpeg, webp, heic and heif, not gif: a type it does
-# not document is refused rather than sent (heic and heif are not priceable images here at all).
-_GEMINI_IMAGES = IMAGE_MIME_TYPES - {"image/gif"}
-_PASSED = frozenset(
-    {"model", "messages", "max_tokens", "max_completion_tokens", "temperature", "top_p", "stop"}
-    | {"tools", "tool_choice", "response_format", "stream", "user", "store", "stream_options"}
-)
 # Statuses that mean our own credentials, project or model name are wrong, not the caller's request.
 _OPERATOR_FAULTS = frozenset(
     {"UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND", "FAILED_PRECONDITION"}
@@ -66,156 +64,6 @@ _OPERATOR_FAULTS = frozenset(
 # Our key, billing or model config, not the caller (protocol.md 4.2 rule 1): a Gemini API account
 # out of prepaid credit answers 402 RESOURCE_EXHAUSTED, whatever the status name says.
 _OPERATOR_STATUSES = frozenset({401, 402, 403, 404})
-_TOOL_KEYS = (("description", "description"), ("parameters", "parametersJsonSchema"))
-
-
-def _part(part: Json, where: str) -> Json:
-    kind = dig(part, "type")
-    if kind == "text" and isinstance(dig(part, "text"), str):
-        return {"text": dig(part, "text")}
-    # Gemini would fetch a remote URL itself (SSRF), so only inline data is allowed; and only an
-    # image, since Gemini bills inline video, audio or PDF by its length, not as one image (M-14).
-    url = dig(part, "image_url", "url") if kind == "image_url" else None
-    image = inline_image(url, _GEMINI_IMAGES)
-    if image is None:
-        raise Untranslatable(
-            "Only text and image parts are supported; images must be an inline base64 "
-            "data:image/png, jpeg or webp URL for Gemini.",
-            where,
-        )
-    return {"inlineData": {"mimeType": image[0], "data": image[1]}}
-
-
-def _parts(content: Json, where: str) -> list[Json]:
-    if content is None:
-        return []
-    if isinstance(content, str):
-        return [{"text": content}] if content else []
-    if not isinstance(content, list):
-        raise Untranslatable("Message content must be text or a list of parts.", where)
-    return [_part(p, f"{where}[{j}]") for j, p in enumerate(content)]
-
-
-def _call_part(call: Json, where: str) -> tuple[str, str, Json]:
-    """(call id, function name, Gemini functionCall part) for one OpenAI tool call."""
-    name = as_text(dig(call, "function", "name"))
-    args = load(as_text(dig(call, "function", "arguments")) or "{}")
-    if not name or args is None:
-        raise Untranslatable("A tool call needs a name and JSON-object arguments.", where)
-    part: dict[str, Json] = {"functionCall": {"name": name, "args": args}}
-    if isinstance(signature := dig(call, "extra_content", "google", "thought_signature"), str):
-        # Gemini 3 needs its thought signature echoed back with the function call.
-        part["thoughtSignature"] = signature
-    return as_text(dig(call, "id")), name, part
-
-
-def _tool_result(message: Json, names: Mapping[str, str], where: str) -> Json:
-    name = names.get(as_text(dig(message, "tool_call_id")))
-    if name is None:
-        raise Untranslatable("A tool message must answer an earlier tool call.", where)
-    parts = _parts(dig(message, "content"), where)
-    text = "".join(as_text(dig(p, "text")) for p in parts)
-    response = load(text) or {"result": text}
-    return {"functionResponse": {"name": name, "response": response}}
-
-
-def _contents(messages: Json) -> tuple[list[Json], list[Json]]:
-    """Gemini contents plus system parts; consecutive tool results share one user turn."""
-    if not isinstance(messages, list) or not messages:
-        raise Untranslatable("messages must be a non-empty list.", "messages")
-    contents: list[Json] = []
-    system: list[Json] = []
-    names: dict[str, str] = {}
-    results: list[Json] | None = None  # the open user turn collecting tool results
-    for i, message in enumerate(messages):
-        where, role = f"messages[{i}]", dig(message, "role")
-        if role == "tool":
-            if results is None:
-                results = []
-                contents.append({"role": "user", "parts": results})
-            results.append(_tool_result(message, names, where))
-            continue
-        results = None
-        parts = _parts(dig(message, "content"), f"{where}.content")
-        if role in ("system", "developer"):
-            system += parts
-        elif role in ("user", "assistant"):
-            for k, call in enumerate(as_list(dig(message, "tool_calls"))):
-                call_id, name, part = _call_part(call, f"{where}.tool_calls[{k}]")
-                names[call_id] = name
-                parts.append(part)
-            contents.append({"role": "model" if role == "assistant" else "user", "parts": parts})
-        else:
-            raise Untranslatable("Unsupported message role.", f"{where}.role")
-    return contents, system
-
-
-def _tools(tools: Json) -> list[Json]:
-    declarations: list[Json] = []
-    for i, tool in enumerate(as_list(tools)):
-        where, fn = f"tools[{i}]", dig(tool, "function")
-        if dig(tool, "type") != "function" or not as_text(dig(fn, "name")):
-            raise Untranslatable("Only function tools are supported.", where)
-        if dig(fn, "strict") is True:  # Gemini cannot guarantee strict schemas
-            raise Untranslatable(
-                "strict function schemas are not supported.", f"{where}.function.strict"
-            )
-        decl: dict[str, Json] = {"name": dig(fn, "name")}
-        decl |= {t: v for s, t in _TOOL_KEYS if (v := dig(fn, s)) is not None}
-        declarations.append(decl)
-    return [{"functionDeclarations": declarations}]
-
-
-def _tool_config(choice: Json) -> Json:
-    modes = {"auto": "AUTO", "none": "NONE", "required": "ANY"}
-    if isinstance(choice, str) and choice in modes:
-        return {"functionCallingConfig": {"mode": modes[choice]}}
-    name = as_text(dig(choice, "function", "name"))
-    if dig(choice, "type") != "function" or not name:
-        raise Untranslatable("Unsupported tool_choice.", "tool_choice")
-    return {"functionCallingConfig": {"mode": "ANY", "allowedFunctionNames": [name]}}
-
-
-def _generation_config(body: Mapping[str, Json], ceiling: int) -> dict[str, Json]:
-    # The ceiling the hold was sized with; the client's own fields are not read again (M-15).
-    config: dict[str, Json] = {"maxOutputTokens": ceiling}
-    config |= {
-        t: body[s] for s, t in (("temperature", "temperature"), ("top_p", "topP")) if s in body
-    }
-    if (stop := body.get("stop")) is not None:
-        config["stopSequences"] = [stop] if isinstance(stop, str) else stop
-    if "response_format" in body:
-        kind = dig(body["response_format"], "type")
-        if kind == "json_schema":
-            config["responseMimeType"] = "application/json"
-            config["responseJsonSchema"] = dig(body["response_format"], "json_schema", "schema")
-        elif kind != "text":
-            raise Untranslatable("Only text and json_schema response formats.", "response_format")
-    return config
-
-
-def _check_fields(body: Mapping[str, Json]) -> None:
-    for key in body:
-        if key not in _PASSED:
-            raise Untranslatable(f"{key} is not supported for Gemini models.", key)
-
-
-def chat_to_gemini(body: Mapping[str, Json], ceiling: int) -> dict[str, Json]:
-    """The Gemini request body for an OpenAI chat body; raises `Untranslatable`.
-
-    `ceiling` is the output ceiling the hold was sized with, sent as the only `maxOutputTokens`.
-    """
-    _check_fields(body)
-    contents, system = _contents(body.get("messages"))
-    config = _generation_config(body, ceiling)
-    out: dict[str, Json] = {"contents": contents, "generationConfig": config}
-    if system:
-        out["systemInstruction"] = {"parts": system}
-    if body.get("tools"):
-        out["tools"] = _tools(body["tools"])
-    if "tool_choice" in body:
-        out["toolConfig"] = _tool_config(body["tool_choice"])
-    return out
 
 
 class GoogleProvider:
@@ -235,12 +83,16 @@ class GoogleProvider:
         )
 
     def validate(self, req: CleanRequest) -> Refusal | None:
-        """Chat completions only; field refusals come from `translate`, after the ceiling."""
+        """Chat completions only; field refusals come from `render`, after the ceiling."""
         if req.endpoint != CHAT:
             return Refusal(
                 ErrorCode.INVALID_REQUEST, "Google supports chat completions only.", "endpoint"
             )
         return None
+
+    def render(self, req: CleanRequest) -> Sent:
+        gemini = chat_to_gemini(req.body, held_ceiling(req, "max_completion_tokens"))
+        return Sent(gemini, partial(wire_json, gemini), JSON_FIELDS, STRUCTURED)
 
     async def prepare(self, deployment: Deployment) -> None:
         """Vertex: load and refresh the token (service account or ADC) in a worker thread."""
@@ -250,8 +102,7 @@ class GoogleProvider:
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         if (refusal := self.validate(req)) is not None:
             raise Untranslatable(refusal.message, refusal.param)
-        gemini = chat_to_gemini(req.body, held_ceiling(req, "max_completion_tokens"))
-        body = json.dumps(gemini, separators=(",", ":")).encode()
+        body = req.wire or self.render(req).wire
         method = "streamGenerateContent" if req.stream else "generateContent"
         url, headers = self._target(deployment, method)
         if req.stream:
@@ -332,6 +183,20 @@ class GoogleProvider:
         retry = retry_after_seconds(response.headers)
         fault = _deployment_fault(status_name, reasons)
         return UpstreamError(code, True, response.status, retry, text, fault)
+
+    @never_raises_least
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """Google bills no error answer of either API.
+
+        Gemini API billing page (aistudio.google.com/docs/billing): "HTTP 4xx or 5xx error
+        (request still counts against quota) | Not billed | Not billed" (input, output). Vertex AI
+        pricing (cloud.google.com/vertex-ai/generative-ai/pricing): "You're charged only for
+        requests that return a 200 response code." Read 2026-11-30; neither page is dated.
+        """
+        if response.status < HTTPStatus.BAD_REQUEST:
+            return billing.answered(response)
+        own = billing.at_google(deployment.base_url)
+        return billing.rejected(response, self.error(response), own=own, output=True, free=True)
 
 
 def _deployment_fault(status_name: str, reasons: tuple[str, ...]) -> bool:

@@ -12,7 +12,8 @@
         "finish_reason": null
       }
     ],
-    "usage": null
+    "usage": null,
+    "service_tier": "default"
   },
   {
     "id": "c",
@@ -24,7 +25,8 @@
         "finish_reason": "stop"
       }
     ],
-    "usage": null
+    "usage": null,
+    "service_tier": "default"
   },
   {
     "id": "c",
@@ -40,6 +42,7 @@
       "completion_tokens_details": {
         "reasoning_tokens": 100
       }
-    }
+    },
+    "service_tier": "default"
   }
 ]

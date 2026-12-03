@@ -97,3 +97,49 @@ def split[E: Scoped](
         if len({id(e) for e in found.values()}) > 1:
             return found
     return None
+
+
+def outdated[E: Scoped](
+    ours: Iterable[E], theirs: Iterable[E], today: date | None
+) -> set[tuple[E, E]]:
+    """(our entry, their entry) where theirs replaces ours in lookup on `today` or later.
+
+    Per Region as lookup counts candidates: for each Region an entry of theirs prices (none, for a
+    region-less one), the entry of ours it displaces is our newest one dated before it, and it
+    prices until the next entry of the tier, ours or theirs. A window ended by `today` is left out;
+    with `today` None, every window counts.
+    """
+    mine: dict[str, list[E]] = {}
+    for e in ours:
+        mine.setdefault(e.id, []).append(e)
+    rivals: dict[str, list[E]] = {}
+    for e in theirs:
+        if e.id in mine:
+            rivals.setdefault(e.id, []).append(e)
+    found: set[tuple[E, E]] = set()
+    for id_, group in rivals.items():
+        for later in group:
+            for region in later.regions or (None,):
+                shown = _displaced(mine[id_], group, later, region, today)
+                if shown is not None:
+                    found.add((shown, later))
+    return found
+
+
+def _displaced[E: Scoped](
+    mine: Sequence[E], group: Sequence[E], later: E, region: Region, today: date | None
+) -> E | None:
+    """Our entry that `later` displaces in `region`'s tier, while its window is open."""
+    start = later.effective_from
+    tier = [e for e in (*mine, *group) if _in_tier(e, region)]
+    ends = min((e.effective_from for e in tier if e.effective_from > start), default=None)
+    if today is not None and ends is not None and ends <= today:
+        return None
+    before = [e for e in mine if _in_tier(e, region) and e.effective_from < start]
+    return max(before, key=lambda e: e.effective_from, default=None)
+
+
+def _in_tier(entry: Scoped, region: Region) -> bool:
+    if region is None:
+        return entry.regions is None
+    return entry.regions is not None and region in entry.regions

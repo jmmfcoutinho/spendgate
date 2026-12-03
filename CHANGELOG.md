@@ -6,8 +6,298 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
+A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
+that are not fixed here: #147, #155 and #159.
+
+**Upgrading from 0.6.1:** before you upgrade, list the voices of every ElevenLabs deployment in
+`elevenlabs.voices`; on Postgres, grant the gateway's role `UPDATE` on `kill_switches` and `keys`
+where it does not own them; run `spendgate check-config` with the new version and fix what it
+refuses; move keys on session scopes to the scope above; and raise a key's `tpm` or per-call ceiling
+where it is below the new hold of Azure gpt-4o-mini-transcribe or of custom token-billed speech. The
+first five bullets below say why: without each step those calls are refused (on Postgres every
+call), or `serve` does not start. No database migration is needed. What a rejected call costs
+changes: one catalog setting stops loading (`free_statuses`, below), and callers can be charged for
+calls that were free.
+
+- **Every ElevenLabs deployment must list its voices.** An ElevenLabs call is now refused (400
+  `invalid_request`, `param` `voice`, nothing held or sent) unless its voice is in the new
+  `elevenlabs.voices`, with its credit multiplier on your plan: `1` for a voice at the standard rate,
+  more for a Voice Library voice with its own rate. Until the list has a voice, every ElevenLabs call is
+  refused, and `check-config`, `serve` and library mode warn once per ElevenLabs route. Before you
+  upgrade, list the voices your callers use; [ElevenLabs voices](docs/operations.md#elevenlabs-voices)
+  says how to find a multiplier. ElevenLabs retires its default voices on 2026-12-31: list the voices
+  you replace them with too. The list is read at start, so a change needs a restart. A voice listed
+  at `1` is held and charged as before (ADR-0054).
+- **Postgres role grants.** Every hold now takes `LOCK TABLE kill_switches IN SHARE MODE` and
+  `SELECT ... FOR KEY SHARE` on its key's row (a hold with a session already took `FOR NO KEY UPDATE`
+  there). Postgres allows the first only with `UPDATE`, `DELETE` or `TRUNCATE` on `kill_switches`, and
+  the second only with `UPDATE` on `keys`. A role without them starts and then refuses every call
+  (`ledger_unavailable`). Where the gateway's role does not own the tables, run
+  `GRANT UPDATE ON kill_switches, keys TO <role>` before you upgrade (see
+  [Upgrades and rollbacks](docs/operations.md#upgrades-and-rollbacks)).
+- **Run `spendgate check-config` with the new version.** It now refuses, and `serve` does not start
+  on (exit 3), a configuration or catalog with an amount above 2^63 - 1, a custom catalog entry the
+  new checks refuse, `free_statuses` with 529 for a provider other than `anthropic`, and OpenAI
+  routes whose regions or region-less overrides conflict, and an override that copies an Azure OpenAI
+  entry whose Regions grew; library mode with `config=` raises
+  `ConfigError` for the same, and for a routed model past its deprecation date. It also runs the
+  `bootstrap` checks. Each case has its bullet below.
+- **Keys on session scopes** are refused on every call (`forbidden`, `key_on_session`). Find them with
+  `spendgate keys list --on-session --include-revoked`, create those keys on the scope above and revoke
+  the old ones. Every other key works as before (ADR-0041).
+- **Keys with a `tpm` limit or a per-call ceiling** below the new hold of Azure
+  gpt-4o-mini-transcribe (2,096 more output tokens) or of custom token-billed speech (held at the
+  entry's output limit) are refused every such call: raise them before you upgrade (both are
+  described below).
+- **Largest amount.** Every amount and sum in the ledger now fits its int64 column, on both backends
+  ([ADR-0039](docs/adr/0039-amounts-fit-int64.md)). A configuration, catalog or request with an amount
+  above 9223372036.854775807 (2^63 - 1 nano-units) or an integer limit above 2^63 - 1 is refused:
+  check with `spendgate check-config`. `migrate --bootstrap` and `serve` refuse such a
+  `bootstrap.budgets` cap also where the budget exists from an earlier value: lower it. If a SQLite
+  budget answers `ledger_unavailable`, or ever had more than 9.2 billion units in flight, see
+  [Largest amounts, full budgets and repairs](docs/operations.md#largest-amounts-full-budgets-and-repairs).
+- **Admin keys with `keys:write` but not `budgets:write`** can no longer raise or clear a session budget,
+  raise or lift `max_new_sessions_per_hour` or drop `session_required`, and must repeat the stored
+  values when they PATCH `session_defaults`. Give such changes to a key that also holds
+  `budgets:write` (ADR-0041).
+- **Admin API clients** can get 429 `rate_limited` above 8 requests at once on one admin key (retry), 408
+  for a body that is slow to arrive, 401 for a write whose key ends while it waits, and 400 for a kill
+  switch that names an admin key: use `spendgate admin-keys revoke` on the host (ADR-0040).
+- **Custom catalogs** (`catalog.paths`, a `catalog import` or `catalog draft` file) that load on 0.6.1 may
+  now stop `check-config` and `serve` (exit 3), naming the entry's problem. Run `spendgate check-config`
+  with the new version before switching. The bundled catalog is unaffected, and no bundled hold or
+  charge changes (ADR-0042).
+  - **Speech billed per token** (`audio_output_per_mtok`) without `limits.max_output_tokens`: add the
+    model's documented output limit. Every call is then held, and charged, at that limit (a speech answer
+    reports no usage); a key's or the defaults' `max_output_tokens` no longer lowers it. Check that
+    budgets and per-call ceilings have room for it.
+  - **Speech priced per character and per token at once:** keep the meter the provider bills.
+  - **A meter the mode does not hold:** output or audio meters on an embedding, `per_1k_characters`
+    outside speech, `audio_input_per_minute` or audio input tokens on speech, `per_image` in any mode.
+    Remove it, even at price `"0"`. If the provider does bill by it, spendgate cannot price that model
+    safely yet.
+  - **An `anthropic/` entry without `cache_write_per_mtok`:** add it, at the 1-hour price. Only its
+    presence is checked.
+  - **A key with a `tpm` limit or a per-call ceiling on token-billed speech:** at admission the entry's
+    output limit counts towards `tpm`, and its price towards the ceiling, whatever the key's
+    `max_output_tokens`. A key whose `tpm` is below that limit plus the estimated input, or whose ceiling
+    is below the hold, is refused every call (413 `request_too_large`). Where the key or the defaults
+    set a lower `max_output_tokens`, 0.6.1 could answer 200: raise the key's `tpm` or ceiling.
+  - **Custom token-billed transcription** may be held higher (see Security), so a call can pass a key's
+    per-call ceiling and be refused (413; 0.6.1 could answer 200): raise the ceiling. Its TPM
+    count at admission changes only for an entry that prices text by a cache meter alone, whose prompt
+    now counts. How the count is corrected at settle is unchanged.
+  - **Anthropic entries imported earlier:** check their `cache_write_per_mtok` against the 1-hour price, or
+    import them again (see Changed).
+- **Overrides of Azure OpenAI entries whose Regions grew.** The bundled catalog lists more Regions on
+  25 entries (22 id and date pairs) of 18 `azure_openai` ids (see Changed, #146). An override entry
+  with the same `id` and `effective_from` as one of them that lists the old `regions`, or one of the
+  added Regions, now overlaps it, and `check-config` and `serve` refuse the catalog (exit 3, "lists
+  region ... in two entries"). Either give your entry the bundled entry's new `regions` (your price
+  then also applies in the added Regions), or date it after the bundled entry and no later than today
+  (your price then applies from that date in the Regions you list; the added Regions keep the bundled
+  price, so a route with deployments in both is refused).
+- **Beside a probe that hangs.** A deployment whose breaker is half-open, and that is the only one its
+  alias can use, is sent one more call each `routing.cooldown_seconds` while its probe has not ended,
+  where 0.6.1 sent none. If the provider hangs or fails slowly, those calls are charged as any timeout
+  is. A second deployment behind the alias avoids it: then only the probe is sent (ADR-0043).
+- **A stream whose adapter raises at its end** is recorded as `stream_broken` with `error_code`
+  `relay_error` (it was `cancelled`) and its client gets the error event. Change queries and alerts that
+  count such calls as `cancelled`. The charge is the same.
+- **Responses streams with more than about 64 KiB of `instructions`** are no longer cut: they are charged
+  their usage, not the full hold. An event over 1 MiB still ends the stream, charged in full.
+- **A provider's 4xx is no longer always free.** From the provider's own host it is charged the input
+  part of the hold: what the prompt could cost, without the output ceiling. One bad parameter with 50
+  input tokens costs 0.0015 USD on gpt-5.5-pro. Speech and minute-billed transcription have no output
+  side, so there it is the hold. It stays free where the provider's documentation says it is not
+  billed (Anthropic, Gemini and Vertex AI, Azure's over-long prompts) and where the answer says that
+  the gateway's own credential or deployment is wrong.
+- **The full hold is charged where we recognise that output may exist.** A 408, 424, 499 or 5xx; an OpenAI
+  or Azure error that names no input, or has a code or type we do not know (`decimal_above_max_value`
+  and other honest codes among them), or cannot be read; every Bedrock error but the few input messages AWS documents, so most rejected Claude calls on Bedrock; any
+  other error that speaks of an output, a filter or a policy, a wrong key or deployment included; a
+  message that says a limit was reached, or speaks of a completion, unless it is word for word one that
+  ADR-0044 names (a prompt or `max_tokens` too large, a Marketplace subscription, "You have reached your
+  quota."), so an account limit worded otherwise or with anything around it; an answer that reports
+  usage or says it failed. Without `max_tokens` that hold includes the model's own
+  output limit, at most 32.64 USD in the bundled prices (gpt-5-pro): set `max_output_tokens` on keys or
+  `defaults.max_output_tokens`.
+- **A misconfiguration can be charged to callers**, at the same rates, when the provider reports it with
+  a code spendgate does not read (an Azure 404 with code `404`, a Bedrock validation error about the
+  model, an ElevenLabs 403). It does not open the circuit breaker. Watch
+  `spendgate_requests_total{outcome="client_error"}` after an upgrade or a config change. A client that
+  repeats a rejected request spends from a budget it shares with others; there is no
+  per-key cap on rejections in this release.
+- **Another host behind `base_url`** (LiteLLM, another cloud, an API gateway or a custom domain): every
+  rejection from it costs the full hold, a wrong key and a missing model included, and a 529 is charged
+  and not failed over. Only a 429 stays free there. On their own hosts, Anthropic, Gemini and Vertex AI
+  rejections stay free, except a 408, 424 or 499 and an answer that reports usage.
+- **`free_statuses`.** A catalog file that lists 529 for any provider but `anthropic` stops the gateway
+  from loading: remove it. `free_statuses: []` now charges a 429 the full hold; before, it made it
+  free. A charged 429 tells the client not to retry (`x-should-retry: false`) and cools its
+  deployment; a retry library that ignores that header pays again for each try.
+- **Postgres with a linguistic collation:** holds and settlements can still deadlock, as up to 0.6.1,
+  until every instance is upgraded (M-38).
+- **Keys with a `tpm` limit that use audio** may be answered `rate_limited` where they were not: see
+  `tpm` under Security before you upgrade (M-34).
+- **A streamed answer or a transcription told in another order or shape costs at least its hold**, and what
+  the host reported where that is more. This concerns hosts behind `base_url` that only resemble a
+  provider: an Anthropic stream whose `message_delta` gives no `stop_reason`, content after the final
+  usage, a later final usage that lowers any part of it, or a token-billed transcription without audio tokens (for a
+  5-second clip the hold can be about 17 times the bill, at 1,000 s about 5 times). The answers the
+  providers' own pages show cost what they did, with one exception not yet checked: with Azure
+  OpenAI's Asynchronous Filter, an annotation chunk with choices comes after the one with
+  `finish_reason: "stop"`, and Microsoft's page does not show where the usage chunk falls. If it comes
+  before the annotation, every such stream is charged at least its hold, until a live Azure answer
+  shows otherwise.
+- **The hold of an Azure gpt-4o-mini-transcribe call grows** by 2,096 output tokens (at most 0.0139 USD).
+  They count against `tpm` and `per_call_ceiling` too: a key with a smaller limit is refused every such call
+  until it is raised.
+- **An ElevenLabs 401 opens the circuit breaker by its code alone.** A wrong key that ElevenLabs reports
+  with another code than `invalid_api_key`, `missing_api_key`, `invalid_authorization_header` or
+  `missing_permissions`, and an account out of credit (`quota_exceeded`), fail each call instead of
+  moving traffic to the next deployment. Where ElevenLabs' `code` and its legacy `status` disagree, the
+  charge and the error now follow `code`, in either direction (ADR-0048 has the table).
+- **An ElevenLabs 401 about the caller's text or voice ID format costs the characters sent**, as the same code does on
+  any other status. A 401 with any other code, or none, stays free.
+- **Requests an adapter would grow or nest past its bounds** are refused before anything is held:
+  JSON nested more than 100 levels and Gemini or Bedrock names outside the provider's limits
+  (`invalid_request`), and a body that would be sent more than 6 times the client's bytes plus 8 KiB
+  (`request_too_large`). See Changed (M-43, ADR-0049).
+- **Sessions with `idle_seconds`** no longer restart while one of their calls is in flight or within
+  `idle_seconds` after one ended: they continue, so a session that reaches its own budget, `max_steps`
+  or `max_seconds` gets `session_limit_reached` where it could start afresh before. If an agent should
+  get a new session after a pause, set `idle_seconds` to that pause, not to the length of a call.
+  Sessions without `idle_seconds` are unchanged (ADR-0050).
+- **OpenAI data residency and FedRAMP hosts are priced as such.** An `openai` deployment whose
+  `base_url` is `<region>.api.openai.com` (`eu.api.openai.com`, `gov.api.openai.com`, ...) is now held
+  and booked 10% higher for the models OpenAI's uplift covers, and its call rows name the region
+  (`openai/gpt-6-luna@2026-11-13~eu`). A `region` on such a deployment that names another region, a
+  route that mixes the global host with a regional one, and a host the catalog does not price now stop
+  `check-config` and `serve` (exit 3). Split the route, or price the host in a `catalog.paths` file
+  (ADR-0051).
+- **A region-less OpenAI override no longer goes unnoticed for a deployment with a region.** If a
+  `catalog.paths` file (yours, a `catalog draft` stand-in or a `catalog import` from LiteLLM) prices an
+  `openai/*` id without `regions`, and that price is at least as new as the bundled regional one, a
+  route of that id whose deployment has a region (a data residency or FedRAMP host, or `region:` on any
+  other host) now stops `check-config`, `serve` and library mode (exit 3 for the commands): an entry that lists the region always wins,
+  so the override would not apply there. Keep the region-less override for the global host and add a
+  copy for the region at OpenAI's multiplier for that model there, which the error prints (1.1 where the
+  uplift applies, 1 for the models released before 2026-03-05 on a data residency host), for example
+  `spendgate catalog draft --config <config> --like openai/<model> --as openai/<model> --regions eu --multiplier 1.1 --out <file>`, then list
+  `<file>` in `catalog.paths`. Moving the override itself to `regions` instead drops it from the global
+  host, and copying it at 1 books the regional host without the uplift. If your own regional copy is
+  older than your region-less price in force (you raised the global price only), start-up warns
+  instead, naming both entries and the command.
+- **`region` on other OpenAI hosts.** A deployment on `api.openai.com` or any other host keeps the
+  global price only while it sets no `region`. With `region: us` (or another of the hosts above) it now
+  takes that host's entry, 10% higher for the covered models; with any other `region` it now gets the
+  start-up warning that no entry of its id lists that region. Remove a `region` you set only as a note.
+  A route that has such a deployment beside one without a `region`, both on `api.openai.com` (0.6.1
+  said "configuration ok"), now stops `check-config` and `serve` (exit 3, "deployments resolve to
+  different prices") and raises `ConfigError` in library mode with `config=` (0.6.1 made the guard),
+  also for a model priced the same on both: give both the same `region`, or split the route.
+- **Library mode with `config=`** (`guard(cap=..., config=...)`, and `transport(...)` given a path) now
+  loads the file with today's date, as `serve` does. A routed model past its `deprecation_date`, or one
+  whose only price entry starts later, now raises `ConfigError` when the guard or transport is made,
+  where 0.6.1 made it: for example `google/gemini-2.5-pro`, deprecated on 2026-12-01 ("has no price in
+  the catalog: the model is past its deprecation date"). Route a current model, or price it in a
+  `catalog.paths` file.
+- **`check-config` also runs the checks of the `bootstrap` section** (see Security, T-ADM-20), so a
+  configuration it accepted on 0.6.1 can now fail it (exit 3): a bootstrap key with `models: []`, and a
+  bootstrap scope whose path does not start with an org (`project:p`) or puts a kind under one that is
+  not above it (`org:a/project:p/project:q`). `migrate --bootstrap` refused the key, and `serve` and
+  `migrate --bootstrap` the scopes, on 0.6.1 too. `serve` still starts with such a key, since it creates
+  no keys.
+- **Service tiers.** Chat and Responses requests to OpenAI's own hosts (`api.openai.com` and
+  `*.api.openai.com`) now carry `service_tier: "default"`, so a project whose default is Fast runs them
+  at Standard through spendgate. Every OpenAI and Azure OpenAI chat and Responses answer is booked at
+  the tier it names: an Azure deployment set to priority processing is now booked at its priority
+  price when its answer says `priority`. An answer that names no tier is booked at the model's
+  dearest tier on OpenAI's own hosts and at the standard price on Azure and other hosts (LiteLLM,
+  vLLM): if your Azure deployment or the account behind a compatible server runs a dearer tier by
+  default and its answers do not name it, declare that tier with a price override
+  ([catalog how-to](docs/catalog-how-to.md#account-defaults-that-change-the-price)). A custom entry
+  without `service_tiers` costs its own price when the answer names no tier, and at least its hold
+  when it names a tier other than `default`. The catalog field is new, so a catalog file that uses
+  it does not load on 0.6.1 (ADR-0053).
+- **Scale Tier.** The same `service_tier: "default"` may stop an OpenAI project with Scale Tier from
+  drawing on its committed units: OpenAI's earlier API reference said a request uses Scale Tier units
+  only when it names `auto` (or no tier), and `default` runs at the pay-as-you-go Standard rate.
+  Today's reference no longer says; spendgate has not measured it. Such calls then cost tokens on top
+  of the units already paid for, and spendgate books them at the Standard price. There is no setting
+  to turn the field off in this release.
+
+### Added
+
+- `check-config`, `serve` and library mode now warn when a bundled catalog entry dated after one of
+  your override entries of the same id supersedes it, today or later, naming both price ids. Lookup
+  takes the newest `effective_from` in force whichever file it comes from, so from that date until
+  your next entry the bundled price applies instead of yours, also when a bundled update changes only
+  an entry's date. To keep your price, add an override entry dated on or after the bundled one
+  (T-CAT-06).
+
+### Changed
+
+- **Bundled prices (#146, price watch of 2026-12-02):** 68 more Azure Regions on 25 entries (22 id
+  and date pairs) of 18 `azure_openai` ids, the `datazone.*` and `regional.*` gpt-4.1, gpt-4.1-mini, gpt-4o-2024-11-20,
+  gpt-4o-mini, gpt-5.x, gpt-6 and gpt-6.1 models, as the Azure Retail Prices API lists them. No price changed;
+  the other changed entries only have a new `checked_on` date or note.
+- Configured amounts that the ledger cannot store exactly are refused where they enter, with the
+  error each entry point already has: caps, grants, session budgets, key and session limits,
+  exchange rates and catalog prices, in the config, the admin API, the CLI and library mode. A cap
+  or a grant is also refused when the cap plus the grants active at any one time would not fit.
+  Values stored before stay readable, listable, patchable, rotatable and revocable (M-21, #126).
+- The sweeper passes over a hold it cannot charge and goes on with the others; the hold stays held,
+  and `sweep_failed` is logged with reason `StuckRows`, after one `sweep_row_failed` line for each of
+  the first ten (M-23).
+- `spendgate catalog import` skips an Anthropic model whose cache-write price is below twice its input
+  price, and says why: it cannot be the 1-hour price, and callers choose the cache lifetime. LiteLLM
+  lists only the 5-minute price for some models. A model without one of the two prices is skipped by
+  the entry rules. Override files are not compared (ADR-0042, M-27). `scripts/litellm_prices.py` applies
+  the importer's rules to its drafts too.
+- A stream is one result for the circuit breaker: a success at its head, replaced by a failure
+  if the provider cuts or garbles it. It used to be counted as both. A failure of a call sent before the
+  breaker last opened is ignored while it is half-open.
+- A provider that hangs or fails slowly, and is the only one its alias can use, is given one call each
+  cooldown while its breaker is half-open, where one such call used to block every other.
+- Refused now with `invalid_request`: JSON nested more than 100 levels, counting the levels of
+  the request shape and an empty innermost one (lists nested inside the value: over 96 in a chat
+  tool's parameters, 97 in an output format's schema, 97 in Anthropic and Responses tools, 99 in an
+  object of Gemini or Bedrock tool arguments or of an Anthropic `tool_use` input; a Gemini or
+  Bedrock conversation whose history already holds deeper arguments is refused at every later
+  turn); Gemini function names over 128 characters or outside `[A-Za-z0-9_:.-]`; Bedrock tool names
+  over 64 characters or outside `[a-zA-Z0-9_-]`, and tool call ids over 64 or outside
+  `[a-zA-Z0-9_.:-]`; a Gemini tool message without `tool_call_id`; a Gemini tool description that
+  is not text, `temperature` or `top_p` that is not a number, and `stop` that is not text; `NaN`,
+  `Infinity` and overflowing numbers (a Gemini tool result holding JSON like that, or deeper, is
+  sent as text instead).
+- A request the provider's adapter cannot carry is refused before limits, budgets and session steps.
+- Upstream JSON is sent as compact UTF-8 instead of ASCII escapes.
+- A lone surrogate in text for ElevenLabs is sent as its JSON escape, as on the other providers; it
+  failed with a 500.
+- `make test` leaves out the rest of the peak-memory table; `make test-memory` runs it.
+
 ### Fixed
 
+- A call through an OpenAI data residency host (`us`, `eu`, `au`, `jp`, `in`, `ae`, and the storage-only
+  `ca`, `gb`, `kr`, `sg`, each as `<region>.api.openai.com`) or the FedRAMP host (`gov.api.openai.com`)
+  was held and booked at the global price. OpenAI charges 10% more there for models released on or after
+  2026-03-05, and on FedRAMP for every model, so such a call was booked up to 10% low (200K input and
+  100K output tokens of `gpt-6-luna` on `eu.api.openai.com`: 0.070 instead of 0.077 USD) and a budget
+  could be passed by that much. The host now sets the deployment's region, the bundled catalog prices
+  every OpenAI model on every one of those hosts (with the uplift unless a dated snapshot shows the
+  model predates the cut-off; a model without one takes it), and a host no entry prices is refused
+  instead of taking the global price (ADR-0051, M-45, T-CAT-07).
+- A `base_url` whose host ends in a dot (`https://api.openai.com./v1`, the same host as
+  `api.openai.com`) or is written with the ideographic, fullwidth or halfwidth full stop was not
+  taken as the provider's own: every rejected call was charged its full hold, a 401 for a wrong key
+  too, where the provider's own host charges nothing. On `eu.api.openai.com.` the call was also priced
+  as a data residency one, so the two disagreed. The provider's host and its region are now read the
+  one way the HTTP client reads them, for OpenAI, Anthropic, Azure, Bedrock, Google and ElevenLabs
+  (M-28, M-45).
 - The daily price watch could not run on the AWS Price List of 2026-12-01: it added four models the
   Bedrock importer did not know, and it refuses any model it does not know. Daybreak Blue: GPT-6 Sol,
   Daybreak Blue: GPT-6 Luna and Daybreak Red: GPT-6 Cyber are skipped, as the other Daybreak models
@@ -24,6 +314,256 @@ All notable changes to this project are documented here. The format follows
   priced differently before still take the provider's date (`scripts/price_dates.py`, shared by the
   Azure, Bedrock and Vertex importers). No price changes. Maintainer scripts only: the proxy
   fetches no prices at runtime.
+- The SSE line limit is 1 MiB, the event limit, instead of 64 KiB: an event is one line, so a Responses
+  stream with more than about 64 KiB of `instructions` was cut and charged its full hold. Such a stream
+  is now charged its usage. An unfinished event is kept in less memory, a long line is no longer
+  searched again at every chunk, and a Gemini stream no longer keeps whatever the provider puts beside
+  its usage counters.
+- A stream whose adapter raised at its end was recorded as `cancelled`; it is `stream_broken` with
+  `relay_error`, and the client gets the error event. The charge is the same.
+- A clock set back while a breaker is open extends the refusal by `max_cooldown_seconds` at most.
+- The price tools follow Google's locations page and LiteLLM's file to their own host only, over
+  https, and LiteLLM's file is tried again after a passing error. Maintainer scripts only.
+- The price workflows look up LiteLLM's latest commit again after a passing error, and print price
+  data with workflow commands off, so a line of it is only text.
+- The catalog importers treat everything a price source says as data. A Region name or a version of
+  the AWS Price List that does not look like one is refused: the first named a file to write, and the
+  second could add entries of any provider to the proposed catalog. The Bedrock and Azure blocks, like
+  the Vertex one, must read back as the whole entries built. The price watch proposes nothing, and puts
+  the catalog file back, when an importer touches another provider's id or leaves a catalog that would
+  not load (an infinite price, for example). Maintainer scripts only.
+- A stream whose provider sent its response head later than about `lease_seconds` minus
+  `heartbeat_seconds` (40 s by default) was cut at once, with no token delivered, and charged its full
+  hold, although its hold had been renewed. The lease a stream runs on is now the one the ledger
+  wrote, followed through every renewal from the hold on, so a slow head is delivered and settled
+  from usage. A stream whose lease was not renewed while it waited is stopped as it opens, before any
+  token is relayed (#125, M-05).
+- Postgres with a linguistic collation: holds and settlements no longer deadlock over budgets whose
+  ids the collation sorts otherwise than the application. No migration. A fleet that mixes releases
+  can deadlock as before until every instance is upgraded (M-38).
+- The sweep no longer locks every budget that ever had an expired grant, in one transaction; it locks
+  those whose excess is not recorded, one at a time (M-37).
+- A ledger that stops answering no longer hangs a call that only needs its budget header: it goes
+  without it after the hold's deadline (on Postgres up to about 10 s later).
+- Failed holds no longer queue work in front of the lease renewal, nor in front of the closes of
+  calls that were answered: the kinds take turns, so stuck closes of one kind do not keep the others
+  from being tried either. Holds that never committed are retried for one lease instead of ten (M-36).
+- A pipeline that closes (a restart, the end of a library process) tries the closes the ledger had
+  not taken once more, after its drain. With a ledger that is away or silent a stop takes up to 10 s
+  longer, about 20 s on Postgres (30 s more on SQLite, where closing the ledger waits for a try
+  still running): see the grace period in
+  [Draining on restart](docs/operations.md#draining-on-restart).
+
+### Security
+
+- An OpenAI or Azure OpenAI chat or Responses call that the account ran at a dearer service tier than
+  Standard (an OpenAI project or an Azure deployment whose default is Fast or priority processing) was
+  booked at the Standard price. It is now booked at the tier the answer names, with the multipliers
+  from OpenAI's pricing page and Azure's price list in the bundled catalog (`service_tiers`); an
+  answer whose tier cannot be read or priced costs the dearest tier, and one that names none the
+  dearest tier on OpenAI's own hosts and the Standard price elsewhere. On OpenAI's own hosts the
+  request now asks for the Standard tier. A stream that ends before its usage report (cut, or left by its
+  client), or an answer without usable usage, is charged its hold times the tier it already named,
+  where it was charged the hold at the Standard price. An Anthropic workspace whose default inference geography is `us`
+  bills 1.1 times the standard rate; spendgate does not see that setting, so price it with an override
+  ([catalog how-to](docs/catalog-how-to.md#account-defaults-that-change-the-price), ADR-0053, M-46,
+  T-PRV-02).
+- An ElevenLabs voice with its own rate (a Voice Library voice whose owner set one) costs a multiple
+  of the catalog price per character, and any caller could name one by its id, also one the account
+  had not added. The call was held and booked at the standard rate, so it could spend past its hold
+  and its budget by that multiple: 37 characters on `eleven_flash_v2_5` were booked at 0.00148 USD
+  where ElevenLabs billed 0.00315. The `character-cost` header, read as characters, never raised the
+  booking: it counts credits. Only the voices in `elevenlabs.voices` are now accepted, each held and
+  charged at the input's characters times its listed multiplier; the header can only raise the charge,
+  and a warning names a voice whose credits show it dearer than listed (M-47, ADR-0054, T-PRV-03).
+- `tpm` counts the audio tokens of an answer, and an answer that reports no tokens (speech, audio
+  billed by the minute) keeps its estimate. Before, those tokens were given back to the key, which
+  could pass its limit. A key that did is now answered `rate_limited`: with speech billed by tokens,
+  its calls a minute fall to about `tpm` divided by the output ceiling, so 1 with a `tpm` of 600 and
+  a ceiling of 500, where 4 and more passed. Raise `tpm` if that is too low (M-34, ADR-0047).
+- A client that leaves while its failed hold is being given back no longer keeps its concurrency slot
+  until a restart. A hold that had committed is released, as nothing was sent, if the ledger takes
+  that before the lease ends (M-35).
+- Usage above the hold is booked after a ledger outage of any length, unless the process stops; a
+  close was given up on after ten leases, and the sweeper had charged only the hold. Where it cannot
+  be booked any more (retention, a restored backup), an error line names the request (M-03).
+- Period sums (`spent`, `held`, `overrun`, the counters) are bounded to int64. Reported usage that
+  does not fit on top of what a period has spent is booked up to the largest amount, the call keeps
+  its exact charge and is flagged for review, and the period admits nothing more; a strict budget
+  also waits for `ack-overrun`. Before, such usage made the budget unreadable on SQLite, and every
+  list of budgets with it; on Postgres it was neither booked nor flagged and the next call was
+  admitted. It takes a provider that reports such usage, an exchange rate above 9.2e9, or grants
+  that add up to more than 9.2 billion units (M-22).
+- Rows damaged that way on SQLite are readable again, and their `held` is added up again from the
+  pending holds, at the next close or by a `PATCH` of the budget. Usage reports no longer fail on a sum past int64.
+- **A leaked admin key could not be stopped with any shipped command, and a kill switch on it reported
+  success.** The admin API and the `keys` commands, `--local` included, answered `not_found` for an
+  admin key (`sga-`); a `key` kill switch naming one was accepted and stopped nothing; removing its
+  `bootstrap.keys` entry changed nothing. New `spendgate admin-keys list|revoke|rotate|expire --local`
+  commands manage admin keys on the gateway's host, by id or prefix. Nothing is written with a key once
+  `revoke` has answered, every gateway process refuses its requests within the key cache TTL (5 s), each
+  change is audited under `cli`, and a rotated key's secret goes only to a terminal or to a new 0600
+  `--secrets-file`. `rotate` leaves the old key no grace period unless `--grace-seconds` asks for one,
+  and then revokes it in the transaction that makes the new key. Nothing was added to the admin API: no admin key
+  can list, stop, replace or mint another. No migration is needed (ADR-0040, T-ADM-08, T-ADM-09).
+- **A kill switch that names an admin key is refused** (`invalid_request`, 400) with the command that
+  works, instead of answering 201. **If you ever engaged one, that key still works:** look for `key`
+  switches in `spendgate status` and revoke the admin keys they name. Switches on virtual keys are
+  unchanged, and a global or scope switch still leaves the admin API that lifts it (T-ADM-10).
+- **An admin request opened before its key was revoked could still write after it.** The key was
+  checked before the body was read and a body could take any time to arrive, and a write could then
+  wait in the ledger's queue for as long as the sender kept it full. The key is now checked again when
+  the body has arrived and, under a lock, inside the transaction of every admin write, which is dated
+  when it happens; a key revoked or expired by the end of it gets 401 and the write is rolled back. One admin key has at most 8 requests
+  running at once per gateway process; **more get 429** `rate_limited` (T-ADM-12).
+- **An admin key with `keys:write` alone could escape an org's budgets and scope kill switches.** A key
+  could be placed on a session scope and sessions nested below it until the walk up the scope chain
+  stopped before the org. Now a call is admitted on its whole chain or not at all (`forbidden`,
+  `details.reason` `scope_chain`), no key can be put on a session scope, and **a key
+  that already is on one is refused on every call** (`key_on_session`). After upgrading, run
+  `spendgate keys list --on-session --include-revoked`: revoke what it lists and create those keys on
+  the scope above. A key there that you did not create is a sign of abuse (ADR-0041, M-24, T-ADM-13).
+- **`keys:write` alone could undo session limits set with `budgets:write`.** It could clear a session
+  budget and `session_required`, raise `max_new_sessions_per_hour` in two calls, and, by racing,
+  restore a budget that had just been lowered. A key PATCH is now one transaction judged on the key
+  as locked, and without `budgets:write` it may only narrow the budget, the bound and
+  `session_required` (the step, time and idle limits stay `keys:write`'s). A PATCH of `session_defaults` by such a
+  caller must repeat the stored budget and bound, since the object is replaced as a whole (T-ADM-14).
+- **A session that was still working could restart with a fresh session budget.** Idle was counted from
+  the session's last hold only, so a session whose call was still in flight, or whose calls each ran
+  longer than `idle_seconds`, could be restarted by its next call. A session is now idle only when none
+  of its calls started, was in flight or ended for `idle_seconds`; otherwise it continues with its own
+  budget, steps and time limit. The shared budgets always applied. No migration is needed (ADR-0050,
+  M-44, T-SESS-11).
+- **A refused `PATCH /admin/v1/keys/{key_id}` could still have changed the key's expiry** (0.6.0 and
+  0.6.1, which write the expiry first). In 0.5.0 and earlier the expiry was written last, so a PATCH
+  whose expiry write failed had already changed the rest of the key. Both are now written in one
+  transaction: a PATCH that is refused or fails changes nothing (T-ADM-15).
+- **An admin request held open could act on an old clock:** clear the expiry of a key that had expired
+  meanwhile, and date its audit row back. Every handler now runs once the body has arrived, on a
+  fresh key check and clock, and a body that takes longer than `server.body_read_timeout_seconds`
+  (default 30), or brings less than 1 KiB in 5 seconds, is refused with 408 (T-ADM-16, T-ADM-17).
+- **A key on a session scope stopped retention from ever deleting a closed session.** The purge failed
+  on it at every run, also once it was revoked. Such a session is now passed by and the rest are
+  deleted (ADR-0041).
+- **A kill switch or `disable_scope` on a session stopped nothing.** It was accepted, and the session's next
+  call, its open streams and everything else went on. It now refuses the session's calls, across an idle
+  restart and retention, and ends its streams, those from before a restart too. **Switches you engaged on sessions start to work when you
+  upgrade**; one on a session that was restarted since still does not: lift it and name the running
+  session by its path. `disable_scope` now also ends open streams, and takes effect at once whatever time
+  it is given (ADR-0045, M-29, T-KIL-01 to T-KIL-05, T-KIL-10).
+- **A switch that could stop nothing is refused** by the ledger itself, so to Python callers too: an unknown
+  scope or key (`not_found`), a session that an idle restart replaced (`invalid_request`) (M-30, T-KIL-04).
+- **On Postgres, a hold that waited for a lock missed a switch that committed meanwhile.** Holds read the
+  switches and the scope chain again behind a fence after their last lock, at no extra round trip, and a
+  switch answers "engaged" only when no hold can commit without having seen it. If a stuck hold prevents
+  that for the lock timeout (2 s), it fails with `ledger_unavailable` and is not engaged. **Check the grants
+  of the gateway's database role before you upgrade:** it needs `UPDATE`, `DELETE` or `TRUNCATE` on
+  `kill_switches` and `UPDATE` on `keys`, or every call is refused. Holds that spread over many budgets
+  are somewhat slower: 13% on 16 budgets in one measurement, within noise on one (M-29, T-KIL-07,
+  T-KIL-08).
+- **A kill switch, a session's time limit or a lost hold did not end a stream that waited for its
+  provider's first byte.** It now ends at a heartbeat, the next one or the one after, with a JSON error. If
+  it was sent it is charged its full hold, like a stream stopped after its first byte (M-13), or nothing
+  if a 429 had begun to arrive. A call whose request has not left, one queued for a connection or
+  connecting included, is not sent and costs nothing, also when its client leaves or its deadline passes
+  then; a sent buffered call finishes and makes no further attempt (M-31, T-KIL-09, T-KIL-12, T-KIL-14).
+  A stopped call that was a deployment's half-open probe gives its place back through the circuit
+  breaker's probe permit (ADR-0043), which this relies on (T-BRK-01).
+- **A heartbeat that could not read the kill switches said nothing, and open streams ran on.** The beat now
+  fails (logged, and counted in `spendgate_heartbeat_failures_total{step="watch_streams"}`), and a call
+  whose last good check is a lease old, after two failed beats or more (3 by default), is ended with the
+  new `error_code` `switches_unreadable` (M-32, T-KIL-11).
+- The protocol, the operations guide, `docs/admin-openapi.yaml`, ADR-0015 and the threat model said that
+  running streams end within one heartbeat, or at the next event; they now say what ends and when.
+- **An admin key with `usage:read` alone could hold up every tenant's calls.** On Postgres `GET /status`
+  and the budget lists locked each budget they read, in one long transaction; on SQLite every report had
+  the one connection the calls wait for; and `/status` read a budget for each session callers had opened.
+  Reports now lock nothing, what they read does not grow with the number of sessions, and they have a
+  connection of their own (SQLite) or at most half of the pool (Postgres; with `pool_max: 1` they still
+  share the one connection, so keep it at 2 or more where the admin API is used). On SQLite a report
+  waits for the one before it at most `ledger.pool_timeout_seconds`, then gets `ledger_unavailable`. **`/status` and `spendgate
+  status` no longer list the budgets of sessions**, and look at no more than 500 budgets, those awaiting
+  review first; `budget_alerts_truncated` says when there were more (ADR-0046, T-ADM-18).
+- **A key write (update, rotate, expire, revoke) could deadlock with that key's calls on Postgres** and
+  delay every key under the same budgets. It now takes a lock that lets calls through (T-ADM-19).
+- **`migrate --bootstrap` could leave live keys, an all-scope admin key among them, whose secrets nobody
+  had seen,** on a configuration that `check-config` accepted, when it was interrupted, when the answer to
+  a COMMIT was lost, and when two runs raced, both creating the key. Everything the configuration decides
+  is checked first, **by `check-config` too (exit 3)**; each secret leaves before the next key is made; a
+  key in doubt is looked up and named; a key is created once; a secrets file with anything in it is never
+  removed. **An interrupted `migrate` exits 5** (Ctrl-C exited 0, also before anything was created), and
+  every run names the keys that existed with the command that gets a usable secret (T-ADM-20). Look at
+  `spendgate keys list` and `spendgate admin-keys list --local` for keys you have no secret of, or two of
+  one name, and revoke them.
+- **Retention never deleted a session that no call had closed.** One that its own limits had ended by the
+  retention boundary is now deleted, and, as for a closed one, its id starts a fresh session after that.
+  Gateways that ran retention at the same moment failed each other on Postgres; they now share the work
+  (T-ADM-21).
+- **A key revoked through the admin API could be served by the same process for 5 more seconds**, when a
+  lookup of it was under way (T-ADM-23).
+- `admin_audit` rows carry the request id, as documented, and budget rows their `model_filter`
+  (T-ADM-24). SIGHUP re-reads the budget webhook's signing secret (T-ADM-25). `serve` closes the ledger
+  after SIGTERM also outside a container, and exits 0 (T-ADM-26, #160). No path redirects to the request's own
+  Host header; `/livez/`, `/readyz/` and `/metrics/` answer directly, on one port and on two (T-ADM-27). A NUL character, a
+  number over 64 bits or a malformed cursor in an admin request is `invalid_request` (T-ADM-28).
+- ADR-0032, `docs/protocol.md`, `docs/operations.md`, the threat model and `docs/admin-openapi.yaml`
+  described admin key commands that did not exist or did not work. They are corrected, and operations
+  has a runbook for a leaked admin key.
+- **A catalog entry can price only meters the hold counts** (ADR-0042, M-25 to M-27). The problems
+  fixed here affect only custom catalogs. With a custom token-billed speech entry, a key's
+  `max_output_tokens` (or `defaults.max_output_tokens`) lowered the hold and the charge although nothing sent to the provider
+  bounded the audio, so a caller with that key could spend past its budget; such an entry now needs
+  `limits.max_output_tokens` and is held at it. Entries with meters the hold did not count, speech
+  entries priced both per character and per token, and Anthropic entries without a cache-write price no
+  longer load. The hold of a custom transcription entry is raised where a prompt priced only by a cache
+  meter, a long-context tier, or an answer that does not split audio from text tokens could be billed
+  above it. A generated test compares the hold with a yardstick for every mode, meter, ceiling source
+  and adapter, for common words or dense text, three clip lengths and two tier thresholds, under the
+  assumptions of the input estimate (M-14).
+- A deployment whose circuit breaker had opened could stay refused (`503 upstream_unavailable`) for
+  every key until the gateway restarted. After the cooldown one probe call is let through, and a probe
+  that ended without an answer (a field the provider's adapter cannot translate, a client that left,
+  `server.max_request_seconds`) kept its place. The place is now freed however the probe ends. While
+  a probe has not ended, one more call is admitted each `routing.cooldown_seconds` (one that ends
+  unsent does not count), for
+  an alias with no other deployment to use
+  ([ADR-0043](docs/adr/0043-a-half-open-probe-always-ends.md), which also says what it does not bound).
+- A stream over an SSE limit, a buffered answer over the 64 MiB cap and a full connection pool are no
+  longer failures of the shared deployment: one caller's own text or chosen output size could open the
+  breaker for every key. A 5xx, a 401, a connection failure and a cut or malformed stream still are.
+- A key whose requests a provider refused after processing them could spend past its budget, because
+  every 4xx without usage settled at 0: Microsoft charges a 400 from an Azure OpenAI content filter
+  when the service performed processing. Rejected calls now cost what their provider may bill, usage
+  reported on an error is charged, and a stream or answer that says it failed, in a shape listed in
+  ADR-0044, is charged at least the hold (M-28).
+- One key could open the circuit breaker an ElevenLabs deployment shares with every other key, if
+  ElevenLabs answers 401 for something a caller chooses (no page says so; the live API was not asked).
+  A 401 with a code that is not about our key, an unknown one or none, no longer counts; a wrong,
+  missing or unpermitted key does. The `code` of an ElevenLabs error is read before its legacy `status`
+  (ADR-0048).
+- Usage that was not the last word is no longer booked as if it were: an Anthropic `message_delta` before
+  the stop reason or before more content, a Bedrock `metadata` before one that cannot be read, or a later
+  final usage that lowers any priced part of an earlier one (OpenAI, Azure OpenAI, Bedrock). The larger of the hold and what was
+  reported is charged, so the charge can never fall below a final usage the host reported (M-39).
+- A token-billed transcription whose answer does not say which tokens are audio, calls none of them audio or
+  leaves some unexplained was booked at the text price, below the bill. Unexplained tokens are now audio,
+  and a call without audio tokens costs at least its hold (M-40).
+- Cached tokens of an answer with audio were all taken for text, which booked less than the bill under a
+  custom catalog with a cached price (M-41).
+- Azure gpt-4o-mini-transcribe was held at 2,000 output tokens, the limit OpenAI documents. Microsoft's
+  catalog says 4,096, so a long transcript could cost more than its hold (M-19).
+- The hold is sized on the body that is sent, for every provider. Gemini and Bedrock bodies are
+  re-written from the client's (numbers, tool results, names, schemas) and could be several times
+  larger than the text the hold counted; a small request to a Gemini model could also grow without
+  bound in memory, and so could deeply nested tool schemas on any text model. Bodies are now rendered
+  before the hold, the larger of the two is held, growth is bounded and nothing larger than what was
+  measured is sent (M-42, M-43, ADR-0049).
+- A request path that holds a line break (CR or LF, sent as `%0D` or `%0A`) is answered as an unknown
+  path on every port, before any route sees it: `not_found` under `/admin` and `/v1`, the plain 404
+  elsewhere. A path ending in a line feed was served as the same path without it, on the admin API,
+  the data plane and the probes, so a proxy rule written for the exact path did not apply to it. Key
+  checks, scopes and charges were the same either way (T-ADM-29, ADR-0052).
 
 ## [0.6.1] - 2026-12-01
 

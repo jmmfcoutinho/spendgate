@@ -322,9 +322,11 @@ def check_request(data: st.DataObject) -> None:
     shifted = (
         False  # an empty, dot or slashed segment is a different URL (the unrouted-admin fallback)
     )
+    broken = False  # a line break in the path reaches no route, before any key check (ADR-0052)
     for name in re.findall(r"{(\w+)}", template):
         value = resolve(data.draw(_path_value(name)), pools[name])
         shifted = shifted or value in ("", ".", "..") or "/" in value
+        broken = broken or "\r" in value or "\n" in value
         path = path.replace("{" + name + "}", quote(value, safe=""))
     params: list[tuple[str, Any]] = []
     for raw in op.get("parameters", []) + SPEC["paths"][template].get("parameters", []):
@@ -361,7 +363,7 @@ def check_request(data: st.DataObject) -> None:
         headers["Authorization"] = f"Bearer {secret}"
     url = BASE + path.removeprefix(BASE)
     room = None
-    if mode == "keys:write" and op["operationId"] in _WIDENS and not shifted and is_doc:
+    if mode == "keys:write" and op["operationId"] in _WIDENS and not (shifted or broken) and is_doc:
         room = _room_taken(r, op, url, payload)
 
     def send(auth: dict[str, str]) -> httpx.Response:
@@ -375,6 +377,10 @@ def check_request(data: st.DataObject) -> None:
     r.statuses[response.status_code] = r.statuses.get(response.status_code, 0) + 1
     where = f"{method} {template} as {mode} -> {response.status_code}: {response.text[:300]}"
 
+    if broken:  # whatever the key: the plain unknown-endpoint answer (C-37)
+        assert response.status_code == 404, where
+        assert response.json()["error"]["code"] == "not_found", where
+        return
     # 1. the scope check
     required = _REQUIRED[op["x-required-scope"]]
     if shifted:

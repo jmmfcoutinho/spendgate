@@ -1,6 +1,6 @@
 # ADR-0033: Errors a caller causes do not open the shared circuit breaker
 
-**Status:** Accepted
+**Status:** Accepted; extended by [ADR-0043](0043-a-half-open-probe-always-ends.md) (every ending of an attempt); what a 4xx is charged is replaced by [ADR-0044](0044-rejected-calls-cost-what-they-may-be-billed.md), the ElevenLabs row and its 401 by [ADR-0048](0048-provider-answers-read-on-the-safe-side.md)
 **Date:** 2026-11-27
 
 ## Context
@@ -55,9 +55,9 @@ also counted.
   | `elevenlabs` | `detail.status` `invalid_api_key`, `missing_permissions` |
   | `azure_speech` | none: its bodies cannot tell our resource from the request; a 401 counts by status |
 
-- **Nothing else changes.** The error code the client sees, the charge (a 4xx is still
-  usage-or-zero), failover (only `not_processed` attempts fail over) and the cooldown rules of
-  ADR-0021 stay as they were. An Anthropic `permission_error` is not counted: it can answer one
+- **Nothing else changes.** The error code the client sees, the charge (then usage-or-zero for a 4xx;
+  since ADR-0044, what the answer may cost), failover (only `not_processed` attempts fail over) and
+  the cooldown rules of ADR-0021 stay as they were. An Anthropic `permission_error` is not counted: it can answer one
   request's feature as well as a key that lacks the model.
 
 We considered counting 403 and 404 per (deployment, key) instead of per deployment. It needs
@@ -75,9 +75,10 @@ shared breaker; reading the provider's own code needs no new state and is tested
   the breaker, as a 5xx does, and the traffic moves to the next deployment of the alias.
 - The trade-off: a misconfiguration that a provider reports with a 403 or 404 but no code we read
   (an Anthropic workspace without the model, an Azure Speech 403) no longer opens the breaker. Each
-  call to it still fails at once, is charged 0 and is answered `502 upstream_unavailable` with
+  call to it still fails at once and is answered `502 upstream_unavailable` with
   `details.provider`, so it shows in `spendgate_requests_total` and in the `calls` rows
-  (`http_status`, `error_code`); it is not silently served. Traffic does not move to the next
+  (`http_status`, `error_code`); it is not silently served. It was charged 0 when this was written;
+  since ADR-0044 it is charged what the answer may cost. Traffic does not move to the next
   deployment until the operator fixes it. A provider that changes its codes falls on the same
   side, never on the side of refusing other tenants.
 - Default policy changes, so this ADR. No new config key, error code, endpoint, ledger change or

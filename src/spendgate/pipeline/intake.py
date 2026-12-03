@@ -240,11 +240,13 @@ def parse_body(
         parsed = parse_multipart(content_type, raw)
         if isinstance(parsed, Refusal):
             return parsed
-        return Inbound(endpoint, headers, parsed[0], parsed[1])
+        return Inbound(endpoint, headers, parsed[0], parsed[1], len(raw))
     if media != "application/json":
         return UnsupportedMedia(ErrorCode.INVALID_REQUEST, "Content-Type must be application/json.")
     body = _json_object(raw)
-    return body if isinstance(body, Refusal) else Inbound(endpoint, headers, body)
+    if isinstance(body, Refusal):
+        return body
+    return Inbound(endpoint, headers, body, size=len(raw))
 
 
 def _json_object(raw: bytes | bytearray) -> dict[str, Json] | Refusal:

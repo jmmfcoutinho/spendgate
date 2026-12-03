@@ -9,8 +9,10 @@ from dataclasses import dataclass, fields
 from decimal import ROUND_CEILING, Context, Decimal, DivisionByZero, InvalidOperation, Overflow
 from typing import Literal
 
-from spendgate.core.catalog import OUTPUT_METERS, PriceEntry
+from spendgate.core.catalog import PriceEntry
+from spendgate.core.held_meters import AUDIO_TOKEN_METERS, INPUT_METERS, OUTPUT_METERS
 from spendgate.core.money import Money
+from spendgate.core.service_tiers import STANDARD, UNKNOWN
 
 type Side = Literal["in", "out"] | None
 
@@ -35,6 +37,8 @@ class Usage:
 
     Text counters include their cached and cache-write subsets and `output_tokens` includes
     reasoning; the audio counters are separate from the text ones, so no token is billed twice.
+    `service_tier` is the tier the answer says served it (M-46): None where answers name none,
+    "" where one was due and none could be read.
     """
 
     input_tokens: int = 0
@@ -48,9 +52,18 @@ class Usage:
     audio_seconds: Decimal = _ZERO
     characters: int = 0
     images: int = 0
+    service_tier: str | None = None
 
     def __post_init__(self) -> None:
         _require_counts(self)
+        if self.service_tier is not None and not isinstance(self.service_tier, str):
+            raise TypeError("service_tier must be a str or None")
+
+    @property
+    def tokens(self) -> int:
+        """Every token, text and audio, each once (M-34). 0: billed by other units, not counted."""
+        audio = self.audio_input_tokens + self.cached_audio_input_tokens + self.audio_output_tokens
+        return self.input_tokens + self.output_tokens + audio
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,14 +73,17 @@ class Estimate:
     `max_output_tokens` bounds `output_tokens + audio_output_tokens` of the reply.
     `input_tokens` is the estimate the hold is priced at. `input_tokens_bound` is the ceiling used
     only to choose a long-context tier: the UTF-8 bytes of the text (tool JSON and opaque inputs
-    included), which no byte-level tokenizer exceeds, plus overheads and image tokens, which are
-    assumptions (hidden prompts fit the documented overheads, an image the catalog's ceiling).
+    included), which no byte-level tokenizer exceeds, plus overheads, image tokens and the clip as
+    tokens, which are assumptions (hidden prompts fit the documented overheads, an image the
+    catalog's ceiling, audio the estimator's rate). `unsplit_audio_tokens` is the clip as text
+    tokens, for an answer that reports one input count: it only prices the hold, it is no usage.
     """
 
     input_tokens: int = 0
     input_tokens_bound: int = 0
     max_output_tokens: int = 0
     audio_input_tokens: int = 0
+    unsplit_audio_tokens: int = 0
     audio_seconds: Decimal = _ZERO
     characters: int = 0
     images: int = 0
@@ -76,14 +92,19 @@ class Estimate:
         _require_counts(self)
 
 
+def counters(obj: Usage | Estimate) -> tuple[str, ...]:
+    """The names of the counts (every field but the tier)."""
+    return tuple(f.name for f in fields(obj) if f.name != "service_tier")
+
+
 def _require_counts(obj: Usage | Estimate) -> None:
-    for f in fields(obj):
-        value = getattr(obj, f.name)
-        want = Decimal if f.name == "audio_seconds" else int
+    for name in counters(obj):
+        value = getattr(obj, name)
+        want = Decimal if name == "audio_seconds" else int
         if isinstance(value, bool) or not isinstance(value, want):
-            raise TypeError(f"{f.name} must be a {want.__name__}, not {type(value).__name__}")
+            raise TypeError(f"{name} must be a {want.__name__}, not {type(value).__name__}")
         if value < 0:
-            raise ValueError(f"{f.name} must not be negative")
+            raise ValueError(f"{name} must not be negative")
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,9 +137,6 @@ _RULES = (
 )
 _BY_FIELD = {rule.field: rule for rule in _RULES}
 # Worst case bills each group's units at the dearest meter present in the entry.
-_DEAREST_INPUT = ("input_per_mtok", "cached_input_per_mtok", "cache_write_per_mtok")
-_DEAREST_OUTPUT = OUTPUT_METERS
-_DEAREST_AUDIO_TOKENS = ("audio_input_per_mtok", "cached_audio_input_per_mtok")
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,7 +178,7 @@ def _billable(entry: PriceEntry, usage: Usage) -> dict[str, Decimal]:
     plain_input = max(usage.input_tokens - usage.cached_input_tokens - usage.cache_write_tokens, 0)
     plain_output = max(usage.output_tokens - usage.reasoning_tokens, 0)
     seconds = _round_seconds(usage.audio_seconds, entry.meters.audio_granularity_seconds)
-    units = {f.name: Decimal(getattr(usage, f.name)) for f in fields(usage)}
+    units = {name: Decimal(getattr(usage, name)) for name in counters(usage)}
     return units | {
         "input_tokens": Decimal(plain_input),
         "output_tokens": Decimal(plain_output),
@@ -183,45 +201,97 @@ def _priced_lines(entry: PriceEntry, usage: Usage) -> list[_Line]:
     return lines
 
 
-def _total(entry: PriceEntry, lines: list[_Line], *, long_tier: bool, worst: bool) -> Money:
+def _factor(entry: PriceEntry, side: Side, *, long_tier: bool, worst: bool) -> Decimal:
     lc = entry.long_context
+    if not long_tier or lc is None or side is None:
+        return Decimal(1)
+    factor = lc.input_multiplier if side == "in" else lc.output_multiplier
+    # The real request may stay in the short tier: the worst case never goes below it.
+    return max(factor, Decimal(1)) if worst else factor
+
+
+def _total(
+    entry: PriceEntry,
+    lines: list[_Line],
+    *,
+    long_tier: bool,
+    worst: bool,
+    service: Decimal = Decimal(1),
+) -> Money:
     total = _ZERO
     for line in lines:
-        factor = Decimal(1)
-        if long_tier and lc is not None and line.side is not None:
-            factor = lc.input_multiplier if line.side == "in" else lc.output_multiplier
-            if worst:  # the real request may stay in the short tier: never go below it
-                factor = max(factor, Decimal(1))
+        factor = _factor(entry, line.side, long_tier=long_tier, worst=worst)
         total = _CTX.add(total, line.scaled(factor))
-    return Money.from_amount(_CTX.multiply(total, entry.price_multiplier), entry.currency)
+    multiplier = _CTX.multiply(entry.price_multiplier, service)
+    return Money.from_amount(_CTX.multiply(total, multiplier), entry.currency)
+
+
+def unnamed_tier(entry: PriceEntry, openai_host: bool) -> str:
+    """The tier an answer that names none is priced at: the one place of this rule (ADR-0053).
+
+    An entry without `service_tiers` says nothing of tiers: its own prices (`default`). On OpenAI's
+    own hosts the request names `default` and every answer names its tier, so one that does not is
+    priced at the entry's dearest tier (`UNKNOWN`). On Azure and every other host it is `default`:
+    an operator whose account runs a dearer tier there prices it with an override.
+    """
+    return UNKNOWN if openai_host and entry.service_tiers is not None else STANDARD
+
+
+def tier_factor(entry: PriceEntry, tier: str | None) -> tuple[Decimal, bool]:
+    """What the reported tier multiplies the entry's prices by, and whether the entry can say.
+
+    M-46: no tier where answers name none (None) and the standard tier are the entry's prices; a
+    tier the entry lists is its multiplier. Any other (`UNKNOWN`, or `UNNAMED` that
+    `unnamed_tier` did not resolve) takes the dearest tier the entry lists, never below 1: the
+    catalog lists every tier of the model, so nothing is billed above it. An entry without
+    `service_tiers` lists none, so it cannot say (False): the call then costs at least its hold
+    too (`pipeline.settle`).
+    """
+    if tier is None or tier == STANDARD:
+        return Decimal(1), True
+    tiers = entry.service_tiers
+    if tiers is not None and tier in tiers:
+        return tiers[tier], True
+    return max((Decimal(1), *(tiers or {}).values())), tiers is not None
 
 
 def actual_cost(entry: PriceEntry, usage: Usage) -> Money:
     """Cost of reported usage in the entry's currency (convert once with `Catalog.in_ledger`)."""
     lc = entry.long_context
     long_tier = lc is not None and usage.input_tokens > lc.threshold_input_tokens
-    return _total(entry, _priced_lines(entry, usage), long_tier=long_tier, worst=False)
+    service, _ = tier_factor(entry, usage.service_tier)
+    lines = _priced_lines(entry, usage)
+    return _total(entry, lines, long_tier=long_tier, worst=False, service=service)
 
 
-def _audio_line(entry: PriceEntry, est: Estimate) -> list[_Line]:
-    # Minute and token meters are alternatives for one clip; reserve the dearer one.
-    candidates = []
+def _audio_line(entry: PriceEntry, est: Estimate, long_tier: bool) -> list[_Line]:
+    # Minute and token meters are alternatives for one clip; reserve the dearer one, compared with
+    # the long-context factor that only the tokens take.
+    candidates: list[_Line] = []
     if est.audio_seconds > 0 and (minute := _price(entry, "audio_input_per_minute")) is not None:
         seconds = _round_seconds(est.audio_seconds, entry.meters.audio_granularity_seconds)
         candidates.append(_Line(seconds, minute, _SECONDS_PER_MINUTE, None))
-    tokens = _dearest(entry, _DEAREST_AUDIO_TOKENS)
+    tokens = _dearest(entry, AUDIO_TOKEN_METERS)
     if est.audio_input_tokens > 0 and tokens is not None:
         candidates.append(_Line(Decimal(est.audio_input_tokens), tokens, _MTOK, "in"))
     if (est.audio_seconds > 0 or est.audio_input_tokens > 0) and not candidates:
         raise UnpricedUsage(f"{entry.id} has no audio meter for this request")
-    return [max(candidates, key=lambda c: c.base)] if candidates else []
+    # Not an audio meter: it prices the same clip when the answer reports its tokens as text.
+    text = _dearest(entry, INPUT_METERS)
+    if est.unsplit_audio_tokens > 0 and text is not None:
+        candidates.append(_Line(Decimal(est.unsplit_audio_tokens), text, _MTOK, "in"))
+
+    def cost(line: _Line) -> Decimal:
+        return line.scaled(_factor(entry, line.side, long_tier=long_tier, worst=True))
+
+    return [max(candidates, key=cost)] if candidates else []
 
 
-def _worst_lines(entry: PriceEntry, est: Estimate) -> list[_Line]:
-    lines = _audio_line(entry, est)
+def _worst_lines(entry: PriceEntry, est: Estimate, long_tier: bool) -> list[_Line]:
+    lines = _audio_line(entry, est, long_tier)
     text: tuple[tuple[int, tuple[str, ...], Side], ...] = (
-        (est.input_tokens, _DEAREST_INPUT, "in"),
-        (est.max_output_tokens, _DEAREST_OUTPUT, "out"),
+        (est.input_tokens, INPUT_METERS, "in"),
+        (est.max_output_tokens, OUTPUT_METERS, "out"),
     )
     for count, group, side in text:
         if count == 0:
@@ -248,7 +318,8 @@ def worst_case(entry: PriceEntry, estimate: Estimate) -> Money:
     The long tier applies when the input estimate plus `LONG_CONTEXT_MARGIN_PERCENT` reaches the
     threshold, or when the byte bound does: chosen text can beat the estimate but not the bytes,
     so a tier is never missed while hidden prompts and images stay within their assumed sizes
-    (M-14).
+    (M-14). The bound counts a clip as tokens too, billed or not: a provider's tier may count them,
+    and an answer that does not split them from the text is settled with all of them as input.
     """
     lc = entry.long_context
     long_tier = lc is not None and (
@@ -256,4 +327,5 @@ def worst_case(entry: PriceEntry, estimate: Estimate) -> Money:
         >= lc.threshold_input_tokens * 100
         or estimate.input_tokens_bound >= lc.threshold_input_tokens
     )
-    return _total(entry, _worst_lines(entry, estimate), long_tier=long_tier, worst=True)
+    lines = _worst_lines(entry, estimate, long_tier)
+    return _total(entry, lines, long_tier=long_tier, worst=True)

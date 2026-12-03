@@ -21,7 +21,7 @@ import httpx
 from spendgate.config import ConfigError, Settings, load
 from spendgate.config.schema import DEFAULT_CONCURRENCY
 from spendgate.config.yamlio import load_yaml_bytes
-from spendgate.core.money import FxSnapshot, Money, parse_amount
+from spendgate.core.money import INT64_MAX, FxSnapshot, Money, parse_limit
 from spendgate.local import sdk as sdk_clients
 from spendgate.local.runtime import PEPPER_VAR, local_env
 from spendgate.local.setup import default_ledger_path
@@ -311,12 +311,12 @@ def guard(  # noqa: PLR0913 - the quick start's documented options
     `concurrency` is the most calls each client admits at once (16 unless given; None: no bound);
     with `config=` the file's `defaults.limits.concurrency` sets it, and `concurrency=` is refused.
     """
-    amount = parse_amount(cap)
+    amount = parse_limit(cap)
     if amount.nano <= 0:
         raise GuardError("cap must be greater than zero")
     limit = DEFAULT_CONCURRENCY if concurrency is _Unset.TOKEN else concurrency
     # `type() is int` refuses bool, float and str before they reach the synthesized config.
-    if limit is not None and (type(limit) is not int or limit < 1):
+    if limit is not None and (type(limit) is not int or not 1 <= limit <= INT64_MAX):
         raise GuardError("concurrency must be a positive integer or None")
     path = Path(ledger_path) if ledger_path is not None else default_ledger_path()
     path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -325,7 +325,7 @@ def guard(  # noqa: PLR0913 - the quick start's documented options
             raise GuardError("config= already names the catalog, fx and credentials; drop those")
         if concurrency is not _Unset.TOKEN:
             raise GuardError("config= sets defaults.limits.concurrency; drop concurrency=")
-        settings = load(config, env=local_env())
+        settings = load(config, env=local_env(), now_ms=now_ms())  # as `serve` loads
         if settings.ledger_currency != amount.currency:
             raise GuardError(
                 f"{config} has ledger currency {settings.ledger_currency}, not {amount.currency}"

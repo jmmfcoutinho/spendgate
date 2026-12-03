@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.integration.harness import CHAT, MESSAGES_PATH, MODELS, async_test, open_stack
+from spendgate.ledger.key_types import KeySpec
+from tests.integration.harness import CHAT, MESSAGES_PATH, MODELS, NOW_MS, async_test, open_stack
 from tests.unit.audio_builders import wav
 
 RESPONSES = "/v1/responses"
@@ -118,6 +119,115 @@ AZURE_STT = """\
         base_url: "https://azure.upstream.test"
         credential: "env:OPENAI_KEY"
 """
+TTS_TOKENS = """\
+  - id: openai/tts-tokens-test
+    mode: speech
+    currency: USD
+    effective_from: "2026-11-01"
+    source_url: https://example.test/pricing
+    verified: true
+    meters: {input_per_mtok: "0.6", audio_output_per_mtok: "12"}
+    limits: {max_output_tokens: 2000}
+"""
+TTS_ROUTE = """\
+  tts-tokens:
+    catalog_id: openai/tts-tokens-test
+    deployments: [{provider: openai, base_url: "https://a.upstream.test"}]
+"""
+UTTERANCE_NANO_USD = 2000 * 12_000  # the 2,000-token ceiling at 12 USD per million audio tokens
+
+
+@pytest.mark.parametrize("default", [None, 10])
+@pytest.mark.parametrize("cap", [None, 10])
+@async_test
+async def test_m26_token_billed_speech_holds_its_output_ceiling(
+    tmp_path: Path, cap: int | None, default: int | None
+) -> None:
+    """No speech field bounds the audio, so neither the key nor the defaults may lower the hold.
+
+    With neither set this is a regression guard: 0.6.0 held the entry's limit too.
+    """
+    models = f"defaults: {{max_output_tokens: {default}}}\n" if default else ""
+    models += MODELS + TTS_ROUTE
+    async with open_stack(tmp_path, models=models, catalog_override=TTS_TOKENS) as s:
+        key = s.secret
+        if cap is not None:
+            spec = KeySpec(s.scope.id, "capped", max_output_tokens=cap)
+            key = (await s.keys.create_key(spec, actor="test", now=NOW_MS)).secret
+        body: dict[str, object] = {"model": "tts-tokens", "input": "hello", "voice": "alloy"}
+        assert (await s.post("/v1/audio/speech", body, key=key)).status_code == 200
+        sent = s.fake.requests[-1].json()
+        assert not any(name in sent for name in ("max_tokens", "max_output_tokens"))
+        (settled,) = s.observer.settled
+        assert settled.hold.nano > UTTERANCE_NANO_USD
+        assert settled.charged == settled.hold  # the answer is audio without usage
+
+
+@async_test
+async def test_m26_the_output_ceiling_of_speech_counts_towards_tpm(tmp_path: Path) -> None:
+    """A key whose `tpm` is below the entry's limit cannot use the model at all."""
+    async with open_stack(tmp_path, models=MODELS + TTS_ROUTE, catalog_override=TTS_TOKENS) as s:
+        spec = KeySpec(s.scope.id, "capped", max_output_tokens=10, tpm=1000)
+        key = (await s.keys.create_key(spec, actor="test", now=NOW_MS)).secret
+        body: dict[str, object] = {"model": "tts-tokens", "input": "hello", "voice": "alloy"}
+        refused = await s.post("/v1/audio/speech", body, key=key)
+        assert refused.status_code == 413
+        assert refused.json()["error"]["code"] == "request_too_large"
+        s.assert_no_contact()
+
+
+@async_test
+async def test_m26_the_output_ceiling_of_speech_counts_towards_the_per_call_ceiling(
+    tmp_path: Path,
+) -> None:
+    """The key's own `max_output_tokens` no longer brings the call under its per-call ceiling."""
+    async with open_stack(tmp_path, models=MODELS + TTS_ROUTE, catalog_override=TTS_TOKENS) as s:
+        spec = KeySpec(
+            s.scope.id, "capped", max_output_tokens=10, per_call_ceiling_nano=UTTERANCE_NANO_USD
+        )
+        key = (await s.keys.create_key(spec, actor="test", now=NOW_MS)).secret
+        body: dict[str, object] = {"model": "tts-tokens", "input": "hello", "voice": "alloy"}
+        refused = await s.post("/v1/audio/speech", body, key=key)
+        assert refused.status_code == 413
+        assert "per-call ceiling" in refused.json()["error"]["message"]
+        s.assert_no_contact()
+
+
+STT_MINUTE = """\
+  - id: openai/stt-test
+    mode: transcription
+    currency: USD
+    effective_from: "2026-11-01"
+    source_url: https://example.test/pricing
+    verified: true
+    meters: {audio_input_per_minute: "0.006", input_per_mtok: "10"}
+"""
+STT_ROUTE = """\
+  stt:
+    catalog_id: openai/stt-test
+    deployments: [{provider: openai, base_url: "https://a.upstream.test"}]
+"""
+
+
+@async_test
+async def test_m25_a_raised_transcription_hold_counts_towards_the_per_call_ceiling(
+    tmp_path: Path,
+) -> None:
+    """Ten minutes are 0.06 USD by the minute and 0.30 USD as unsplit text tokens."""
+    async with open_stack(tmp_path, models=MODELS + STT_ROUTE, catalog_override=STT_MINUTE) as s:
+        spec = KeySpec(s.scope.id, "capped", per_call_ceiling_nano=100_000_000)
+        key = (await s.keys.create_key(spec, actor="test", now=NOW_MS)).secret
+        refused = await s.client.post(
+            "/v1/audio/transcriptions",
+            files={"file": ("a.wav", wav(600.0, rate=1000), "audio/wav")},
+            data={"model": "stt"},
+            headers={"Authorization": f"Bearer {key}"},
+        )
+        assert refused.status_code == 413
+        assert "per-call ceiling" in refused.json()["error"]["message"]
+        s.assert_no_contact()
+
+
 TRANSCRIPT_NANO_USD = 2000 * 13_200  # the 2,000-token ceiling at 13.2 USD per million output
 
 

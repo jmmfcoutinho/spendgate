@@ -5,20 +5,23 @@ Kept apart from `google.py` for size. It imports only `core`, `providers.port`, 
 """
 
 import json
+from collections.abc import Mapping
 
 from spendgate.core.cost import Usage
+from spendgate.core.outcomes import Least
+from spendgate.providers.billing import failed_event
 from spendgate.providers.google_shapes import (
     candidate,
     chat_usage,
+    counters,
     finishes,
     has_billed_output,
     has_output,
     has_thinking,
-    load,
     read_usage,
     shrinks,
 )
-from spendgate.providers.port import UNREADABLE, Json, SseEvent, SseLimits, bounded
+from spendgate.providers.port import UNREADABLE, Json, SseEvent, SseLimits, bounded, load_json
 from spendgate.providers.sse import SseParser, serialise
 
 
@@ -36,6 +39,7 @@ class ChatStream:
         self._thinking_seen = False  # a thought or a signature so far: a thoughts count is needed
         self._finished = False  # a terminal finish reason (or a blocked prompt) arrived
         self._final = False  # `_meta` came from that chunk or a later one
+        self.failed = False  # an event carried an `error` object
         self._unreadable = False  # an event we could not convert: usage is no longer trusted
 
     def feed(self, event: SseEvent) -> list[SseEvent]:
@@ -46,7 +50,9 @@ class ChatStream:
             return []
 
     def _convert(self, event: SseEvent) -> list[SseEvent]:
-        chunk = load(event.data)
+        data = load_json(event.data)
+        chunk = data if isinstance(data, Mapping) else None
+        self.failed = self.failed or failed_event(event.event, data)
         if chunk is None:
             return []
         text, calls, finish = candidate(chunk)
@@ -61,7 +67,7 @@ class ChatStream:
         if "usageMetadata" in chunk:
             if shrinks(self._meta, chunk["usageMetadata"]):
                 self._unreadable = True  # cumulative totals that drop cannot be the final ones
-            self._meta = chunk["usageMetadata"]
+            self._meta = counters(chunk["usageMetadata"])
         self._output_seen = self._output_seen or has_billed_output(chunk)
         self._thinking_seen = self._thinking_seen or has_thinking(chunk)
         self._final = self._finished and ("usageMetadata" in chunk or self._final)
@@ -124,3 +130,9 @@ class GoogleRelay:
 
     def usage(self) -> Usage | None:
         return self._stream.usage()
+
+    def least(self) -> Least:
+        return Least.HOLD if self._stream.failed else Least.NOTHING
+
+    def tier(self) -> str | None:
+        return None  # Gemini answers name no service tier

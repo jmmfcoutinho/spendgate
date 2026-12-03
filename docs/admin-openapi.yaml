@@ -9,7 +9,9 @@ info:
     Money is a decimal string plus currency (stored as integer nano-units). Times are RFC 3339 UTC.
     Errors use the OpenAI shape. See protocol.md section 6. Scope ids are ULIDs; every `{scope_id}` and
     `scope_id` parameter also accepts the unique human path such as `org:acme/project:app/service:api`
-    (URL-encode the slashes in path parameters).
+    (URL-encode the slashes in path parameters). The `keys` operations manage virtual keys (`sg-`) only:
+    an admin key's id is `not_found`, and no operation lists, changes or creates one. Admin keys are
+    managed on the gateway's host with `spendgate admin-keys` (ADR-0040).
   license:
     name: Apache-2.0
     identifier: Apache-2.0
@@ -140,6 +142,7 @@ paths:
       parameters:
         - {name: scope_id, in: query, description: Scope id or path, schema: {type: string}}
         - {name: include_revoked, in: query, schema: {type: boolean, default: false}}
+        - {name: on_session, in: query, description: "Only keys on a session scope, whatever scope_id says (ADR-0041)", schema: {type: boolean, default: false}}
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Cursor'}
       responses:
@@ -156,6 +159,7 @@ paths:
       summary: Create a virtual key
       description: >-
         The full `sg-<prefix>-<secret>` value is returned once, in `secret`; only its hash is stored.
+        A key cannot be on a session scope (`invalid_request`, ADR-0041).
         Setting `session_defaults.budget_nano`, or `max_new_sessions_per_hour` above 60 or to `null`,
         also needs `budgets:write`; without it the answer is `forbidden` (403) with `param` naming the
         field (ADR-0030).
@@ -191,17 +195,18 @@ paths:
       x-required-scope: keys:write
       summary: Change allowed models, limits, session defaults or expiry
       description: >-
-        Setting or raising `session_defaults.budget_nano`, or raising `max_new_sessions_per_hour` or
-        setting it to `null`, also needs `budgets:write` (`forbidden` with `param` naming the field
-        otherwise; ADR-0030). The change is compared with the stored value; a key without session
+        Setting, raising or clearing `session_defaults.budget_nano`, raising
+        `max_new_sessions_per_hour` or setting it to `null`, or dropping `session_required`, also needs
+        `budgets:write` (`forbidden` with `param` naming the field otherwise; ADR-0030, ADR-0041).
+        `session_defaults` is replaced as a whole. The change is compared with the stored value; a key without session
         defaults counts as no session budget and 60 new sessions an hour. Lowering needs only
         `keys:write`.
 
         `expires_at` sets, moves or (with `null`) clears the expiry. On a key that a rotation
         replaced, or whose expiry has passed, it may only move earlier: clearing or extending it
         is refused with `conflict` (409), so a rotated-out or expired secret never works again;
-        issue or rotate to a new key instead. The expiry is applied first, so a refused body
-        changes nothing.
+        issue or rotate to a new key instead. The key is read, checked and
+        written in one transaction: a refused body changes nothing.
       requestBody:
         required: true
         content:
@@ -237,7 +242,10 @@ paths:
       summary: Issue a replacement key with the same settings; the old key stays valid for a grace period
       description: >-
         A `key` kill switch on the old key also applies to the replacement, and to every later
-        replacement of it (ADR-0030); lifting that one switch lifts it for all of them.
+        replacement of it (ADR-0030); lifting that one switch lifts it for all of them. Rotating a
+        key that already has a live replacement (again during its grace period, or several times at
+        once) issues one more replacement each time, which copies the old key's expiry, the end of
+        its grace period: until then several keys work, so revoke the replacements you do not use.
       requestBody:
         content:
           application/json:
@@ -384,7 +392,7 @@ paths:
       operationId: engageKillSwitch
       x-required-scope: budgets:write
       summary: Engage a kill switch (global, scope, key, provider or model)
-      description: Targets `global`, `scope`, `key`, `provider`, `model`; `target_ref` is omitted for global, a scope ULID or path, a key id, a provider slug or a catalog model id. A `key` switch also covers every key that replaces that key by rotation (ADR-0030). New calls fail with `kill_switch` (checked in the admission transaction); in-flight streams end at the next event.
+      description: Targets `global`, `scope`, `key`, `provider`, `model`; `target_ref` is omitted for global, a scope ULID or path, a key id, a provider slug or a catalog model id. A `key` switch also covers every key that replaces that key by rotation (ADR-0030). A `key` target that is an admin key is refused (`invalid_request`), since a switch does not stop it - revoke it on the host with `spendgate admin-keys revoke KEY_ID --local` (ADR-0040). A `scope` target that is a session stops that session alone; one that an idle restart has already replaced is refused (`invalid_request`) - name the running session by its path, which also stops what is still open in the replaced one. An unknown scope or key is `not_found`; a provider spendgate has no adapter for and a model that is not in the catalog are `invalid_request`; one that is known but that no deployment uses is accepted and stops nothing until one does. Switches stop provider calls, never this API. New calls fail with `kill_switch`. Once this answers 201 no call can be admitted that has not seen the switch; when that cannot be ensured within the lock timeout, it answers `ledger_unavailable` and engages nothing (list the switches before repeating it, since a connection that broke during the commit gives the same answer). Calls in flight are checked at each heartbeat (`ledger.heartbeat_seconds`, 20 s by default), a call that was just being admitted at the one after - a stream ends, waiting for its first byte or open, a call whose request has not left is not sent and costs nothing, and a buffered call that was sent finishes (ADR-0045).
       requestBody:
         required: true
         content:
@@ -557,6 +565,7 @@ components:
              upstream_unavailable, model_not_priced, model_not_allowed, request_too_large, kill_switch]
     Money:
       type: object
+      description: In a request, at most 9223372036.854775807 (ADR-0039). A cap or a grant is also refused if the cap plus the grants active at any one time would be above that.
       required: [amount, currency]
       properties:
         amount: {type: string, pattern: '^[0-9]+(\.[0-9]{1,9})?$', examples: ['12.500000000']}
@@ -592,11 +601,11 @@ components:
         `no_budget` (ADR-0030).
       additionalProperties: false
       properties:
-        budget_nano: {type: integer, minimum: 0}
-        max_steps: {type: integer, minimum: 1}
-        max_seconds: {type: integer, minimum: 1}
-        idle_seconds: {type: integer, minimum: 1}
-        max_new_sessions_per_hour: {type: [integer, 'null'], minimum: 1, default: 60}
+        budget_nano: {type: integer, minimum: 0, maximum: 9223372036854775807}
+        max_steps: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        max_seconds: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        idle_seconds: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        max_new_sessions_per_hour: {type: [integer, 'null'], minimum: 1, maximum: 9223372036854775807, default: 60}
     ScopeCreate:
       type: object
       required: [path]
@@ -645,11 +654,11 @@ components:
       description: Stored as keys.limits JSON; money is integer nano-units. RPM, TPM and concurrency are per gateway process.
       additionalProperties: false
       properties:
-        rpm: {type: integer, minimum: 1}
-        tpm: {type: integer, minimum: 1}
-        max_concurrent: {type: integer, minimum: 1}
-        max_output_tokens: {type: integer, minimum: 1}
-        per_call_ceiling_nano: {type: integer, minimum: 0}
+        rpm: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        tpm: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        max_concurrent: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        max_output_tokens: {type: integer, minimum: 1, maximum: 9223372036854775807}
+        per_call_ceiling_nano: {type: integer, minimum: 0, maximum: 9223372036854775807}
     KeyCreate:
       type: object
       required: [scope_id]
@@ -860,7 +869,7 @@ components:
       properties:
         id: {type: string}
         at: {type: string, format: date-time}
-        actor: {type: string, description: Admin key prefix or cli}
+        actor: {type: string, description: "Id of the admin key that made the change; `cli` for a `--local` command, `bootstrap` for bootstrap"}
         action: {type: string, examples: [budget.update]}
         target: {type: string}
         before: {type: [object, 'null'], additionalProperties: true}
@@ -896,9 +905,14 @@ components:
         kill_switches:
           type: array
           items: {$ref: '#/components/schemas/KillSwitch'}
+        budget_alerts_truncated:
+          type: boolean
+          description: There are more budgets to look at than `/status` looks at (500)
         budget_alerts:
           type: array
-          description: Budgets past their soft threshold, exhausted or awaiting overrun review
+          description: >-
+            Budgets past their soft threshold, exhausted or awaiting overrun review; those awaiting
+            review come first. A session's own budget is not listed.
           items:
             type: object
             properties:

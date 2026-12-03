@@ -376,6 +376,22 @@ def test_override_holds_every_missing_mappable_model_unverified() -> None:
     assert not list(SCHEMA.iter_errors(doc))
 
 
+def test_m27_the_script_drafts_no_anthropic_entry_whose_write_price_cannot_be_the_1_hour_one() -> (
+    None
+):
+    raw = (
+        b'{"claude-q9-test": {"litellm_provider": "anthropic", "mode": "chat",'
+        b' "input_cost_per_token": 3e-06, "output_cost_per_token": 1.5e-05,'
+        b' "cache_creation_input_token_cost": 3.75e-06, "max_output_tokens": 8192}}'
+    )
+    found = lp.Source(COMMIT, lp.commit_url(COMMIT), "0" * 64, lp.parse_litellm(raw))
+    text, problems = lp.run_import(found, ["claude-q9-test"], TODAY)
+    assert yaml.safe_load(text)["models"] == []
+    assert "cannot be the 1-hour price" in problems[0]
+    text, skipped = lp.run_override(found, (), TODAY)
+    assert yaml.safe_load(text)["models"] == [] and skipped == ["claude-q9-test"]
+
+
 def test_the_bundled_catalog_diffs_against_the_fixture_without_error() -> None:
     rep = lp.diff_catalogs(
         source(), lp.load_ours(lp.CATALOG), threshold=Decimal(1), today=TODAY, horizon_days=180

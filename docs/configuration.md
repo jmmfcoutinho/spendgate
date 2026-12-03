@@ -20,6 +20,7 @@ Durations carry their unit in the key name (`*_seconds`). The top-level sections
 | `fail_open` | [FailOpen](#failopen) | see below | Explicit, named opt-outs from fail-closed behaviour. Every enabled one is logged as a warning at start. |
 | `bootstrap` | [Bootstrap](#bootstrap) | see below | Scopes, budgets and keys created at start. Create-only and idempotent: an existing row is never changed by a restart. `serve` creates scopes and budgets only; keys are created by `spendgate migrate --bootstrap`, which prints each new secret once to a terminal or writes it to `--secrets-file` (ADR-0032). |
 | `anthropic` | [Anthropic](#anthropic) | see below | Request header allowlists for the Anthropic endpoint. |
+| `elevenlabs` | [ElevenLabs](#elevenlabs) | see below | The ElevenLabs voices callers may use and what each costs (ADR-0054). Every ElevenLabs deployment shares the list. |
 | `routing` | [Routing](#routing) | see below | Failover and cooldown behaviour across deployments of one model. |
 | `alerts` | [Alerts](#alerts) | all unset | Where budget warnings are sent besides the log. Unset: the `spendgate.budget` log lines only. |
 | `observability` | [Observability](#observability) | see below | Optional tracing. Prometheus metrics need no setting. |
@@ -56,7 +57,7 @@ Used at `ledger`.
 | `auto_migrate` | boolean (optional) | unset | Whether `serve` applies pending migrations at start. Unset means `true` for SQLite (one file on one host) and `false` for Postgres. When false, `serve` refuses a schema that is behind and says to run `spendgate migrate` (or `serve --migrate`): see [upgrades](operations.md#upgrades-and-rollbacks). |
 | `pool_min` | integer | `1` | Postgres only: connections each instance keeps open (default 1). Not used by SQLite. |
 | `pool_max` | positive integer | `10` | Postgres only: most connections each instance opens (default 10). Size the server's `max_connections` for this times the number of instances, plus migrations and admin. |
-| `pool_timeout_seconds` | positive integer | `10` | Postgres only: how long a call waits for a free pooled connection (default 10) before it is refused with `ledger_unavailable`. |
+| `pool_timeout_seconds` | positive integer | `10` | How long a call waits for a free pooled connection (Postgres), and an admin report for its turn (both), before it is refused with `ledger_unavailable` (default 10). |
 
 ## Fx
 
@@ -64,7 +65,7 @@ Used at `fx`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `rates` | map of currency code to quoted decimal | required | Map from currency code to rate: 1 unit of that currency equals this many ledger units, as a quoted decimal such as `"0.92"`. |
+| `rates` | map of currency code to quoted decimal | required | Map from currency code to rate: 1 unit of that currency equals this many ledger units, as a quoted decimal such as `"0.92"`, at most `9223372036.854775807`. |
 | `as_of` | date `YYYY-MM-DD` | required | Date of the rate, `YYYY-MM-DD`. Recorded with every call. |
 | `source` | string | required | Where the rate came from, for the audit trail. |
 
@@ -85,7 +86,7 @@ Used at `providers.<name>`.
 | `base_url` | string (optional) | unset | Provider API root. `https` only, or `http` for loopback. May be `env:NAME`, read at start. For `openai` and `azure_openai` the upstream must honour `max_completion_tokens`: the proxy sends the held output ceiling in that field only, so an OpenAI-compatible server (vLLM, LiteLLM, ...) that ignores it does not enforce the ceiling (protocol.md 2.1). |
 | `auth` | `api_key` or `bearer_token` or `sigv4` | `"api_key"` | How the proxy authenticates to the provider. |
 | `credential` | secret reference (`env:NAME` or `file:/path`), `adc` or `entra` (optional) | unset | Secret reference for the key or token. Not used with `sigv4`, which reads the standard AWS credential chain. For Vertex AI (`google` with `bearer_token`) it is the service-account JSON, or `adc` for application default credentials (workload identity, the metadata server). For `azure_openai` and `azure_speech` with `bearer_token`, `entra` signs in with the host's Microsoft Entra ID identity (`DefaultAzureCredential`); Azure OpenAI also takes a static token as a secret reference, Azure Speech takes `entra` only. A `file:` credential is read again on `SIGHUP`. |
-| `region` | string (optional) | unset | Provider region, where the adapter needs one (Bedrock, Azure, Vertex AI). Also selects a catalog entry scoped to this Region (`regions`), if there is one. A Vertex AI deployment (`google` with `bearer_token`) must use a Region an entry of its id lists: it never takes the region-less (Gemini API) price, and is refused at start otherwise. |
+| `region` | string (optional) | unset | Provider region, where the adapter needs one (Bedrock, Azure, Vertex AI). Also selects a catalog entry scoped to this Region (`regions`), if there is one. A Vertex AI deployment (`google` with `bearer_token`) must use a Region an entry of its id lists: it never takes the region-less (Gemini API) price, and is refused at start otherwise. An `openai` deployment on `<label>.api.openai.com` (a data residency or FedRAMP host) has the region `<label>`: another value is an error, and it is priced only by an entry that lists that region, never at the global price (ADR-0051). |
 | `api_version` | string (optional) | unset | Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version must accept `max_completion_tokens`, the only output ceiling field the proxy sends; the minimum version is not verified here, so prefer the v1 API. |
 
 ## ModelRoute
@@ -94,7 +95,7 @@ Used at `models.<name>`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `catalog_id` | catalog id `provider/model` | required | Catalog id, `provider/model`. One price entry prices every deployment; no entry in force means `model_not_priced`. Deployments whose Regions resolve to different entries are refused at start: route them as separate models. A route with a Vertex AI deployment is priced only by entries that list its Regions. |
+| `catalog_id` | catalog id `provider/model` | required | Catalog id, `provider/model`. One price entry prices every deployment; no entry in force means `model_not_priced`. Deployments whose Regions resolve to different entries are refused at start: route them as separate models. A route with a Vertex AI deployment or on an OpenAI data residency or FedRAMP host is priced only by entries that list its Regions. |
 | `deployments` | list of [DeploymentSpec](#deploymentspec) | required | Candidates in preference order. A throttled or unreachable one is skipped for the next, at no cost. |
 
 ## Defaults
@@ -104,7 +105,7 @@ Used at `defaults`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `limits` | [DefaultLimits](#defaultlimits) | see below | Applied to a key for each limit the key does not set itself. |
-| `max_output_tokens` | positive integer (optional) | unset | Output ceiling for keys with none of their own. If a request, the key and this all leave it open, the catalog entry's `limits.max_output_tokens` applies. |
+| `max_output_tokens` | positive integer (optional) | unset | Output ceiling for keys with none of their own. If a request, the key and this all leave it open, the catalog entry's `limits.max_output_tokens` applies. Like a key's, it has no effect on transcription and speech, which no ceiling can bound upstream (M-19, M-26). |
 | `max_embedding_items` | positive integer | `256` | Most inputs accepted in one embeddings request. |
 | `strict_overrun` | boolean | `true` | When a settlement exceeds the hold and breaches the cap, block the budget until an operator runs `budgets ack-overrun`. A budget can override this. |
 
@@ -134,6 +135,14 @@ Used at `anthropic`.
 |---|---|---|---|
 | `allowed_versions` | list of string | `["2023-06-01", "2026-10-21"]` | `anthropic-version` header values the proxy accepts. |
 | `allowed_betas` | list of string | `[]` | `anthropic-beta` header values the proxy accepts. Empty: none. |
+
+## ElevenLabs
+
+Used at `elevenlabs`.
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `voices` | map of ElevenLabs voice id to integer or quoted decimal, 1 to 100, at most 4 decimals | `{}` | Voice id to credit multiplier: what the voice costs per character on your plan against the standard rate (`1` for a voice at the standard rate; how to find it: operations.md, ElevenLabs voices). The hold and the charge are the characters times the catalog price times the multiplier; a voice that is not listed is refused (`invalid_request`, param `voice`) before anything is held. Empty: every ElevenLabs call is refused, and `check-config`, `serve` and library mode warn at start. With several ElevenLabs accounts, list the highest multiplier any of them pays. Read at start: a change needs a restart. |
 
 ## Routing
 
@@ -241,7 +250,7 @@ Used at `bootstrap.keys[]`.
 | `admin_scopes` | list of `usage:read` or `keys:write` or `budgets:write` (optional) | unset | Makes an admin key with these permissions. Give this or `scope`. |
 | `models` | list of string (optional) | unset | Allow list of aliases or catalog ids. Unset: every routed model. |
 | `limits` | [Limits](#limits) | all unset | Rate and concurrency limits of this key. |
-| `max_output_tokens` | positive integer (optional) | unset | Output ceiling of this key. |
+| `max_output_tokens` | positive integer (optional) | unset | Output ceiling of this key (chat, responses and messages). |
 | `session_defaults` | [SessionDefaultsSpec](#sessiondefaultsspec) (optional) | unset | Limits for sessions on this key. A request that names a session needs them. |
 | `session_required` | boolean | `false` | Refuse every call on this key that does not send `X-Spendgate-Session` (`invalid_request`), so an agent cannot leave its session limits behind. Needs `session_defaults`. Like every key setting it applies when the key is created; use `PATCH /admin/v1/keys/{key_id}` for existing keys (`migrate --bootstrap` warns when an existing key differs). |
 
@@ -300,7 +309,7 @@ Used at `bootstrap.keys[].limits`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `rpm` | positive integer (optional) | unset | Requests per minute. Unset means the `defaults.limits.rpm` value applies. |
-| `tpm` | positive integer (optional) | unset | Estimated tokens per minute. Unset means the `defaults.limits.tpm` value applies. The estimate is the worst case: each image counts at the model's image ceiling, up to 61,000 tokens on a model without a documented one. |
+| `tpm` | positive integer (optional) | unset | Estimated tokens per minute. Unset means the `defaults.limits.tpm` value applies. The estimate is the worst case: each image counts at the model's image ceiling, up to 61,000 tokens on a model without a documented one. Once the call is answered, every token it reports, text and audio, replaces the estimate; an answer that reports none keeps it. |
 | `concurrency` | positive integer (optional) | unset | Calls in flight at once. Unset means the `defaults.limits.concurrency` value applies. |
 
 ## SessionDefaultsSpec
@@ -312,5 +321,5 @@ Used at `bootstrap.keys[].session_defaults`.
 | `budget` | money string such as `"50 USD"` (optional) | unset | Cap of one session, inside the shared budgets. It only narrows them: a key whose scope chain has no other budget is refused (`no_budget`) even when its sessions have a budget ([ADR-0030](adr/0030-session-budgets-only-narrow.md)). |
 | `max_steps` | positive integer (optional) | unset | Most requests in one session. |
 | `max_seconds` | positive integer (optional) | unset | Wall-clock limit from the first call of a session. |
-| `idle_seconds` | positive integer (optional) | unset | A session idle this long is closed and the same id starts a fresh one. |
+| `idle_seconds` | positive integer (optional) | unset | A session idle this long is closed and the same id starts a fresh one. Idle means no call of the session started, was in flight or ended in that time, so set it to a pause, not to the length of a call ([ADR-0050](adr/0050-a-working-session-is-not-idle.md)). |
 | `max_new_sessions_per_hour` | positive integer (optional) | `60` | Most new sessions this key may start in an hour, idle restarts included, so minting session ids cannot dodge the limits. `null` removes the bound. |

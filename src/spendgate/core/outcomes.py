@@ -36,8 +36,17 @@ class ReservationState(StrEnum):
     EXPIRED = "expired"
 
 
+class Least(StrEnum):
+    """The least a provider's answer may cost, when its usage does not say more (M-28)."""
+
+    NOTHING = "nothing"  # documented as not billed, or our own credential or deployment
+    INPUT = "input"  # only the prompt was processed: the input part of the hold
+    HOLD = "hold"  # billed, perhaps billed, or nobody says: the whole hold
+
+
 class Basis(StrEnum):
     USAGE_OR_ZERO = "usage_or_zero"  # reported usage, else nothing was consumed
+    USAGE_OR_LEAST = "usage_or_least"  # the larger of reported usage and the answer's `Least`
     USAGE_OR_HOLD = "usage_or_hold"  # reported usage, else the request may have run: full hold
     FULL_HOLD = "full_hold"  # the sweeper charges the whole hold
 
@@ -58,7 +67,9 @@ SETTLEMENT: Mapping[Outcome, SettlementRule] = MappingProxyType(
     {
         Outcome.OK: _rule("S-01", Basis.USAGE_OR_HOLD, "actual usage; full hold if absent"),
         Outcome.OK_NO_USAGE: _rule("S-02", Basis.USAGE_OR_HOLD, "success without usage: full hold"),
-        Outcome.CLIENT_ERROR: _rule("S-03", Basis.USAGE_OR_ZERO, "provider 4xx: rejected, free"),
+        Outcome.CLIENT_ERROR: _rule(
+            "S-03", Basis.USAGE_OR_LEAST, "provider 4xx: what the answer may cost, else hold"
+        ),
         Outcome.THROTTLED: _rule("S-04", Basis.USAGE_OR_ZERO, "free_statuses answer: free"),
         Outcome.TIMEOUT: _rule("S-05", Basis.USAGE_OR_HOLD, "sent, no answer: full hold"),
         Outcome.UPSTREAM_5XX: _rule("S-06", Basis.USAGE_OR_HOLD, "408/5xx after send: full hold"),
@@ -106,27 +117,44 @@ def outcome_for_status(status: int, free_statuses: Collection[int]) -> Outcome:
 
 
 def charge(
-    outcome: Outcome, actual: Money | None, hold: Money, *, not_processed: bool = False
+    outcome: Outcome,
+    actual: Money | None,
+    hold: Money,
+    *,
+    not_processed: bool = False,
+    least: Money | None = None,
 ) -> Money:
     """What the attempt costs. `actual` is the usage cost, None if no usable usage was seen.
 
     Reported usage is always booked and never clamped to the hold (M-03). `not_processed`
     makes a no-usage attempt free even for outcomes that are normally charged, e.g. an
     `internal_error` before upstream contact.
+
+    `least` is the least the provider's answer may cost (M-28). A rejected call (`client_error`)
+    without one is charged the hold: nobody showed that it costs less. For any other outcome it
+    only raises the charge, never lowers it: an answer that says it failed is worth at least the
+    hold whatever usage it reports.
     """
     rule = SETTLEMENT[outcome]
     if rule.basis is Basis.FULL_HOLD:
         return hold
+    if least is None:
+        rejected = rule.basis is Basis.USAGE_OR_LEAST and not not_processed
+        least = hold if rejected else Money.zero(hold.currency)
     if actual is not None:
         hold.require_same_currency(actual)
-        return actual
+        return max(actual, least)
     if not_processed or rule.basis is Basis.USAGE_OR_ZERO:
         return Money.zero(hold.currency)
-    return hold
+    return least if rule.basis is Basis.USAGE_OR_LEAST else hold
 
 
 # --- provider rule config (M-10): the only thing a catalog may tune is free_statuses ---------
 
+# What each provider's own pages say of these answers is in ADR-0044. Azure (if nothing was
+# processed), Anthropic (another of its pages disagrees) and Google write that a 429 is not charged;
+# OpenAI only for flex; Bedrock, ElevenLabs and Azure Speech are silent, so it is a judgement there.
+# Only Anthropic documents 529 as not charged, so only its block may list it.
 ALLOWED_FREE_STATUSES = frozenset({429, 529})
 DEFAULT_FREE_STATUSES = frozenset({429})
 ANTHROPIC_FREE_STATUSES = frozenset({429, 529})
@@ -158,9 +186,16 @@ def provider_free_statuses(
         raise ProviderRuleError(
             f"unknown provider rule(s) {sorted(unknown)}; nothing may fail open"
         )
+    sourced = ANTHROPIC_FREE_STATUSES if provider == "anthropic" else DEFAULT_FREE_STATUSES
     if "free_statuses" not in rules:
-        return ANTHROPIC_FREE_STATUSES if provider == "anthropic" else DEFAULT_FREE_STATUSES
+        return sourced
     value = rules["free_statuses"]
     if not isinstance(value, list | tuple | set | frozenset):
         raise ProviderRuleError("free_statuses must be a list")
-    return validate_free_statuses(value)
+    result = validate_free_statuses(value)
+    if not result <= sourced:
+        raise ProviderRuleError(
+            f"free_statuses for {provider} may only contain {sorted(sourced)}: "
+            f"{sorted(result - sourced)} is not documented as not charged"
+        )
+    return result

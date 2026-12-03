@@ -10,7 +10,7 @@ from dataclasses import dataclass, replace
 
 from spendgate.config import Route, Settings
 from spendgate.core.catalog import ModelNotPriced, PriceEntry
-from spendgate.core.cost import UnpricedUsage, worst_case
+from spendgate.core.cost import Estimate, UnpricedUsage, worst_case
 from spendgate.core.errors import ErrorCode, LimitName, Refusal
 from spendgate.core.estimate import RequestKind, estimate, resolve_output_ceiling
 from spendgate.core.limits import Admit, Deny, LimitKey, LimitStore
@@ -26,12 +26,13 @@ from spendgate.core.policy import (
     model_allowed,
     resolve,
 )
+from spendgate.core.sent import Sent, max_sent_bytes
 from spendgate.ledger.port import Candidate, HoldMeta, HoldRequest
 from spendgate.pipeline.candidates import Target
 from spendgate.pipeline.faults import InternalEvent, fault_of
 from spendgate.pipeline.model import Inbound, Observer, report_internal
 from spendgate.pipeline.settle import Pricing, fx_rate_nano
-from spendgate.providers.port import CleanRequest, Json, Provider
+from spendgate.providers.port import CleanRequest, Json, Provider, Untranslatable
 
 _USER_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 _MINUTE_MS = 60_000
@@ -208,9 +209,47 @@ def _prepare(ctx: Context) -> Prepared | Refusal:
     clean = _clean_request(ctx, routed, entry, key_cap)
     if isinstance(clean, Refusal):
         return clean
-    if (refusal := ctx.providers[slug].validate(clean)) is not None:
+    provider = ctx.providers[slug]
+    if (refusal := provider.validate(clean)) is not None:
         return refusal
     return _price(ctx, routed, entry, clean, key_cap)
+
+
+def _measure(
+    ctx: Context, routed: _Routed, entry: PriceEntry, clean: CleanRequest, key_cap: int | None
+) -> tuple[Estimate, bytes] | Refusal:
+    """The estimate of what the client wrote and of what is sent, and the bytes that are sent.
+
+    The hold is sized on this, before anything is held (M-42). The check on how far the body grew is
+    a backstop: the adapters' own field limits keep every body they accept under the documented
+    factor, so reaching it means an adapter grew one it should not have (M-43).
+    """
+    provider = ctx.providers[routed.route.catalog_id.partition("/")[0]]
+    rendered: list[Sent] = []
+
+    def render() -> Sent:
+        rendered.append(provider.render(clean))
+        return rendered[0]
+
+    try:
+        estimated = estimate(
+            ctx.inbound.endpoint.kind,
+            _estimate_body(ctx.inbound, clean.body),
+            entry=entry,
+            key_max_output_tokens=key_cap,
+            output_ceiling=clean.output_ceiling,  # the value the adapter forwards, not re-read
+            render=render,
+        )
+    except Untranslatable as refused:
+        return refused.refusal
+    if isinstance(estimated, Refusal):
+        return estimated
+    wire = rendered[0].wire
+    if len(wire) > max_sent_bytes(ctx.inbound.size):
+        return Refusal(
+            ErrorCode.REQUEST_TOO_LARGE, "The request grows too large for the provider's format."
+        )
+    return estimated, wire
 
 
 def _clean_request(
@@ -250,15 +289,10 @@ def _price(
 ) -> Prepared | Refusal:
     """Worst case over the candidates (one price for the whole alias), then the per-call cap."""
     settings, route = ctx.settings, routed.route
-    estimated = estimate(
-        ctx.inbound.endpoint.kind,
-        _estimate_body(ctx.inbound, clean.body),
-        entry=entry,
-        key_max_output_tokens=key_cap,
-        output_ceiling=clean.output_ceiling,  # the value the adapter forwards, not re-read
-    )
-    if isinstance(estimated, Refusal):
-        return estimated
+    measured = _measure(ctx, routed, entry, clean, key_cap)
+    if isinstance(measured, Refusal):
+        return measured
+    estimated, wire = measured
     try:
         native = worst_case(entry, estimated)
     except UnpricedUsage:
@@ -269,12 +303,18 @@ def _price(
         return Refusal(
             ErrorCode.REQUEST_TOO_LARGE, "The worst-case cost is above this key's per-call ceiling."
         )
-    pricing = Pricing(entry, fx_rate_nano(settings.catalog, entry.currency), worst)
+    prompt = worst_case(entry, replace(estimated, max_output_tokens=0))  # same tier, no output
+    pricing = Pricing(
+        entry,
+        fx_rate_nano(settings.catalog, entry.currency),
+        worst,
+        settings.catalog.in_ledger(prompt),
+    )
     tokens = estimated.input_tokens + estimated.max_output_tokens + estimated.audio_input_tokens
     return Prepared(
         route,
         ctx.providers[route.catalog_id.partition("/")[0]],
-        clean,
+        replace(clean, wire=wire),
         pricing,
         routed.labels,
         routed.user_label,

@@ -125,11 +125,14 @@ models:
   team-chat: {catalog_id: openai/team-chat, deployments: [{provider: openai}]}
 ```
 
-Settlement uses the usage LiteLLM returns, priced with your entry. What spendgate cannot see stays
-outside its guarantee: a call LiteLLM retries upstream is booked once, and a price copied wrong is
-charged wrong. Keep LiteLLM's own retries low, and keep LiteLLM on spendgate's side of the
-perimeter (only spendgate may reach it, over TLS or spendgate's loopback as in step 1), so apps
-cannot call LiteLLM directly.
+Settlement uses the usage LiteLLM returns, priced with your entry. An answer that names no
+service tier costs the entry's own price; if the account behind LiteLLM runs a dearer tier by
+default (OpenAI Fast, Azure priority processing), price the entry at that tier
+([catalog how-to](catalog-how-to.md#account-defaults-that-change-the-price), ADR-0053). What
+spendgate cannot see stays outside its guarantee: a call LiteLLM retries upstream is booked once,
+and a price copied wrong is charged wrong. Keep LiteLLM's own retries low, and keep LiteLLM on
+spendgate's side of the perimeter (only spendgate may reach it, over TLS or spendgate's loopback
+as in step 1), so apps cannot call LiteLLM directly.
 
 ## Switching
 

@@ -29,7 +29,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.rows import DictRow
 from psycopg_pool import AsyncConnectionPool
 
-from spendgate.ledger.port import ConflictError, LedgerUnavailable
+from spendgate.ledger.port import ConflictError, LedgerUnavailable, NumberTooLarge
 from spendgate.ledger.sql import POSTGRES, Batch, Flow, Row, Stmt, Tx, end_of, render
 
 type Conn = AsyncConnection[DictRow]
@@ -205,6 +205,8 @@ async def run_with_retry[T](  # noqa: PLR0913 - the metrics hooks are optional k
                 _waited(on_wait, asked)
             if isinstance(exc, errors.UniqueViolation) and not _retryable(exc):
                 raise ConflictError("reservation already exists") from exc
+            if isinstance(exc, errors.NumericValueOutOfRange):
+                raise NumberTooLarge(f"ledger error: {exc}") from exc
             if not _retryable(exc):
                 raise LedgerUnavailable(f"ledger error: {exc}") from exc
             stats.by_sqlstate[exc.sqlstate or "?"] += 1

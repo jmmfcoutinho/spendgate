@@ -9,7 +9,7 @@ import yaml
 from spendgate.core.catalog import Catalog, parse
 from spendgate.core.cost import Usage
 from spendgate.core.money import Money
-from spendgate.core.outcomes import Outcome
+from spendgate.core.outcomes import Least, Outcome
 from spendgate.ledger.port import AttemptRecord
 from spendgate.pipeline.settle import (
     Book,
@@ -84,8 +84,30 @@ def test_usage_above_the_hold_is_booked_not_clamped() -> None:  # M-03
     assert decide(b, None, NOW).charge.nano == 5_000_000
 
 
-def test_provider_rejection_is_free_and_5xx_costs_the_hold() -> None:
-    for outcome, cost in ((Outcome.CLIENT_ERROR, 0), (Outcome.UPSTREAM_5XX, HOLD.nano),
+def test_m28_least_is_worth_what_the_hold_says() -> None:
+    """The input part, the hold, nothing; an attempt with no answer read is the hold."""
+    entry = book().pricing.entry
+    apart = Pricing(entry, 10**9, HOLD, Money(100, "USD"))
+    for pricing, part in ((apart, 100), (Pricing(entry, 10**9, HOLD), HOLD.nano)):
+        for least, cost in (
+            (Least.NOTHING, 0), (Least.INPUT, part), (Least.HOLD, HOLD.nano), (None, HOLD.nano),
+        ):  # fmt: skip
+            b = Book(pricing, "alpha/0")
+            b.attempts.append(record(1, Outcome.CLIENT_ERROR, np=False))
+            b.least = least
+            assert decide(b, None, NOW).charge.nano == cost
+
+
+def test_an_attempt_in_flight_is_the_hold_whatever_an_earlier_answer_cost() -> None:
+    """By its outcome alone: no outcome an interrupted attempt can have is lowered by `least`."""
+    b = book()
+    b.least = Least.NOTHING
+    b.flight = Flight(1, "openai", "alpha/0", NOW)
+    assert decide(b, Outcome.CANCELLED, NOW).charge == HOLD
+
+
+def test_a_rejection_nobody_explained_and_a_5xx_cost_the_hold() -> None:
+    for outcome, cost in ((Outcome.CLIENT_ERROR, HOLD.nano), (Outcome.UPSTREAM_5XX, HOLD.nano),
                           (Outcome.TIMEOUT, HOLD.nano)):  # fmt: skip
         b = book()
         b.attempts.append(record(1, outcome, np=False))
@@ -114,10 +136,10 @@ def test_gateway_fault_after_send_is_charged() -> None:
 def test_usage_pricing_and_conversion() -> None:
     cat = catalog()
     entry = cat.lookup("openai", "gpt-6-luna", NOW)
-    read = read_usage(cat, entry, Usage(input_tokens=10, output_tokens=5))
+    read = read_usage(cat, entry, Usage(input_tokens=10, output_tokens=5), openai_host=False)
     assert read.native == read.cost == Money(3500, "USD")
     assert (
-        read_usage(cat, entry, Usage(characters=5)).cost is None
+        read_usage(cat, entry, Usage(characters=5), openai_host=False).cost is None
     )  # an unpriced meter: caller holds
     assert fx_rate_nano(cat, "USD") == 10**9
     mapped = ledger_usage(
@@ -135,7 +157,7 @@ def test_usage_pricing_and_conversion() -> None:
 def test_cr_04_usage_that_does_not_fit_int64_is_unreadable_not_an_exception() -> None:
     cat = catalog()
     entry = cat.lookup("openai", "gpt-6-luna", NOW)
-    huge = read_usage(cat, entry, Usage(input_tokens=1, output_tokens=10**17))
+    huge = read_usage(cat, entry, Usage(input_tokens=1, output_tokens=10**17), openai_host=False)
     assert huge.absurd and huge.cost is None and huge.usage is None  # the hold is charged
-    beyond = read_usage(cat, entry, Usage(output_tokens=2**70))
+    beyond = read_usage(cat, entry, Usage(output_tokens=2**70), openai_host=False)
     assert beyond.absurd and beyond.cost is None

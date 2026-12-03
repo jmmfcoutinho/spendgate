@@ -24,6 +24,7 @@ need a restart.
 
 import json
 import logging
+import re
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -35,7 +36,11 @@ from urllib.parse import quote
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.providers.bedrock_request import converse_body
+from spendgate.core.outcomes import Least
+from spendgate.core.sent import Sent
+from spendgate.providers import billing
+from spendgate.providers.answer_words import answer_in
+from spendgate.providers.bedrock_request import JSON_FIELDS, STRUCTURED, converse_body
 from spendgate.providers.bedrock_stream import (
     BedrockStream,
     as_obj,
@@ -57,9 +62,11 @@ from spendgate.providers.port import (
     held_ceiling,
     load_json,
     never_raises_error,
+    never_raises_least,
     never_raises_response,
     never_raises_usage,
     retry_after_seconds,
+    wire_json,
 )
 from spendgate.providers.refresh import Refreshes
 from spendgate.providers.sse import asked_for_usage
@@ -81,6 +88,19 @@ _DEPLOYMENT_FAULTS: Final = frozenset(
         "ExpiredTokenException",
         "AccessDeniedException",
         "ResourceNotFoundException",
+    }
+)
+# More of our own signing, grant or account errors, from "Troubleshooting Amazon Bedrock API Error
+# Codes" (docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html). They
+# only decide the charge: the breaker keeps the shorter list above (ADR-0033).
+_OURS: Final = frozenset(
+    {
+        "FTUFormNotFilled",
+        "IncompleteSignature",
+        "InvalidClientTokenId",
+        "NotAuthorized",
+        "RequestExpired",
+        "MPAgreementBeingCreated",
     }
 )
 _CHAIN: Final = "aws"  # one credential source per adapter: one lock key
@@ -202,12 +222,16 @@ class Bedrock:
         return "Bedrock()"  # no credential provider, no state worth printing
 
     def validate(self, req: CleanRequest) -> Refusal | None:
-        """Chat completions only; field refusals come from `translate`."""
+        """Chat completions only; field refusals come from `render`."""
         if req.endpoint != CHAT:
             return Refusal(
                 ErrorCode.INVALID_REQUEST, "bedrock serves chat completions only", "endpoint"
             )
         return None
+
+    def render(self, req: CleanRequest) -> Sent:
+        converse = converse_body(req.body, held_ceiling(req, "max_completion_tokens"))
+        return Sent(converse, partial(wire_json, converse), JSON_FIELDS, STRUCTURED)
 
     async def prepare(self, deployment: Deployment) -> None:
         """Fetch a credentials snapshot in a worker thread unless a fresh one is cached."""
@@ -249,8 +273,7 @@ class Bedrock:
             raise ValueError("a bedrock deployment needs auth sigv4 and a region")
         if (refusal := self.validate(req)) is not None:
             raise Untranslatable(refusal.message, refusal.param)
-        converse = converse_body(req.body, held_ceiling(req, "max_completion_tokens"))
-        body = json.dumps(converse, separators=(",", ":")).encode()
+        body = req.wire or self.render(req).wire
         verb = "converse-stream" if req.stream else "converse"
         url = f"{deployment.base_url.rstrip('/')}/model/{quote(deployment.model, safe='')}/{verb}"
         unsigned = UpstreamRequest("POST", url, _JSON_TYPE, body, stream=req.stream)
@@ -319,6 +342,69 @@ class Bedrock:
             code = ErrorCode.UPSTREAM_UNAVAILABLE
         retry = retry_after_seconds(response.headers)
         return UpstreamError(code, True, status, retry, deployment_fault=kind in _DEPLOYMENT_FAULTS)
+
+    @never_raises_least
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """AWS publishes no rule for a rejected request, so only our own faults are free."""
+        if response.status < HTTPStatus.BAD_REQUEST:
+            return billing.answered(_without_deflection(response, deployment.model))
+        own, err = billing.at_bedrock(deployment.base_url), self.error(response)
+        ours = _error_type(response) in _OURS
+        prompt = _refused_prompt(response, deployment.model)
+        output = not _rejected_input(response)
+        return billing.rejected(
+            response, err, own=own, output=output, ours=ours, refused_prompt=prompt
+        )
+
+
+# The messages AWS documents for an input that it rejects, whole, on pages we could open (Bedrock
+# user guide, structured-output.html, read 2026-12-01: raised while the schema is validated or
+# compiled). Anything else costs the hold: a deny list would fail open on the next wording. That
+# Converse sends them as written there is our reading.
+_INPUT_MESSAGES: Final = frozenset({"Invalid regex in pattern field", "Schema is too complex"})
+# Nova alone (docs.aws.amazon.com/nova/latest/userguide/text-error-handing.html): a refused input
+# is an exception with one of these messages; a refused output, a success with an `error` field.
+_NOVA_INPUT: Final = re.compile(
+    r"This request has been blocked by our content filters\. Please adjust your "
+    r"(text prompt|input image|input video) to submit a new request\."
+)
+_NOVA_DEFLECTED: Final = "The generated text has been blocked by our content filters."
+
+
+def _message(response: UpstreamResponse) -> str:
+    text = as_obj(load_json(response.body)).get("message")
+    return text.strip() if isinstance(text, str) else ""
+
+
+def _nova(model: str) -> bool:
+    return re.fullmatch(r"(?:[a-z-]+\.)?amazon\.nova-[a-z0-9.:-]+", model) is not None
+
+
+def _invalid(response: UpstreamResponse) -> bool:
+    """A `ValidationException`: "The input fails to satisfy the constraints specified by Amazon
+    Bedrock"."""
+    return _error_type(response) in ("ValidationException", "ValidationError")
+
+
+def _rejected_input(response: UpstreamResponse) -> bool:
+    """With a message AWS documents for an input, whatever the status."""
+    return _invalid(response) and _message(response).removesuffix(".") in _INPUT_MESSAGES
+
+
+def _refused_prompt(response: UpstreamResponse, model: str) -> bool:
+    """One of Nova's documented refusals of an input, from a Nova model."""
+    if not (_invalid(response) and _nova(model)) or answer_in(load_json(response.body)):
+        return False
+    return _NOVA_INPUT.fullmatch(_message(response)) is not None
+
+
+def _without_deflection(response: UpstreamResponse, model: str) -> UpstreamResponse:
+    """A Nova answer whose output was filtered ended normally: with usage, its usage decides."""
+    body = as_obj(load_json(response.body)) if _nova(model) else {}
+    if body.get("error") != _NOVA_DEFLECTED or converse_usage(body.get("usage")) is None:
+        return response
+    rest = {key: value for key, value in body.items() if key != "error"}
+    return UpstreamResponse(response.status, response.headers, json.dumps(rest).encode())
 
 
 def _error_type(response: UpstreamResponse) -> str:

@@ -58,6 +58,7 @@ class Inbound:
     headers: Mapping[str, str]  # lower-case names
     body: Mapping[str, Json] = field(repr=False)
     files: Mapping[str, bytes] = field(default_factory=dict, repr=False)
+    size: int = 0  # bytes the client sent: what the rendered body may not outgrow (M-43)
 
 
 class ByteStream(Protocol):

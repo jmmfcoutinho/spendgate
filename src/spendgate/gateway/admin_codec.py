@@ -100,7 +100,7 @@ def kill_json(row: KillSwitchRow) -> Json:
 
 
 def audit_entry_json(row: AuditRow) -> Json:
-    return {
+    out: Json = {
         "id": row.id,
         "at": iso(row.at),
         "actor": row.actor,
@@ -109,6 +109,9 @@ def audit_entry_json(row: AuditRow) -> Json:
         "before": audit_json(row.before),
         "after": audit_json(row.after),
     }
+    if row.request_id is not None:
+        out["request_id"] = row.request_id
+    return out
 
 
 def call_json(row: CallFields) -> Json:

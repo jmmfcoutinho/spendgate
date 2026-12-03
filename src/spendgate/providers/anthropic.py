@@ -7,13 +7,17 @@ Anthropic counts `input_tokens` apart from cache reads and writes; core `Usage` 
 cache-write tokens as subsets of `input_tokens`, so the adapter adds them back.
 """
 
-import json
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import partial
+from http import HTTPStatus
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.media import IMAGE_MIME_TYPES, is_base64
+from spendgate.core.outcomes import Least
+from spendgate.core.sent import Sent
+from spendgate.providers import billing
 from spendgate.providers.port import (
     AuthMode,
     CleanRequest,
@@ -30,11 +34,14 @@ from spendgate.providers.port import (
     held_ceiling,
     load_json,
     never_raises_error,
+    never_raises_least,
     never_raises_response,
     never_raises_usage,
     retry_after_seconds,
+    wire_json,
+    with_field,
 )
-from spendgate.providers.sse import SseRelay
+from spendgate.providers.sse import SseRelay, says_nothing
 
 PATH = "/v1/messages"
 VERSION_HEADER = "anthropic-version"
@@ -263,42 +270,73 @@ def _usage_obj(value: Json) -> Mapping[str, Json] | None:
     return value if isinstance(value, Mapping) else None
 
 
+_CONTENT = frozenset({"content_block_start", "content_block_delta"})
+
+
+def _stop_reason(data: Mapping[str, Json]) -> bool:
+    """Whether a `message_delta` says why the answer ended: the model writes no more."""
+    delta = data.get("delta")
+    reason = delta.get("stop_reason") if isinstance(delta, Mapping) else None
+    return isinstance(reason, str) and bool(reason)
+
+
 class _Collector:
-    """`message_start` carries input and cache usage; `message_delta` the cumulative output."""
+    """`message_start` carries input and cache usage; `message_delta` the cumulative output.
+
+    A stream has "one or more `message_delta` events", so the output count is final once a delta
+    has given the stop reason and no content came after it. Until then, or when a count falls or
+    cannot be read, the usage is doubtful: it counts only above the hold (M-39). Each count is kept
+    at the most it was, which is the last one of a stream whose counts are cumulative.
+    """
 
     def __init__(self) -> None:
         self._fields: dict[str, int] = {}
-        self._output_final = False
+        self._stopped = False  # a stop reason arrived, and no content since
+        self._output_seen = False  # an output count arrived, and no content since
         self._broken = False
+        self.failed = False  # an `error` event, at any point of the stream
 
     def feed(self, event: SseEvent) -> None:
-        if event.event not in ("message_start", "message_delta"):
-            return
         data = load_json(event.data)
-        if not isinstance(data, Mapping):
-            self._broken = True
+        self.failed = self.failed or billing.failed_event(event.event, data)
+        if says_nothing(event):
             return
-        source = data.get("message") if event.event == "message_start" else data
-        usage = _usage_obj(source.get("usage")) if isinstance(source, Mapping) else None
-        if usage is None:
+        body = _usage_obj(data) or {}
+        kinds = {event.event, body.get("type")}  # each event is named, and its data says the same
+        if not body or kinds & _CONTENT:
+            self._stopped = self._output_seen = False
+        if not kinds & {"message_start", "message_delta"}:
             return
+        self._broken = self._broken or len(kinds - {None}) > 1 or event.event is None or not body
+        source = _usage_obj(body.get("message")) if "message_start" in kinds else body
+        self._stopped = self._stopped or _stop_reason(body)
+        usage = source.get("usage") if source else None
+        if isinstance(usage, Mapping):
+            self._read(usage, "message_delta" in kinds)
+        self._broken = self._broken or not isinstance(usage, Mapping | None)
+
+    def _read(self, usage: Mapping[str, Json], delta: bool) -> None:
         for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
             if key in usage:
                 self._take(usage, key)
-        if event.event == "message_delta":
-            self._output_final = self._take(usage, "output_tokens") or self._output_final
+        if delta:
+            self._output_seen = self._take(usage, "output_tokens") or self._output_seen
 
     def _take(self, usage: Mapping[str, Json], key: str) -> bool:
         count = _count(usage, key)
-        if count is None:
-            self._broken = True  # garbled numbers: fall back to the full hold
+        if count is None or count < self._fields.get(key, 0):
+            self._broken = True  # garbled or falling numbers
             return False
-        self._fields[key] = count  # cumulative: the last value wins
+        self._fields[key] = count
         return True
+
+    @property
+    def doubtful(self) -> bool:
+        return self._broken or not (self._stopped and self._output_seen)
 
     def result(self) -> Usage | None:
         f = self._fields
-        if self._broken or not self._output_final or "input_tokens" not in f:
+        if "input_tokens" not in f or "output_tokens" not in f:
             return None
         return _normalise(
             f["input_tokens"],
@@ -338,6 +376,13 @@ class AnthropicProvider:
             return refused.refusal
         return None
 
+    def render(self, req: CleanRequest) -> Sent:
+        # Rebuilt from the allowlist, never copied: any other ceiling spelling is dropped and
+        # `max_tokens` is the ceiling the hold was sized with, not a client value (M-15).
+        body: dict[str, Json] = {k: v for k, v in req.body.items() if k in _TOP and k != "model"}
+        body["max_tokens"] = held_ceiling(req, "max_tokens")
+        return Sent(body, partial(wire_json, body))
+
     async def prepare(self, deployment: Deployment) -> None:
         """A static API key: nothing to refresh."""
 
@@ -354,16 +399,12 @@ class AnthropicProvider:
         }
         if beta := _betas(req.headers, self._config):
             headers[BETA_HEADER] = beta
-        # Rebuilt from the allowlist, never copied: any other ceiling spelling is dropped and
-        # `max_tokens` is the ceiling the hold was sized with, not a client value (M-15).
-        body: dict[str, Json] = {k: v for k, v in req.body.items() if k in _TOP}
-        body["model"] = deployment.model
-        body["max_tokens"] = held_ceiling(req, "max_tokens")
+        wire = req.wire or self.render(req).wire
         return UpstreamRequest(
             method="POST",
             url=deployment.base_url.rstrip("/") + PATH,  # base from config, path fixed
             headers=headers,
-            body=json.dumps(body).encode(),
+            body=with_field(wire, "model", deployment.model),
             stream=req.stream,
         )
 
@@ -406,3 +447,22 @@ class AnthropicProvider:
             message=message,
             deployment_fault=kind in _DEPLOYMENT_FAULTS,
         )
+
+    @never_raises_least
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """Anthropic's own API bills no error answer.
+
+        Help center, "How do I pay for my Claude API usage?" (support.claude.com/en/articles/
+        8977456, 2026-11-17): "You're billed only for successful API calls and completed tasks.
+        Failed requests aren't charged." Stop reasons page (platform.claude.com/docs/en/
+        build-with-claude/handling-stop-reasons): "Errors (failed requests): HTTP status codes 4xx
+        or 5xx". Against it, the OpenTelemetry page says a span's token counts are those "your
+        organization is billed for, even when the request fails". The
+        help center charges a request whose client went away, so a 499 is the hold. A refusal is a
+        200 and reports its usage. Another host (a proxy, another cloud's Claude) made no such
+        promise.
+        """
+        if response.status < HTTPStatus.BAD_REQUEST:
+            return billing.answered(response)
+        own = billing.at_host(deployment.base_url, *billing.ANTHROPIC)
+        return billing.rejected(response, self.error(response), own=own, output=True, free=True)

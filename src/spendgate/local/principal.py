@@ -14,7 +14,7 @@ from dataclasses import dataclass
 
 from spendgate.client.session import SessionContext, current_session
 from spendgate.core.errors import Refusal
-from spendgate.core.money import parse_amount
+from spendgate.core.money import INT64_MAX, parse_limit
 from spendgate.core.policy import KeyPolicy
 from spendgate.core.sessions import SessionDefaults
 from spendgate.ledger.key_types import KeyKind, Principal
@@ -33,7 +33,7 @@ def session_defaults(ctx: SessionContext | None, currency: str) -> SessionDefaul
         return SessionDefaults()
     budget_nano: int | None = None
     if ctx.budget is not None:
-        budget = parse_amount(ctx.budget)
+        budget = parse_limit(ctx.budget)
         if budget.currency != currency:
             raise ValueError(
                 f"session budget {ctx.budget!r} is not in the ledger currency {currency}"
@@ -41,10 +41,19 @@ def session_defaults(ctx: SessionContext | None, currency: str) -> SessionDefaul
         budget_nano = budget.nano
     return SessionDefaults(
         budget_nano=budget_nano,
-        max_steps=ctx.max_steps,
-        max_seconds=None if ctx.max_seconds is None else math.ceil(ctx.max_seconds),
-        idle_seconds=None if ctx.idle_seconds is None else math.ceil(ctx.idle_seconds),
+        max_steps=_whole("max_steps", ctx.max_steps),
+        max_seconds=_whole("max_seconds", ctx.max_seconds),
+        idle_seconds=_whole("idle_seconds", ctx.idle_seconds),
     )
+
+
+def _whole(name: str, value: float | None) -> int | None:
+    """A session limit as the ledger stores it: whole, rounded up, within int64 (M-21)."""
+    if value is None:
+        return None
+    if not value <= INT64_MAX:  # also refuses NaN and infinity
+        raise ValueError(f"session {name} must be at most {INT64_MAX}")
+    return math.ceil(value)
 
 
 @dataclass(frozen=True, slots=True)

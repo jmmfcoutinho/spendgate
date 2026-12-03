@@ -8,6 +8,7 @@ from spendgate.core.sessions import (
     SessionDefaults,
     SessionState,
     gate_session,
+    restart_cutoff,
     session_path,
 )
 
@@ -56,6 +57,24 @@ def test_m11_idle_expiry_restarts_with_a_fresh_step_counter() -> None:
 
 def test_idle_boundary_is_exclusive() -> None:
     assert gate_session(DEFAULTS, state(), T0 + 600 * S, 0).action is SessionAction.CONTINUE
+
+
+def test_m44_a_session_with_an_active_call_continues_past_its_idle_limit() -> None:
+    now = T0 + 601 * S
+    d = gate_session(DEFAULTS, state(step_count=3), now, 3, active=True)  # no new-session slot left
+    assert d.action is SessionAction.CONTINUE and d.refusal is None and d.new_state is None
+
+
+def test_m44_an_active_call_never_reopens_a_session_that_hit_a_limit() -> None:
+    d = gate_session(DEFAULTS, state(step_count=5), T0 + 601 * S, 0, active=True)
+    assert limit_of(d.refusal) == "steps"
+
+
+def test_m44_restart_cutoff_is_due_only_when_the_session_would_restart() -> None:
+    assert restart_cutoff(state(), T0 + 601 * S) == T0 + S  # quiet since then, or not idle
+    assert restart_cutoff(state(), T0 + 600 * S) is None  # a hold inside idle_seconds
+    assert restart_cutoff(state(step_count=5), T0 + 601 * S) is None  # a limit: refused
+    assert restart_cutoff(state(idle_seconds=None), T0 + 601 * S) is None
 
 
 def test_no_idle_limit_never_restarts() -> None:

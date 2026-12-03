@@ -4,10 +4,12 @@ Kept apart from `google.py` for size. It imports only `core` and `providers.port
 """
 
 import json
+import math
 from collections.abc import Mapping
 
 from spendgate.core.cost import Usage
-from spendgate.providers.port import Json, bounded, count_of, load_json
+from spendgate.core.sent import check_depth
+from spendgate.providers.port import UNREADABLE, Json, bounded, count_of, load_json
 
 _FINISH = {"STOP": "stop", "MAX_TOKENS": "length"} | dict.fromkeys(
     ("SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "LANGUAGE"),
@@ -51,6 +53,36 @@ def load(raw: bytes | str) -> Mapping[str, Json] | None:
     return data if isinstance(data, Mapping) else None
 
 
+def _finite(raw: str) -> float:
+    value = float(raw)  # "NaN", "Infinity" and "1e999" all end up not finite
+    if not math.isfinite(value):
+        raise ValueError("not a JSON number")
+    return value
+
+
+def load_finite(text: str) -> Mapping[str, Json] | None:
+    """A JSON object written by the client inside a string; None when it is not one.
+
+    Stricter than `load`: what it returns can be sent again as JSON, so `NaN` is not accepted.
+    """
+    try:
+        data = json.loads(text, parse_float=_finite, parse_constant=_finite)
+    except UNREADABLE:
+        return None
+    return data if isinstance(data, Mapping) else None
+
+
+def load_sendable(text: str) -> Mapping[str, Json] | None:
+    """`load_finite`, and not too deep to be sent again. A tool's answer stays in the history, so
+    the caller sends what is refused here as the text it is."""
+    data = load_finite(text)
+    try:
+        check_depth(data)
+    except UNREADABLE:
+        return None
+    return data
+
+
 _COUNTERS = (*(f"{k}TokenCount" for k in _USAGE), "totalTokenCount")
 
 
@@ -63,6 +95,14 @@ def shrinks(before: Json, after: Json) -> bool:
     if not isinstance(before, Mapping) or not isinstance(after, Mapping):
         return False
     return any((as_int(after.get(k, 0)) or 0) < (as_int(before.get(k, 0)) or 0) for k in _COUNTERS)
+
+
+def counters(meta: Json) -> Mapping[str, Json] | None:
+    """Only what `shrinks` and `read_usage` look at, so that a stream that keeps its latest totals
+    keeps a few numbers and not whatever else the provider put beside them."""
+    if not isinstance(meta, Mapping):
+        return None
+    return {k: as_int(meta[k]) for k in _COUNTERS if k in meta}
 
 
 def _parts(chunk: Mapping[str, Json]) -> list[Json]:

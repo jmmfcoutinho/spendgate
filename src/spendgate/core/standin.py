@@ -104,10 +104,10 @@ def draft(source: PriceEntry, spec: Spec) -> dict[str, object]:
     """The override entry for `spec.as_id`: every price meter of `source` times the multiplier.
 
     It takes effect today, or on `source`'s own date when that is later (a scheduled price).
-    Mode, currency, `price_multiplier`, long-context tier and limits are copied as they are, so
-    the stand-in costs at least what `source` costs on every request. Lifecycle and placement
-    fields (`deprecation_date`, `region`, `regions`, `deployment_type`) belong to `source` and
-    are left out; the stand-in's own Regions come from `spec.regions`.
+    Mode, currency, `price_multiplier`, `service_tiers`, long-context tier and limits are copied
+    as they are, so the stand-in costs at least what `source` costs on every request. Lifecycle
+    and placement fields (`deprecation_date`, `region`, `regions`, `deployment_type`) belong to
+    `source` and are left out; the stand-in's own Regions come from `spec.regions`.
     """
     as_id, multiplier, today, regions = spec.as_id, spec.multiplier, spec.today, spec.regions
     factor = parse_multiplier(multiplier)
@@ -129,6 +129,8 @@ def draft(source: PriceEntry, spec: Spec) -> dict[str, object]:
         entry["regions"] = list(regions)
     if source.price_multiplier != 1:
         entry["price_multiplier"] = format(source.price_multiplier, "f")
+    if source.service_tiers is not None:
+        entry["service_tiers"] = {k: format(v, "f") for k, v in source.service_tiers.items()}
     entry["meters"] = meters
     if (tier := source.long_context) is not None:
         entry["long_context"] = {

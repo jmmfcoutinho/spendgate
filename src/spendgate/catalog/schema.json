@@ -44,7 +44,7 @@
           "items": { "enum": [429, 529] },
           "uniqueItems": true,
           "default": [429],
-          "description": "Upstream HTTP statuses (throttling only) that mean the provider rejected the call before processing it: the attempt costs 0 and the request may fail over (core predicate not_processed). Default [429] for every provider; anthropic sets [429, 529]."
+          "description": "Upstream HTTP statuses (throttling only) that mean the provider rejected the call before processing it: the attempt costs 0 and the request may fail over (core predicate not_processed). Default [429] for every provider; anthropic sets [429, 529] and is the only one that may list 529 (the loader checks)."
         }
       }
     },
@@ -54,7 +54,7 @@
       "required": ["threshold_input_tokens", "input_multiplier", "output_multiplier"],
       "description": "When a single request's input_tokens EXCEED the threshold, the whole request is priced at the multiplied rates.",
       "properties": {
-        "threshold_input_tokens": { "type": "integer", "minimum": 1 },
+        "threshold_input_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
         "input_multiplier": { "$ref": "#/$defs/multiplier", "description": "Applies to input, cached input and cache-write meters (text and audio)." },
         "output_multiplier": { "$ref": "#/$defs/multiplier", "description": "Applies to output and reasoning meters." }
       }
@@ -73,7 +73,7 @@
         "cached_audio_input_per_mtok": { "$ref": "#/$defs/decimal" },
         "audio_output_per_mtok": { "$ref": "#/$defs/decimal" },
         "audio_input_per_minute": { "$ref": "#/$defs/decimal" },
-        "audio_granularity_seconds": { "type": "integer", "minimum": 1, "default": 1, "description": "Audio duration is rounded UP to a multiple of this many seconds (min one unit)." },
+        "audio_granularity_seconds": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "default": 1, "description": "Audio duration is rounded UP to a multiple of this many seconds (min one unit)." },
         "per_1k_characters": { "$ref": "#/$defs/decimal" },
         "per_image": { "$ref": "#/$defs/decimal" }
       }
@@ -101,15 +101,21 @@
           "description": "The deployment Regions this entry prices, and only those (ADR-0028). Absent: every Region no other entry lists, and deployments without a region."
         },
         "price_multiplier": { "$ref": "#/$defs/multiplier", "default": "1", "description": "Applied to every meter after long-context, before FX." },
+        "service_tiers": {
+          "type": "object",
+          "propertyNames": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$", "not": { "const": "default" } },
+          "additionalProperties": { "$ref": "#/$defs/multiplier" },
+          "description": "M-46: what each service tier other than the standard one (`default`) multiplies every meter by, applied with price_multiplier. An OpenAI or Azure OpenAI chat or Responses answer is booked at the tier it reports; a tier not listed here at the dearest one listed (never below 1). An answer that names none: the dearest listed on OpenAI's own hosts, the standard tier elsewhere. Absent: the tiers are not known, so an answer naming one also costs at least its hold, and one naming none costs the meters. {}: the model has no tier but the standard one."
+        },
         "meters": { "$ref": "#/$defs/meters" },
         "long_context": { "$ref": "#/$defs/long_context" },
         "limits": {
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "max_output_tokens": { "type": "integer", "minimum": 1 },
-            "context_window": { "type": "integer", "minimum": 1 },
-            "max_image_tokens": { "type": "integer", "minimum": 1, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." }
+            "max_output_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+            "context_window": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+            "max_image_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." }
           }
         },
         "deprecation_date": { "$ref": "#/$defs/date", "description": "First day the model is refused (the provider's shutdown date). Unset means no known end." }
@@ -126,6 +132,45 @@
           }
         },
         {
+          "description": "Only the meters the mode's worst-case hold counts (M-25, ADR-0042).",
+          "properties": { "meters": { "properties": { "per_image": false } } },
+          "if": { "properties": { "mode": { "const": "speech" } } },
+          "then": { "properties": { "meters": { "properties": { "audio_input_per_mtok": false, "cached_audio_input_per_mtok": false, "audio_input_per_minute": false } } } },
+          "else": { "properties": { "meters": { "properties": { "per_1k_characters": false } } } }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "embedding" } } },
+          "then": {
+            "properties": {
+              "meters": {
+                "properties": {
+                  "output_per_mtok": false, "reasoning_per_mtok": false, "audio_output_per_mtok": false,
+                  "audio_input_per_mtok": false, "cached_audio_input_per_mtok": false, "audio_input_per_minute": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "Speech is priced per character or per token, not both: a call priced per character is booked by its characters alone (M-25).",
+          "if": { "required": ["mode", "meters"], "properties": { "mode": { "const": "speech" }, "meters": { "required": ["per_1k_characters"] } } },
+          "then": {
+            "properties": {
+              "meters": {
+                "properties": {
+                  "input_per_mtok": false, "cached_input_per_mtok": false, "cache_write_per_mtok": false,
+                  "output_per_mtok": false, "reasoning_per_mtok": false, "audio_output_per_mtok": false
+                }
+              }
+            }
+          }
+        },
+        {
+          "description": "A caller marks blocks for caching and Anthropic bills the write above the input price (M-27). Presence only: the price is not checked.",
+          "if": { "required": ["mode", "id"], "properties": { "mode": { "enum": ["chat", "responses", "messages"] }, "id": { "pattern": "^anthropic/" } } },
+          "then": { "properties": { "meters": { "required": ["cache_write_per_mtok"] } } }
+        },
+        {
           "if": { "properties": { "mode": { "const": "embedding" } } },
           "then": { "properties": { "meters": { "required": ["input_per_mtok"] } } }
         },
@@ -134,11 +179,11 @@
           "then": { "properties": { "meters": { "anyOf": [{ "required": ["audio_input_per_minute"] }, { "required": ["audio_input_per_mtok"] }] } } }
         },
         {
-          "description": "A transcription that bills output tokens is held at limits.max_output_tokens: no request field bounds the transcript (M-19).",
+          "description": "A transcription or speech entry that bills output tokens is held at limits.max_output_tokens: no request field bounds the transcript (M-19) or the audio (M-26).",
           "if": {
             "required": ["mode", "meters"],
             "properties": {
-              "mode": { "const": "transcription" },
+              "mode": { "enum": ["transcription", "speech"] },
               "meters": { "anyOf": [{ "required": ["output_per_mtok"] }, { "required": ["reasoning_per_mtok"] }, { "required": ["audio_output_per_mtok"] }] }
             }
           },

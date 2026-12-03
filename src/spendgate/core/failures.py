@@ -12,13 +12,14 @@ from spendgate.core.outcomes import Outcome
 
 
 class StopReason(StrEnum):
-    """Why the gateway stopped a stream that had already started (protocol 2.8)."""
+    """Why the gateway stopped a stream, started or waiting for its provider (protocol 2.8)."""
 
     LEASE_EXPIRING = "lease_expiring"  # the stream's lease is within one heartbeat of expiry
     LEASE_LOST = "lease_lost"  # the renewal did not return it: a sweeper expired the hold
     RENEWAL_FAILED = "renewal_failed"  # the renewal itself failed: nobody knows the lease
     MAX_DURATION = "max_duration"  # longer than `server.max_request_seconds` (SR-13)
-    KILL_SWITCH = "kill_switch"
+    KILL_SWITCH = "kill_switch"  # or the scope was disabled
+    SWITCHES_UNREADABLE = "switches_unreadable"  # the last good read is a lease old
     SESSION_TIME = "session_time"  # the session's `max_seconds` passed
     CLIENT_GONE = "client_gone"  # the client disconnected or closed the body early
 

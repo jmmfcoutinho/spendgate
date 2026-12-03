@@ -54,8 +54,30 @@ def test_s02_ok_no_usage_is_charged_the_full_hold() -> None:
     assert charge(Outcome.OK_NO_USAGE, None, HOLD) == HOLD
 
 
-def test_s03_client_error_without_usage_is_free() -> None:
-    assert charge(Outcome.CLIENT_ERROR, None, HOLD) == ZERO
+def test_m28_s03_a_rejected_call_costs_the_hold_unless_shown_to_cost_less() -> None:
+    """Was `test_s03_client_error_without_usage_is_free`, which claimed that a provider 4xx without
+    usage is always free. No provider says that of every 4xx; Microsoft says the opposite."""
+    assert charge(Outcome.CLIENT_ERROR, None, HOLD) == HOLD
+    assert charge(Outcome.CLIENT_ERROR, None, HOLD, least=ZERO) == ZERO
+    assert charge(Outcome.CLIENT_ERROR, None, HOLD, least=USAGE) == USAGE
+    assert charge(Outcome.CLIENT_ERROR, USAGE, HOLD) == HOLD  # nobody said it costs only that
+    assert charge(Outcome.CLIENT_ERROR, USAGE, HOLD, least=ZERO) == USAGE
+    assert charge(Outcome.CLIENT_ERROR, OVER, HOLD, least=HOLD) == OVER  # M-03: never clamped
+
+
+@pytest.mark.parametrize("least", [None, ZERO, USAGE, HOLD, OVER])
+@pytest.mark.parametrize("actual", [None, ZERO, USAGE, OVER])
+@pytest.mark.parametrize("outcome", list(Outcome))
+def test_m28_least_never_lowers_a_charge_but_a_rejected_calls(
+    outcome: Outcome, actual: Money | None, least: Money | None
+) -> None:
+    cost = charge(outcome, actual, HOLD, least=least)
+    if outcome is Outcome.EXPIRED:
+        assert cost == HOLD
+    elif actual is not None:
+        assert cost >= actual and (least is None or cost >= least)
+    elif outcome is not Outcome.CLIENT_ERROR:
+        assert cost == charge(outcome, None, HOLD)
 
 
 def test_s04_throttled_free_status_costs_nothing() -> None:
@@ -105,7 +127,7 @@ def test_m03_reported_usage_is_booked_never_clamped_to_the_hold() -> None:
 
 
 def test_usage_is_booked_even_for_a_free_basis_outcome() -> None:
-    assert charge(Outcome.CLIENT_ERROR, USAGE, HOLD) == USAGE
+    assert charge(Outcome.THROTTLED, USAGE, HOLD) == USAGE
 
 
 def test_charge_refuses_mixed_currencies() -> None:
@@ -115,9 +137,10 @@ def test_charge_refuses_mixed_currencies() -> None:
 
 def test_the_basis_of_each_row_is_what_the_doc_table_says() -> None:
     free = {o for o, r in SETTLEMENT.items() if r.basis is Basis.USAGE_OR_ZERO}
-    assert free == {Outcome.CLIENT_ERROR, Outcome.THROTTLED, Outcome.UNREACHABLE}
+    assert free == {Outcome.THROTTLED, Outcome.UNREACHABLE}
+    assert SETTLEMENT[Outcome.CLIENT_ERROR].basis is Basis.USAGE_OR_LEAST
     assert SETTLEMENT[Outcome.EXPIRED].basis is Basis.FULL_HOLD
-    charged = set(Outcome) - free - {Outcome.EXPIRED}
+    charged = set(Outcome) - free - {Outcome.EXPIRED, Outcome.CLIENT_ERROR}
     assert all(SETTLEMENT[o].basis is Basis.USAGE_OR_HOLD for o in charged)
 
 
@@ -226,7 +249,9 @@ def test_m10_charge_zero_and_unknown_rules_are_rejected() -> None:
 
 def test_m10_explicit_free_statuses_override_the_default() -> None:
     assert provider_free_statuses("anthropic", {"free_statuses": [429]}) == {429}
-    assert provider_free_statuses("openai", {"free_statuses": [429, 529]}) == {429, 529}
+    assert provider_free_statuses("anthropic", {"free_statuses": [429, 529]}) == {429, 529}
+    with pytest.raises(ProviderRuleError, match="529"):  # M-28: only Anthropic documents it
+        provider_free_statuses("openai", {"free_statuses": [429, 529]})
     with pytest.raises(ProviderRuleError):
         provider_free_statuses("openai", {"free_statuses": [500]})
     with pytest.raises(ProviderRuleError, match="list"):

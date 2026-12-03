@@ -15,10 +15,17 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
 
+from spendgate.core.catalog_fit import merged_problem
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.core.money import FxSnapshot, Money, convert_to
-from spendgate.core.outcomes import provider_free_statuses, validate_free_statuses
-from spendgate.core.price_regions import Region, can_price, overlap, pick, split
+from spendgate.core.held_meters import TEXT_MODES, meters_problem
+from spendgate.core.money import INT64_MAX, FxSnapshot, Money, convert_to
+from spendgate.core.outcomes import (
+    ProviderRuleError,
+    provider_free_statuses,
+    validate_free_statuses,
+)
+from spendgate.core.price_regions import Region, can_price, outdated, overlap, pick, split
+from spendgate.core.service_tiers import FROZEN, TierName
 
 PROVIDERS = (
     "openai", "azure_openai", "anthropic", "bedrock", "google", "azure_speech", "elevenlabs",
@@ -31,9 +38,6 @@ _DECIMAL = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]+)?")
 _MULTIPLIER = re.compile(r"(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*(\.[0-9]+)?)")
 _ID = re.compile(r"[a-z][a-z0-9_]*/[A-Za-z0-9][A-Za-z0-9._:/-]*")
 _REGION = re.compile(r"[a-z0-9-]+")
-_CHAT_MODES = ("chat", "responses", "messages")
-# Meters that bill reply tokens; the hold prices the output ceiling at the dearest of them.
-OUTPUT_METERS = ("output_per_mtok", "reasoning_per_mtok", "audio_output_per_mtok")
 
 
 def _decimal_string(pattern: re.Pattern[str]) -> BeforeValidator:
@@ -55,7 +59,7 @@ def _iso_date(value: object) -> date:
 Price = Annotated[Decimal, _decimal_string(_DECIMAL)]
 Multiplier = Annotated[Decimal, _decimal_string(_MULTIPLIER)]
 IsoDate = Annotated[date, BeforeValidator(_iso_date)]
-PosInt = Annotated[int, Field(strict=True, ge=1)]
+PosInt = Annotated[int, Field(strict=True, ge=1, le=INT64_MAX)]
 Text = Annotated[str, Field(strict=True)]
 RegionSlug = Annotated[str, Field(strict=True, pattern=f"^{_REGION.pattern}$")]
 
@@ -72,6 +76,9 @@ def is_region_slug(text: str) -> bool:
 
 class CatalogError(ValueError):
     """The catalog documents are invalid; nothing is served from them."""
+
+
+DEPRECATED = "model is past its deprecation date"  # a `ModelNotPriced` reason
 
 
 class ModelNotPriced(LookupError):
@@ -121,6 +128,12 @@ class Meters(_Strict):
             raise ValueError("meters needs at least one price")
         return self
 
+    @property
+    def priced(self) -> frozenset[str]:
+        """The meters that carry a price (the rounding unit is not one)."""
+        prices = self.model_fields_set - {"audio_granularity_seconds"}
+        return frozenset(name for name in prices if getattr(self, name) is not None)
+
 
 class LongContext(_Strict):
     """Whole-request multipliers once `input_tokens` strictly exceed the threshold."""
@@ -164,6 +177,8 @@ class PriceEntry(_Strict):
     region: RegionSlug | None = None  # documentation only; `regions` is enforced
     regions: Annotated[tuple[RegionSlug, ...], Field(min_length=1)] | None = None
     price_multiplier: Multiplier = Decimal(1)
+    # M-46: what each tier other than the standard one multiplies every meter by; None: not known.
+    service_tiers: Annotated[dict[TierName, Multiplier], FROZEN] | None = None
     meters: Meters
     long_context: LongContext | None = None
     limits: Limits | None = None
@@ -211,29 +226,25 @@ class PriceEntry(_Strict):
         if self.provider not in PROVIDERS:
             raise ValueError(f"provider {self.provider!r} is not one of {', '.join(PROVIDERS)}")
         m = self.meters
-        if self.mode in _CHAT_MODES:
+        has_ceiling = self.limits is not None and self.limits.max_output_tokens is not None
+        if self.mode in TEXT_MODES:
             if m.input_per_mtok is None or m.output_per_mtok is None:
                 raise ValueError(f"{self.mode} needs input_per_mtok and output_per_mtok")
-            if self.limits is None or self.limits.max_output_tokens is None:
+            if not has_ceiling:
                 raise ValueError(f"{self.mode} needs limits.max_output_tokens")
         elif self.mode == "embedding" and m.input_per_mtok is None:
             raise ValueError("embedding needs input_per_mtok")
-        elif self.mode == "transcription":
-            self._transcription_rules()
+        elif self.mode == "transcription" and (
+            m.audio_input_per_minute is None and m.audio_input_per_mtok is None
+        ):
+            raise ValueError("transcription needs audio_input_per_minute or audio_input_per_mtok")
         elif self.mode == "speech" and (
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
+        if found := meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling):
+            raise ValueError(found)
         return self
-
-    def _transcription_rules(self) -> None:
-        m = self.meters
-        if m.audio_input_per_minute is None and m.audio_input_per_mtok is None:
-            raise ValueError("transcription needs audio_input_per_minute or audio_input_per_mtok")
-        # No request field bounds a transcript, so its hold rests on this limit alone (M-19).
-        billed = any(getattr(m, name) is not None for name in OUTPUT_METERS)
-        if billed and (self.limits is None or self.limits.max_output_tokens is None):
-            raise ValueError("transcription with an output meter needs limits.max_output_tokens")
 
 
 class _Settlement(_Strict):
@@ -291,6 +302,7 @@ class Catalog:
     _by_model: Mapping[tuple[str, str], tuple[PriceEntry, ...]]  # newest effective_from first
     _free: Mapping[str, frozenset[int]]
     _replaced_verified: frozenset[str] = frozenset()  # unverified price_ids that replaced one
+    _overrides: frozenset[tuple[str, date, frozenset[str] | None]] = frozenset()  # their keys
 
     def lookup(
         self,
@@ -312,7 +324,7 @@ class Catalog:
             why = "no price entry lists the deployment's region" if listed_only else ""
             raise ModelNotPriced(provider, model, why or "no price entry in force")
         if entry.deprecation_date is not None and entry.deprecation_date <= _day(now):
-            raise ModelNotPriced(provider, model, "model is past its deprecation date")
+            raise ModelNotPriced(provider, model, DEPRECATED)
         return entry
 
     def lookup_route(
@@ -376,6 +388,18 @@ class Catalog:
     def entries(self) -> tuple[PriceEntry, ...]:
         return tuple(e for group in self._by_model.values() for e in group)
 
+    def bundled_over_override(self, now: int | None) -> tuple[tuple[str, str], ...]:
+        """(override, bundled) price ids where the bundled entry prices instead of the override.
+
+        Lookup takes the newest date in force whichever file it came from, so a bundled entry
+        dated after an override entry prices calls from its date (even when only its date
+        changed) until a later entry. Windows ended by `now` are left out; None keeps them all.
+        """
+        ours = [e for e in self.entries() if e.key in self._overrides]
+        theirs = [e for e in self.entries() if e.key not in self._overrides]
+        pairs = outdated(ours, theirs, None if now is None else _day(now))
+        return tuple(sorted({(a.described(), b.described()) for a, b in pairs}))
+
     def unverified_over_verified(self) -> tuple[str, ...]:
         """Unverified entries that supersede a verified entry of the same id, as price_ids.
 
@@ -413,6 +437,7 @@ def parse(
     merged: dict[tuple[str, date, frozenset[str] | None], PriceEntry] = {}
     free: dict[str, frozenset[int]] = {}
     replaced: set[str] = set()
+    overrides: set[tuple[str, date, frozenset[str] | None]] = set()
     for index, raw in enumerate(documents):
         doc = _validate(raw, index)
         for e in doc.models:
@@ -420,17 +445,18 @@ def parse(
             if before is not None and before.verified and not e.verified:
                 replaced.add(e.price_id)
             merged[e.key] = e
+            if index > 0:
+                overrides.add(e.key)
         for slug, rule in doc.providers.items():
             rules: dict[str, object] = {}
             if rule.free_statuses is not None:
                 rules["free_statuses"] = list(rule.free_statuses)
-            free[slug] = provider_free_statuses(slug, rules)  # the model already validated it
-    if not merged:
-        raise CatalogError("no catalog documents given")
-    if (problem := overlap(merged.values())) is not None:
-        raise CatalogError(f"catalog documents overlap: {problem}")
-    for currency in sorted({e.currency for e in merged.values()}):
-        convert_to(Money.zero(currency), ledger_currency, fx)  # raises MissingFxRate
+            try:
+                free[slug] = provider_free_statuses(slug, rules)
+            except ProviderRuleError as exc:  # 529 for a provider that does not document it
+                raise CatalogError(f"providers.{slug}: {exc}") from exc
+    if (problem := merged_problem(tuple(merged.values()), ledger_currency, fx)) is not None:
+        raise CatalogError(problem)
     return Catalog(
         sha256,
         ledger_currency,
@@ -438,6 +464,7 @@ def parse(
         MappingProxyType(_by_model(merged.values())),
         MappingProxyType(free),
         frozenset(replaced),
+        frozenset(overrides),
     )
 
 

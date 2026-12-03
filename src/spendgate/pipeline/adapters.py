@@ -10,7 +10,7 @@ from spendgate.providers.anthropic import AnthropicConfig, AnthropicProvider
 from spendgate.providers.azure_openai import AzureOpenAIProvider
 from spendgate.providers.azure_speech import AzureSpeech
 from spendgate.providers.bedrock import Bedrock
-from spendgate.providers.elevenlabs import ElevenLabs
+from spendgate.providers.elevenlabs import ElevenLabs, ElevenLabsConfig
 from spendgate.providers.google import GoogleProvider
 from spendgate.providers.openai import OpenAIProvider
 from spendgate.providers.port import Provider
@@ -33,5 +33,5 @@ def build_providers(settings: Settings) -> dict[str, Provider]:
         "google": GoogleProvider(),
         "azure_openai": AzureOpenAIProvider(remote_ok=remote_ok),
         "azure_speech": AzureSpeech(),
-        "elevenlabs": ElevenLabs(),
+        "elevenlabs": ElevenLabs(ElevenLabsConfig(settings.config.elevenlabs.voices)),
     }

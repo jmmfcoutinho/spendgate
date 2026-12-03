@@ -175,3 +175,16 @@ def test_check_config_and_serve_print_the_warning_and_stay_ok(
     serve.print_start_warnings(settings)  # what `serve` prints before it starts listening
     err = capsys.readouterr().err
     assert err.count("warning: models.m region 'swedencental' is listed by no entry") == 2
+
+
+def test_a_model_past_its_deprecation_date_says_so_where_it_has_no_price(tmp_path: Path) -> None:
+    """Load with a date (`serve`, and library mode with `config=`) refuses a deprecated model;
+    the error names the reason, not only that there is no price."""
+    dead = entry().replace(", limits:", ', deprecation_date: "2026-11-16", limits:')
+    path = write(tmp_path, "eastus", prices=catalog(dead))
+    with pytest.raises(ConfigError, match="no price in the catalog: the model is past its depr"):
+        load(path, env=ENV, now_ms=NOW_MS)
+    load(path, env=ENV, now_ms=NOW_MS - 3 * 86_400_000)  # before that date it is priced
+    later = write(tmp_path, "eastus", prices=catalog(entry("2027-01-01")))
+    plain = check_config(later, env=ENV, now_ms=NOW_MS)
+    assert any("no price in the catalog (price it" in e for e in plain.errors)

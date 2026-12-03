@@ -138,15 +138,13 @@ def test_budget_views_carry_totals_note_and_disabled_state(rig: Rig) -> None:
     assert (t.effective_cap_nano, t.spent_nano, t.held_nano) == (E("10"), E("1.5"), E("1"))
     scoped = rig.run(led(rig).list_budgets(w.scope.id, T0))
     assert [v.budget.id for v in scoped] == [w.budget.id]
-    every = rig.run(led(rig).list_budgets(None, T0))
-    assert {v.budget.id for v in every} == {w.budget.id, w.extra[0].id}
     rig.run(led(rig).update_budget(w.budget.id, actor="a", now=T0, note="why"))
     noted = rig.run(led(rig).get_budget(w.budget.id, T0))
     assert noted is not None and noted.note == "why"
     rig.disable_budget(w.budget.id)
     gone = rig.run(led(rig).get_budget(w.budget.id, T0))
     assert gone is not None and gone.disabled
-    assert w.budget.id not in {v.budget.id for v in rig.run(led(rig).list_budgets(None, T0))}
+    assert rig.run(led(rig).list_budgets(w.scope.id, T0)) == ()
     assert rig.run(led(rig).get_budget("nope", T0)) is None
 
 

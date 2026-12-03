@@ -107,7 +107,7 @@ TABLE: list[tuple[str, dict[str, Json], dict[str, Json]]] = [
         {
             "messages": [{"role": "user", "content": [{"text": "hi"}]}],
             "outputConfig": {"textFormat": {"type": "json_schema", "structure": {"jsonSchema": {
-                "schema": '{"type": "object"}', "name": "n",
+                "schema": '{"type":"object"}', "name": "n",
             }}}},
         },
     ),

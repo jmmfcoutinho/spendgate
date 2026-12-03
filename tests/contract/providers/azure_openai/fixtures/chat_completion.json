@@ -13,6 +13,7 @@
       "content_filter_results": {"hate": {"filtered": false, "severity": "safe"}}
     }
   ],
+  "service_tier": "default",
   "usage": {
     "prompt_tokens": 1000,
     "completion_tokens": 50,

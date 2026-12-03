@@ -1,6 +1,6 @@
 # ADR-0032: `migrate --bootstrap` hands key secrets only to a terminal or a 0600 file
 
-**Status:** Accepted
+**Status:** Accepted; its consequences are corrected by [ADR-0040](0040-admin-key-lifecycle.md), and it is amended by [ADR-0046](0046-what-the-host-and-the-reports-leave-behind.md)
 **Date:** 2026-11-27
 
 ## Context
@@ -64,7 +64,9 @@ line.
   only keeps other local users out. Inside a container it must be on a mounted volume to outlive
   the run.
 - A failure between creating a key and syncing its line (a full disk) still loses that secret; the
-  key exists and can be rotated or revoked (`spendgate keys rotate|revoke --local`).
+  key exists and can be rotated or revoked: a virtual key with `spendgate keys rotate|revoke`, an
+  admin key with `spendgate admin-keys rotate|revoke --local`
+  ([ADR-0040](0040-admin-key-lifecycle.md)).
 - No change to the configuration schema, the ledger, the admin API or error codes. One new CLI
   flag; the exit code is the existing 2.
 - T-LOG-04 now covers both commands: `serve` never prints or creates key secrets, and

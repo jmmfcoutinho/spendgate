@@ -8,8 +8,9 @@ import httpx
 from spendgate.config import Settings
 from spendgate.core.errors import ErrorCode
 from spendgate.core.failures import AttemptError
-from spendgate.core.health import HealthConfig
-from spendgate.pipeline.candidates import Cause, Router, retry_hint
+from spendgate.core.health import HealthConfig, Permit
+from spendgate.core.verdicts import Verdict
+from spendgate.pipeline.candidates import Admitted, Cause, Router, Target, retry_hint
 from spendgate.pipeline.routing import MAX_WAIT_MS
 from spendgate.pipeline.transport import classify
 from spendgate.providers.port import UpstreamError
@@ -24,6 +25,27 @@ def router(tmp_path: Path) -> tuple[Router, Settings]:
     return Router(s.routes, s.health), s
 
 
+# A result of a call of its own, admitted since the deployment's latest trip.
+def call(target: Target) -> Admitted:
+    return Admitted(target, Permit(target.shared.health))
+
+
+def failed(r: Router, target: Target, now: int) -> None:
+    r.tell(call(target), Verdict.BROKEN, now, now)
+
+
+def succeeded(r: Router, target: Target, now: int, started: int | None = None) -> None:
+    r.tell(call(target), Verdict.WORKING, now, now if started is None else started)
+
+
+def picked(r: Router, targets: tuple[Target, ...], tried: set[str], now: int) -> Target | None:
+    admitted = r.pick(targets, tried, now)
+    if admitted is None:
+        return None
+    with admitted.permit:
+        return admitted.target
+
+
 def test_candidates_keep_config_order_and_labels(tmp_path: Path) -> None:
     r, _ = router(tmp_path)
     assert [t.label for t in r.targets("alpha")] == ["alpha/0", "alpha/1"]
@@ -33,19 +55,21 @@ def test_candidates_keep_config_order_and_labels(tmp_path: Path) -> None:
 def test_pick_skips_tried_and_cooling(tmp_path: Path) -> None:
     r, _ = router(tmp_path)
     a, b = r.targets("alpha")
-    assert r.pick((a, b), set(), NOW) is a
-    assert r.pick((a, b), {"alpha/0"}, NOW) is b
-    assert r.pick((a, b), {"alpha/0", "alpha/1"}, NOW) is None
-    r.cool(a, NOW, None, Cause.THROTTLED)
-    assert r.pick((a, b), set(), NOW) is b
+    assert picked(r, (a, b), set(), NOW) is a
+    assert picked(r, (a, b), {"alpha/0"}, NOW) is b
+    assert picked(r, (a, b), {"alpha/0", "alpha/1"}, NOW) is None
+    r.cool(call(a), NOW, None, Cause.THROTTLED)
+    assert picked(r, (a, b), set(), NOW) is b
 
 
 def test_retry_after_extends_the_cooldown_and_is_capped(tmp_path: Path) -> None:
     r, s = router(tmp_path)
     a = r.targets("alpha")[0]
-    assert r.cool(a, NOW, 3, Cause.THROTTLED) == 3_000  # honoured as given, under the 5 s default
-    assert r.cool(a, NOW, 60, Cause.THROTTLED) == 60_000
-    assert r.cool(a, NOW, 10**6, Cause.THROTTLED) == s.health.max_cooldown_ms  # a hostile header
+    # Honoured as given, under the 5 s default.
+    assert r.cool(call(a), NOW, 3, Cause.THROTTLED) == 3_000
+    assert r.cool(call(a), NOW, 60, Cause.THROTTLED) == 60_000
+    hostile = r.cool(call(a), NOW, 10**6, Cause.THROTTLED)
+    assert hostile == s.health.max_cooldown_ms
     assert r.wait_seconds([a], NOW) == 300
     assert r.all_throttled([a]) and not r.all_throttled(r.targets("alpha"))
 
@@ -54,38 +78,40 @@ def test_cooldown_ends_on_time_with_the_fake_clock(tmp_path: Path) -> None:
     r, _ = router(tmp_path)
     clock = FakeClock(NOW)
     a, b = r.targets("alpha")
-    r.cool(a, clock.now(), 3, Cause.THROTTLED)
+    r.cool(call(a), clock.now(), 3, Cause.THROTTLED)
     clock.advance(seconds=2)
-    assert r.pick((a, b), set(), clock.now()) is b
+    assert picked(r, (a, b), set(), clock.now()) is b
     clock.advance(seconds=1)
-    assert r.pick((a, b), set(), clock.now()) is a
-    assert r.pick((a, b), set(), clock.now()) is a  # back for everyone: a 429 is no breaker trip
+    assert picked(r, (a, b), set(), clock.now()) is a
+    assert picked(r, (a, b), set(), clock.now()) is a  # back for everyone: a 429 is no breaker trip
 
 
 def test_a_429_without_retry_after_cools_for_a_seeded_jittered_moment(tmp_path: Path) -> None:
     s = make_settings(tmp_path)
     first = Router(s.routes, s.health, random.Random(5).randint)  # noqa: S311 - jitter
     again = Router(s.routes, s.health, random.Random(5).randint)  # noqa: S311 - jitter
-    cooled = [first.cool(t, NOW, None, Cause.THROTTLED) for t in first.targets("alpha")]
-    assert cooled == [again.cool(t, NOW, None, Cause.THROTTLED) for t in again.targets("alpha")]
+    cooled = [first.cool(call(t), NOW, None, Cause.THROTTLED) for t in first.targets("alpha")]
+    assert cooled == [
+        again.cool(call(t), NOW, None, Cause.THROTTLED) for t in again.targets("alpha")
+    ]
     assert all(s.health.throttle_min_ms <= ms <= s.health.throttle_max_ms for ms in cooled)
 
 
 def test_a_quota_429_cools_for_the_full_breaker_cooldown(tmp_path: Path) -> None:
     r, s = router(tmp_path)
     a = r.targets("alpha")[0]
-    assert r.cool(a, NOW, None, Cause.QUOTA) == s.health.cooldown_ms  # billing will not clear
-    assert r.cool(a, NOW, 60, Cause.QUOTA) == 60_000
+    assert r.cool(call(a), NOW, None, Cause.QUOTA) == s.health.cooldown_ms  # billing will not clear
+    assert r.cool(call(a), NOW, 60, Cause.QUOTA) == 60_000
 
 
 def test_a_late_result_keeps_the_cooling_cause(tmp_path: Path) -> None:
     """A call sent before the 429 that answers after it must not relabel the cooldown."""
     r, _ = router(tmp_path)
     a, b = r.targets("alpha")
-    r.cool(a, NOW, 30, Cause.THROTTLED)
-    r.cool(b, NOW, 30, Cause.THROTTLED)
-    r.succeeded(a, NOW + 10)
-    r.failed(b, NOW + 10)
+    r.cool(call(a), NOW, 30, Cause.THROTTLED)
+    r.cool(call(b), NOW, 30, Cause.THROTTLED)
+    succeeded(r, a, NOW + 10)
+    failed(r, b, NOW + 10)
     assert a.shared.cause is b.shared.cause is Cause.THROTTLED
     assert r.all_throttled((a, b))  # so nothing-to-try stays upstream_throttled, not a 503
 
@@ -94,29 +120,29 @@ def test_soonest_waits_only_for_untried_busy_deployments(tmp_path: Path) -> None
     r, s = router(tmp_path)
     a, b = r.targets("alpha")
     assert r.soonest((a, b), set(), NOW) is None  # nothing is cooling
-    r.cool(a, NOW, 2, Cause.THROTTLED)
-    r.cool(b, NOW, 1, Cause.THROTTLED)
+    r.cool(call(a), NOW, 2, Cause.THROTTLED)
+    r.cool(call(b), NOW, 1, Cause.THROTTLED)
     assert r.soonest((a, b), set(), NOW) == 1_000
     assert r.soonest((a, b), {"alpha/1"}, NOW) == 2_000  # a tried deployment is not waited for
-    r.cool(b, NOW, None, Cause.QUOTA)
+    r.cool(call(b), NOW, None, Cause.QUOTA)
     assert r.soonest((b,), set(), NOW) is None  # waiting does not fix a quota fault
     for _ in range(s.health.min_requests):
-        r.failed(a, NOW + 3_000)  # a's cooldown is over: these trip its breaker
-    assert r.pick((a,), set(), NOW + 3_000 + s.health.cooldown_ms) is a  # the one probe
+        failed(r, a, NOW + 3_000)  # a's cooldown is over: these trip its breaker
+    assert picked(r, (a,), set(), NOW + 3_000 + s.health.cooldown_ms) is a  # the one probe
     assert r.soonest((a,), set(), NOW + 3_000 + s.health.cooldown_ms) is None  # never spin
 
 
 def test_success_clears_the_cause_and_failures_trip_the_breaker(tmp_path: Path) -> None:
     r, s = router(tmp_path)
     a = r.targets("alpha")[0]
-    r.cool(a, NOW, None, Cause.UNREACHABLE)
-    r.succeeded(a, NOW)
+    r.cool(call(a), NOW, None, Cause.UNREACHABLE)
+    succeeded(r, a, NOW)
     assert a.shared.cause is Cause.UNREACHABLE  # still cooling: the result was ignored
-    r.succeeded(a, NOW + s.health.throttle_max_ms)
+    succeeded(r, a, NOW + s.health.throttle_max_ms)
     assert a.shared.cause is None
     for _ in range(s.health.min_requests):
-        r.failed(a, NOW)
-    assert a.shared.cause is Cause.FAILING and r.pick([a], set(), NOW) is None
+        failed(r, a, NOW)
+    assert a.shared.cause is Cause.FAILING and picked(r, (a,), set(), NOW) is None
 
 
 def test_aliases_share_the_health_of_one_real_endpoint(tmp_path: Path) -> None:
@@ -151,11 +177,12 @@ def test_soonest_never_waits_for_a_failing_or_unreachable_deployment(tmp_path: P
     r, s = router(tmp_path)
     a, b = r.targets("alpha")
     for _ in range(s.health.min_requests):
-        r.failed(a, NOW)
+        failed(r, a, NOW)
     assert a.shared.cause is Cause.FAILING and r.soonest((a,), set(), NOW) is None
-    r.cool(b, NOW, None, Cause.UNREACHABLE)
+    r.cool(call(b), NOW, None, Cause.UNREACHABLE)
     assert r.soonest((b,), set(), NOW) is None
-    r.cool(a, NOW, None, Cause.THROTTLED)  # a 429 on a failure-opened breaker: still a breaker
+    # A 429 on a failure-opened breaker: still a breaker.
+    r.cool(call(a), NOW, None, Cause.THROTTLED)
     assert not a.shared.health.busy and r.soonest((a,), set(), NOW) is None
 
 
@@ -194,18 +221,18 @@ def test_retry_hint_marks_a_garbage_header_unreadable() -> None:
 def test_an_unreadable_retry_after_cools_for_the_breaker_cooldown(tmp_path: Path) -> None:
     r, s = router(tmp_path)
     a = r.targets("alpha")[0]
-    assert r.cool(a, NOW, None, Cause.THROTTLED, unknown=True) == s.health.cooldown_ms
+    assert r.cool(call(a), NOW, None, Cause.THROTTLED, unknown=True) == s.health.cooldown_ms
 
 
 def test_soonest_does_not_wait_for_an_escalated_cooldown(tmp_path: Path) -> None:
     """Throttled again on its return: waiters would only meet it again; new arrivals try it."""
     r, s = router(tmp_path)
     a = r.targets("alpha")[0]
-    r.cool(a, NOW, None, Cause.THROTTLED)
+    r.cool(call(a), NOW, None, Cause.THROTTLED)
     assert r.soonest((a,), set(), NOW) is not None  # a first busy cooldown is waited for
     back = NOW + s.health.throttle_max_ms
-    assert r.pick((a,), set(), back) is a
-    r.cool(a, back, None, Cause.THROTTLED)
+    assert picked(r, (a,), set(), back) is a
+    r.cool(call(a), back, None, Cause.THROTTLED)
     assert a.shared.health.escalated and r.soonest((a,), set(), back) is None
 
 
@@ -213,12 +240,12 @@ def test_succeeded_passes_the_start_so_an_old_call_keeps_the_escalation(tmp_path
     s = make_settings(tmp_path)
     r = Router(s.routes, s.health, lambda low, high: high)  # the longest draw: exact numbers
     a = r.targets("alpha")[0]
-    r.cool(a, NOW, None, Cause.THROTTLED)
+    r.cool(call(a), NOW, None, Cause.THROTTLED)
     back = NOW + s.health.throttle_max_ms
-    r.cool(a, back, None, Cause.THROTTLED)
+    r.cool(call(a), back, None, Cause.THROTTLED)
     after = back + 2 * s.health.throttle_max_ms
-    r.succeeded(a, after, started=back - 1)  # sent before the second trip
-    assert r.cool(a, after, None, Cause.THROTTLED) == 4 * s.health.throttle_max_ms
+    succeeded(r, a, after, started=back - 1)  # sent before the second trip
+    assert r.cool(call(a), after, None, Cause.THROTTLED) == 4 * s.health.throttle_max_ms
 
 
 def test_retry_hint_falls_back_to_a_valid_retry_after_ms() -> None:

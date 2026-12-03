@@ -27,6 +27,7 @@ from spendgate.ledger.port import LedgerError, NotFoundError
 from spendgate.ledger.usage import Basis, UsageFilters, UsageQuery
 
 _PERCENT = 100
+MAX_ALERTS = 500  # budgets `/status` looks at, those awaiting review first
 
 
 async def query_usage(call: Call) -> Response:
@@ -158,10 +159,12 @@ async def status(call: Call) -> Response:
         "healthy": True,
     }
     alerts: list[dict[str, str]] = []
+    more = False
     kills: tuple[KillSwitchRow, ...] = ()
     try:
         ledger_info["pending_holds"] = await ledger.pending_reservations()
-        alerts = budget_alerts(await ledger.list_budgets(None, call.now))
+        found = await ledger.budget_alert_candidates(call.now, MAX_ALERTS + 1)
+        alerts, more = budget_alerts(found[:MAX_ALERTS]), len(found) > MAX_ALERTS
         kills = await ledger.list_kill_switches()
     except LedgerError:
         ledger_info["healthy"] = False
@@ -173,5 +176,6 @@ async def status(call: Call) -> Response:
             "catalog": _catalog_json(call),
             "kill_switches": [kill_json(k) for k in kills],
             "budget_alerts": alerts,
+            "budget_alerts_truncated": more,
         }
     )

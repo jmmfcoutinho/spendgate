@@ -183,14 +183,18 @@ async def test_a_cached_scope_chain_is_read_again_after_the_ttl(tmp_path: Path) 
     async with open_stack(tmp_path, wrap_ledger=wrap) as s:
         ledger, closer = holder[0], s.pipeline._closer
         org = s.scope.parent_id
-        assert await closer.chain_scope_ids(s.scope.id) == (s.scope.id, org)
+
+        async def chain() -> list[str]:
+            return [scope_id for scope_id, _ in await closer._chain(s.scope.id)]
+
+        assert await chain() == [s.scope.id, org]
         reads = ledger.reads
         ledger.detached.add(s.scope.id)  # the key's scope moves out from under the org
         s.clock.advance(ms=CHAIN_TTL_MS - 1)
-        assert await closer.chain_scope_ids(s.scope.id) == (s.scope.id, org)  # still cached
+        assert await chain() == [s.scope.id, org]  # still cached
         assert ledger.reads == reads
         s.clock.advance(ms=1)
-        assert await closer.chain_scope_ids(s.scope.id) == (s.scope.id,)  # the move is seen
+        assert await chain() == [s.scope.id]  # the move is seen
         assert ledger.reads > reads
 
 

@@ -4,7 +4,8 @@ Threading: one connection guarded by a lock, used from `asyncio.to_thread`. SQLi
 single writer anyway, so a lock in front of one connection costs nothing and keeps writers in
 this process from fighting over the file lock (busy-wait polling is not fair); other processes
 are serialised by `BEGIN IMMEDIATE` plus `busy_timeout`. A per-thread connection pool would
-only add connections that wait on each other.
+only add connections that wait on each other. Reports have a second, read-only connection and
+thread (`sqlite_reports`): they may be long, and a call must not wait for them.
 """
 
 import asyncio
@@ -23,10 +24,13 @@ from spendgate.ledger import migrations
 from spendgate.ledger.admin_flow import currency_flow
 from spendgate.ledger.engine import LedgerEngine
 from spendgate.ledger.ids import new_id as default_new_id
-from spendgate.ledger.port import LedgerError, LedgerUnavailable
+from spendgate.ledger.port import LedgerError, LedgerUnavailable, NumberTooLarge
 from spendgate.ledger.sql import SQLITE, Batch, Flow, Row, Stmt, Tx, end_of, render
+from spendgate.ledger.sqlite_reports import Reports
 
 _MODE = 0o600
+# The log is cut back to this when it is started over: a long report may have let it grow.
+WAL_LIMIT_BYTES = 64 * 1024 * 1024
 
 
 class LedgerFileModeError(LedgerUnavailable):
@@ -146,10 +150,18 @@ def _migrate(conn: sqlite3.Connection, clock: Callable[[], int], *, apply: bool)
 
 
 class SqliteLedger(LedgerEngine):
-    def __init__(self, conn: sqlite3.Connection, currency: str, new_id: Callable[[], str]) -> None:
+    def __init__(
+        self,
+        conn: sqlite3.Connection,
+        file: Path,
+        currency: str,
+        new_id: Callable[[], str],
+        report_wait_s: float = 10.0,
+    ) -> None:
         super().__init__(currency, new_id)
         self._conn = conn
         self._lock = threading.Lock()
+        self.reports = Reports(str(file), wait_s=report_wait_s)
 
     @classmethod
     def open(  # noqa: PLR0913 - connection tuning knobs
@@ -162,9 +174,11 @@ class SqliteLedger(LedgerEngine):
         busy_timeout_ms: int = 30_000,
         clock: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
         migrate: bool = True,
+        report_wait_s: float = 10.0,
     ) -> Self:
         """Open (creating it 0600) and migrate, or with `migrate` False refuse a schema that is
-        behind (`SchemaBehind`). Never touches a reservation."""
+        behind (`SchemaBehind`). Never touches a reservation. A report waits `report_wait_s` at
+        most for the ones before it."""
         file = Path(path)
         if not migrate and not file.exists():  # refuse before creating an empty file
             migrations.require_current(migrations.load("sqlite"), {})
@@ -179,6 +193,7 @@ class SqliteLedger(LedgerEngine):
             conn.row_factory = sqlite3.Row
             _enable_wal(conn, busy_timeout_ms / 1000)
             conn.execute(f"PRAGMA synchronous = {synchronous}")
+            conn.execute(f"PRAGMA journal_size_limit = {WAL_LIMIT_BYTES}")
             conn.execute("PRAGMA foreign_keys = ON")
             _migrate(conn, clock, apply=migrate)
         except (sqlite3.Error, LedgerUnavailable) as exc:
@@ -186,7 +201,7 @@ class SqliteLedger(LedgerEngine):
             if isinstance(exc, LedgerUnavailable):
                 raise
             raise LedgerUnavailable(f"cannot open ledger {file}: {exc}") from exc
-        ledger = cls(conn, currency, new_id)
+        ledger = cls(conn, file, currency, new_id, report_wait_s)
         try:
             ledger._drive(partial(currency_flow, currency), True)
         except LedgerError:
@@ -200,56 +215,68 @@ class SqliteLedger(LedgerEngine):
         return time.time_ns() // 1_000_000
 
     def close(self) -> None:
+        self.reports.close()
         with self._lock:
             self._conn.close()
 
     async def _run[T](
         self, make_flow: Callable[[], Flow[T]], *, write: bool = True, slow: bool = False
     ) -> T:
-        # `slow` is moot: SQLite has no statement timeout.
+        if slow and not write:  # a report: not on the connection and the threads of the calls
+            return await self.reports.run(lambda conn: _drive(conn, make_flow, write=False))
         return await asyncio.to_thread(self._drive, make_flow, write)
 
     def _drive[T](self, make_flow: Callable[[], Flow[T]], write: bool) -> T:
         with self._lock:
-            flow = make_flow()
-            try:
-                self._conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-                result = self._step_through(flow)
-                if self._conn.in_transaction:
-                    self._conn.execute("COMMIT")
-                return result
-            except sqlite3.Error as exc:
-                self._rollback()
-                raise LedgerUnavailable(f"ledger error: {exc}") from exc
-            except BaseException:
-                self._rollback()
-                raise
-            finally:
-                flow.close()
+            return _drive(self._conn, make_flow, write=write)
 
-    def _rollback(self) -> None:
-        with contextlib.suppress(sqlite3.Error):  # connection gone: the original error is reported
-            if self._conn.in_transaction:
-                self._conn.execute("ROLLBACK")
 
-    def _step_through[T](self, flow: Flow[T]) -> T:
-        try:
-            step = next(flow)
-            while not (isinstance(step, Batch) and step.last):
-                step = flow.send(self._apply(step))
-        except StopIteration as done:
-            result: T = done.value
-            return result
-        result = end_of(flow)  # as on Postgres: the last writes go out once the flow has finished
-        self._apply(step)
+def _drive[T](conn: sqlite3.Connection, make_flow: Callable[[], Flow[T]], *, write: bool) -> T:
+    flow = make_flow()
+    try:
+        conn.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+        result = _step_through(conn, flow)
+        if conn.in_transaction:
+            conn.execute("COMMIT")
         return result
+    except (sqlite3.Error, OverflowError) as exc:
+        _rollback(conn)
+        # OverflowError: the driver cannot bind it. SUM has a message, but no error code.
+        if isinstance(exc, OverflowError) or str(exc) == "integer overflow":
+            raise NumberTooLarge(f"ledger error: {exc}") from exc
+        raise LedgerUnavailable(f"ledger error: {exc}") from exc
+    except BaseException:
+        _rollback(conn)
+        raise
+    finally:
+        flow.close()
 
-    def _apply(self, step: Stmt | Batch | Tx) -> list[Row]:
-        if isinstance(step, Tx):
-            self._conn.execute("BEGIN IMMEDIATE" if step is Tx.BEGIN else step.value.upper())
-            return []
-        if isinstance(step, Batch):  # no round trips to save in process: one after the other
-            step.results.extend(self._apply(stmt) for stmt in step.stmts)
-            return []
-        cursor = self._conn.execute(render(step.sql, SQLITE), step.params)
-        return [dict(row) for row in cursor.fetchall()]
+
+def _rollback(conn: sqlite3.Connection) -> None:
+    with contextlib.suppress(sqlite3.Error):  # connection gone: the original error is reported
+        if conn.in_transaction:
+            conn.execute("ROLLBACK")
+
+
+def _step_through[T](conn: sqlite3.Connection, flow: Flow[T]) -> T:
+    try:
+        step = next(flow)
+        while not (isinstance(step, Batch) and step.last):
+            step = flow.send(_apply(conn, step))
+    except StopIteration as done:
+        result: T = done.value
+        return result
+    result = end_of(flow)  # as on Postgres: the last writes go out once the flow has finished
+    _apply(conn, step)
+    return result
+
+
+def _apply(conn: sqlite3.Connection, step: Stmt | Batch | Tx) -> list[Row]:
+    if isinstance(step, Tx):
+        conn.execute("BEGIN IMMEDIATE" if step is Tx.BEGIN else step.value.upper())
+        return []
+    if isinstance(step, Batch):  # no round trips to save in process: one after the other
+        step.results.extend(_apply(conn, stmt) for stmt in step.stmts)
+        return []
+    cursor = conn.execute(render(step.sql, SQLITE), step.params)
+    return [dict(row) for row in cursor.fetchall()]

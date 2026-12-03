@@ -12,7 +12,6 @@ runs in a task that a cancel cannot interrupt (T-MON-11, M-13). A streamed answe
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
-from dataclasses import replace
 from functools import partial
 
 from spendgate.config import Route, Settings
@@ -28,8 +27,14 @@ from spendgate.pipeline.assembly import Parts, PipelineOptions, assemble, reques
 from spendgate.pipeline.auth import authenticate, recheck
 from spendgate.pipeline.closing import Call, Sleeper
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
-from spendgate.pipeline.forward_results import Answered, Failed, Job, unavailable
-from spendgate.pipeline.holding import HOLD_SECONDS, LEDGER_DOWN
+from spendgate.pipeline.forward_results import (
+    Answered,
+    Failed,
+    Job,
+    job_for,
+    unavailable,
+)
+from spendgate.pipeline.holding import HOLD_SECONDS
 from spendgate.pipeline.model import (
     Clock,
     Endpoint,
@@ -47,11 +52,11 @@ from spendgate.pipeline.model import (
 from spendgate.pipeline.settle import Book, Closed
 from spendgate.pipeline.streaming import PING_SECONDS, STREAM_LIMITS, Live, StreamBody, StreamEnv
 from spendgate.pipeline.upkeep import Step, heartbeat
-from spendgate.pipeline.watch import StreamFacts, facts_at_open, read_facts
+from spendgate.pipeline.waiting import Stopped, Waiting
+from spendgate.pipeline.watch import StreamFacts, facts_at_open, facts_of, read_facts
 from spendgate.providers.port import Provider, SseLimits
 
 _MS = 1000
-_INTERNAL = answers.INTERNAL
 
 
 class Pipeline:
@@ -198,10 +203,10 @@ class Pipeline:
         try:
             return await self._hold_and_forward(call)
         except Exception as exc:
-            self._owned.discard(call.id)  # whatever is held is left to the sweeper, not renewed
+            self._upkeep.disown(call.id)  # whatever is held is left to the sweeper, not renewed
             report_internal(self._observer, InternalEvent(rid, fault_of("pipeline.handle", exc)))
             await self._closer.free_limits(call.admit)
-            return self._refuse(rid, endpoint, _INTERNAL, who, inbound)
+            return self._refuse(rid, endpoint, answers.INTERNAL, who, inbound)
 
     # --- step 7 -------------------------------------------------------------------------------
 
@@ -223,21 +228,16 @@ class Pipeline:
         if not isinstance(held, Held):
             await self._closer.free_limits(call.admit)
             return self._refuse(call.id, call.inbound.endpoint, held, call.principal, call.inbound)
-        self._owned.add(call.id)  # renewed by the heartbeat until its one transition is made
+        facts = facts_of(call, held, targets[0].provider)  # all of one provider (same catalog id)
+        waiting = Waiting(book, facts, stream=prepared.request.stream)
+        self._upkeep.own(call.id, held.lease_expires_at, waiting)
         book.budget_ids = frozenset(item.budget_id for item in held.items)
         log_alerts(held.alerts, self.settings.ledger_currency)  # soft-threshold crossings
         with contextlib.suppress(Exception):  # observers never affect money handling
             self._observer.on_held(
                 HeldEvent(call.id, prepared.route.catalog_id, prepared.pricing.worst)
             )
-        job = Job(
-            call.id,
-            prepared.request,
-            prepared.provider,
-            targets,
-            prepared.free_statuses,
-            prepared.route.catalog_id,
-        )
+        job = job_for(call.id, prepared, targets, waiting)
         return await self._forward_and_settle(call, job, book, held)
 
     # --- step 8 and 9 -------------------------------------------------------------------------
@@ -248,15 +248,18 @@ class Pipeline:
         interrupted: Outcome | None = None
         pre: tuple[Money, str] | None = None
         try:
-            if job.request.stream:  # headers go out before the cost exists: room after the hold
-                pre = await self._closer.room_left(call.principal.scope_id, held.rooms)
-                standing = await self._standing(call, held)
+            standing = await self._standing(call, job, held) if job.request.stream else None
+            if isinstance(standing, StreamFacts):  # its session's clock too, head or no head
+                self._leases.watch(call.id, standing)
             if isinstance(standing, Fault):  # never streamed unwatched; nothing was sent (M-12)
-                result = Failed(LEDGER_DOWN, 503, should_retry=True, fault=standing)
+                result = Failed(answers.LEDGER_DOWN, 503, should_retry=True, fault=standing)
             else:
+                if standing is not None:  # headers go before the cost exists: room after the hold
+                    pre = await self._closer.room_left(call.principal.scope_id, held.rooms)
                 with self._tracer.span(tracing.FORWARD, call.trace, call.tags) as span:
                     async with asyncio.timeout(self._max_request_s):  # SR-13: none runs forever
-                        result = await self._forwarder.run(job, book)
+                        with job.waiting:
+                            result = await self._forwarder.run(job, book)
                     span.set("spendgate.attempts", len(book.attempts) + (book.flight is not None))
         except asyncio.CancelledError:
             interrupted = Outcome.CANCELLED  # after send: the full hold; before: released
@@ -264,15 +267,17 @@ class Pipeline:
         except TimeoutError:  # the deadline: sent means the full hold (TIMEOUT), else released
             interrupted = Outcome.TIMEOUT
             result = unavailable(job.targets[0].provider, "The request took too long.", 504)
+        except Stopped as stop:
+            interrupted, result = answers.stopped(book, stop.reason)
         except Exception as exc:
             interrupted = Outcome.INTERNAL_ERROR
-            result = Failed(_INTERNAL, 500, fault=fault_of("pipeline.forward", exc))
+            result = Failed(answers.INTERNAL, 500, fault=fault_of("pipeline.forward", exc))
         finally:
             if not isinstance(result, Live):  # a live stream settles itself when it ends
                 closing = self._spawn(self._close(call, book, interrupted))
                 closed = await asyncio.shield(closing)  # a second cancel cannot stop the settle
         if isinstance(result, Live):
-            return self._stream_reply(call, book, result, pre, standing)
+            return self._stream_reply(call, book, result, pre)
         if isinstance(result, Failed) and result.fault is not None:  # after the close: charged?
             report_internal(self._observer, InternalEvent(call.id, result.fault, closed.charged))
         return answers.finished_reply(call, result, closed)
@@ -284,15 +289,10 @@ class Pipeline:
         try:
             return await self._closer.close(call, book, interrupted, ttft_ms)
         finally:
-            self._owned.discard(call.id)
+            self._upkeep.disown(call.id)
 
     def _stream_reply(
-        self,
-        call: Call,
-        book: Book,
-        live: Live,
-        pre: tuple[Money, str] | None,
-        standing: StreamFacts | Fault | None,
+        self, call: Call, book: Book, live: Live, pre: tuple[Money, str] | None
     ) -> Reply:
         """Protocol 2.8: event stream headers at once; the cost comes later as an SSE comment."""
         env = StreamEnv(
@@ -306,14 +306,12 @@ class Pipeline:
             int(self._max_request_s * _MS),
         )
         body = StreamBody(env, call.id, call.inbound.endpoint, book, live, call.started)
-        if isinstance(standing, StreamFacts):  # always, for a stream: else it was never started
-            self._leases.watch(call.id, replace(standing, provider=live.provider))
         headers = replies.stream_headers(call.id, pre[0] if pre else None, pre[1] if pre else None)
         return Reply(200, headers, stream=body)
 
-    async def _standing(self, call: Call, held: Held) -> StreamFacts | Fault:
+    async def _standing(self, call: Call, job: Job, held: Held) -> StreamFacts | Fault:
         """What the heartbeat re-checks for this stream, or why it cannot be read (fail closed)."""
-        read = partial(facts_at_open, call, held, self._closer.chain_scope_ids, self._ledger)
+        read = partial(facts_at_open, job.waiting.facts, held, self._ledger)
         return await read_facts(read, self._holder.seconds, self._observer, call.id)
 
     # --- step 10: records, headers --------------------------------------------------------------
@@ -405,9 +403,10 @@ class Pipeline:
         return task
 
     async def aclose(self) -> None:
-        """Settle streams nobody closed, then wait for settlements that outlived their request."""
+        """Settle what is open or in flight, then try once more what the ledger did not take."""
         await asyncio.gather(*(s.aclose() for s in self._leases.open()), return_exceptions=True)
         await self.drain()
+        await self._closer.last_round()
 
     async def drain(self) -> None:
         """Wait for settlements that outlived their request; open streams are left running."""
@@ -433,7 +432,7 @@ class Pipeline:
         await heartbeat(self.settings.heartbeat_ms / _MS, [*own, *also], sleep, failed)
 
     async def watch_streams(self) -> None:
-        """Stop open streams a kill switch or their session's time limit now forbids (2.8)."""
+        """Stop the calls a kill switch or their session's time limit now forbids (2.8)."""
         await self._upkeep.watch_streams()
 
     async def renew_leases(self) -> None:

@@ -35,12 +35,20 @@ class NotFoundError(LedgerError):
     """The scope, budget, key, switch or reservation does not exist."""
 
 
+class NotAuthorisedError(LedgerError):
+    """The key behind an admin write is revoked or expired, as read in that write's transaction."""
+
+
 class CurrencyMismatch(LedgerError):
     """The ledger was created in another currency than the one it is opened with."""
 
 
 class LedgerUnavailable(LedgerError):
     """The store cannot be used; the caller fails closed (`ledger_unavailable`)."""
+
+
+class NumberTooLarge(LedgerUnavailable):
+    """A number or a sum does not fit the database's int64. Nothing was written."""
 
 
 # --- hold ------------------------------------------------------------------------------------
@@ -143,6 +151,7 @@ class Held:
     lease_expires_at: int
     items: tuple[HeldItem, ...]
     session_scope_id: str | None
+    scope_ids: tuple[str, ...]  # the chain it was admitted on, nearest first; its session included
     warnings: tuple[SoftWarning, ...] = ()
     alerts: tuple[BudgetAlert, ...] = ()  # soft-threshold crossings this hold made, once per period
     rooms: tuple[BudgetRoom, ...] = ()  # each held budget after this hold
@@ -214,6 +223,8 @@ class Settlement:
     # The request's whole charge in the ledger after this call, whoever booked it: after a sweep
     # the swept hold plus any overrun, whatever was asked for. None: not terminal, nothing booked.
     total_nano: int | None = None
+    # The charge passed int64 in a period: booked up to it, the call flagged for review (M-22).
+    full: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,9 +237,44 @@ class PoolStats:
 
 
 @dataclass(frozen=True, slots=True)
+class Expired:
+    """One hold the sweeper charged: whether it filled a period, and the alerts that made."""
+
+    full: bool
+    alerts: tuple[BudgetAlert, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class FailedRow:
+    """A row the sweeper could not process. `error` names exception classes, never a message:
+    those can hold SQL, paths or ids."""
+
+    id: str
+    error: str
+    budget: bool = False  # `id` is a budget (its grants could not be normalised), not a request
+
+
+@dataclass(frozen=True, slots=True)
 class SweepResult:
     expired: tuple[str, ...]  # reservations charged in full
     normalised: tuple[str, ...]  # budgets whose excess was recorded after a grant expired
+    # Rows this pass could not process: left as they were, tried again by the next pass, and never
+    # in the way of the others.
+    failed: tuple[FailedRow, ...] = ()
+    alerts: tuple[BudgetAlert, ...] = ()  # blocks these charges made (a charge that fills a period)
+    full: tuple[str, ...] = ()  # of `expired`: the hold filled a period, its call is flagged (M-22)
+
+
+class SweepStopped(LedgerUnavailable):
+    """A sweep that ended early, after rows it had already committed: `done` is what it did.
+
+    Those rows are never due again and a block is reported once, so what they did must not be lost
+    with the error that ended the pass (`error`).
+    """
+
+    def __init__(self, done: SweepResult, error: Exception) -> None:
+        super().__init__(f"the sweep stopped: {error}")
+        self.done, self.error = done, error
 
 
 # --- the money port ---------------------------------------------------------------------------
@@ -267,6 +313,9 @@ class MoneyLedger(Protocol):
 
     async def get_scope(self, scope_id: str) -> ScopeRow | None: ...
 
-    async def active_kill_switches(self) -> tuple[KillSwitch, ...]:
-        """Every switch in force now; the pipeline re-checks open streams against them."""
+    async def active_kill_switches(self, scope_ids: Collection[str] = ()) -> tuple[KillSwitch, ...]:
+        """Every switch in force now; the pipeline re-checks its calls in flight against them.
+
+        A scope among `scope_ids` that is disabled counts as a scope switch on it.
+        """
         ...

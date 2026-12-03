@@ -4,10 +4,20 @@ The URL is the configured base plus a fixed path, never anything from the client
 is rebuilt from the allowlist in `openai_shapes` (through `openai_wire`, shared with Azure); the
 pipeline validates the same allowlist before routing (`validate`) and `translate` checks again,
 so no path forwards an unchecked body.
+
+On OpenAI's own hosts a chat or Responses request names the standard tier (ADR-0053): a project
+whose default is Fast would otherwise run it, and bill it, above the price the hold was sized at.
 """
 
+from dataclasses import replace
+
+from spendgate.core.service_tiers import STANDARD
+from spendgate.providers import billing
+from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.openai_wire import OpenAIWire
-from spendgate.providers.port import CleanRequest, Deployment, UpstreamRequest
+from spendgate.providers.port import CleanRequest, Deployment, UpstreamRequest, with_field
+
+_TIERED = frozenset({shapes.CHAT, shapes.RESPONSES})
 
 
 def endpoint_url(base_url: str, endpoint: str) -> str:
@@ -30,4 +40,8 @@ class OpenAIProvider(OpenAIWire):
         self._check(req)
         auth = {"Authorization": f"Bearer {deployment.credential}"}
         url = endpoint_url(deployment.base_url, req.endpoint)
-        return self._request(req, url, auth, deployment.model)
+        sent = self._request(req, url, auth, deployment.model)
+        if req.endpoint in _TIERED and billing.openai_host(deployment.base_url):
+            # A client may not name a tier (`openai_shapes`), so the body has none yet.
+            sent = replace(sent, body=with_field(sent.body, "service_tier", STANDARD))
+        return sent

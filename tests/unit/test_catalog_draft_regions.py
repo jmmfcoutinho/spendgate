@@ -158,3 +158,19 @@ def test_a_later_date_past_the_copied_models_deprecation_ends_the_schedule(
     [entry] = models(out)  # the stand-in keeps its price; it has no deprecation date of its own
     assert "deprecation_date" not in entry
     assert entry["meters"]["input_per_mtok"] == "1"
+
+
+def test_a_region_only_the_region_less_entry_prices_is_named_as_such(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A Vertex AI or OpenAI data residency route never takes that price (ADR-0034, ADR-0051), so
+    # the warning must not read as if the Region were already priced for them.
+    config = override(tmp_path, own("openai/own", "2026-11-01", PLAIN))
+    out = tmp_path / "stand-in.yaml"
+    argv = ("--like", "openai/own", "--as", "openai/own", "--config", str(config))
+    assert run(*argv, "--regions", "xx", "--out", str(out)) == EXIT_OK
+    err = capsys.readouterr().err
+    assert (
+        "already priced in region xx only by its region-less entry, which a Vertex AI or OpenAI "
+        "data residency route never takes (openai/own@2026-11-01)"
+    ) in err

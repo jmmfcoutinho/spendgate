@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 import yaml
 
-from spendgate.core.catalog import parse
+from spendgate.core.catalog import PriceEntry, parse
 
 REPO = Path(__file__).resolve().parents[2]
 DATA = REPO / "tests" / "data" / "azure_retail" / "items.json"
@@ -360,9 +360,18 @@ def test_m19_a_token_billed_transcription_gets_its_output_ceiling_and_where_it_c
     by_id = {e["id"]: e for e in written}
     tokens = by_id["azure_openai/global.gpt-4o-transcribe"]
     assert tokens["limits"] == {"max_output_tokens": 2000}
-    assert "OpenAI documents for gpt-4o-transcribe" in tokens["note"]
+    assert "ai.azure.com/catalog/models/gpt-4o-transcribe," in tokens["note"]
     assert len(tokens["note"]) <= 300  # the catalog's note limit
     assert "limits" not in by_id["azure_openai/global.gpt-transcribe"]  # billed by the minute
+
+
+def test_m19_the_importer_knows_the_transcript_limits_of_microsofts_catalog() -> None:
+    """So that a regenerated block keeps them (the recorded items price one of the three)."""
+    assert {m.name: m.max_output for m in ap.MODELS if m.kind == "transcribe_tokens"} == {
+        "gpt-4o-transcribe": 2000,
+        "gpt-4o-mini-transcribe": 4096,
+        "gpt-4o-transcribe-diarize": 2000,
+    }
 
 
 def test_write_replaces_the_block_and_the_catalog_still_loads(tmp_path: Path) -> None:
@@ -416,6 +425,82 @@ def test_meters_azure_redates_at_the_same_price_keep_their_bundled_dates(tmp_pat
     changed = {k: v for k, v in generated_dates(prices).items() if bundled.get(k) != v}
     assert changed and {v for v in changed.values()} == {"2026-12-01"}
     assert {i for i, _ in changed} == {"azure_openai/regional.gpt-4.1-nano"}  # the new price only
+
+
+# --- priority processing (ADR-0053) ---------------------------------------------------------------
+
+PRIORITY_NAMES = [
+    ("6-sol ShortCo Inp PP DZ 1M Tokens", "gpt-6-sol", DZ, IN, ""),
+    ("5.6 terra LongCo Cd Wr PP Gl 1M Tokens", "gpt-5.6-terra", GL, WRITE, "long"),
+    ("5.4 mini pp Inp Gl 1M Tokens", "gpt-5.4-mini", GL, IN, ""),
+    ("5 pp inp Gl 1M Tokens", "gpt-5", GL, IN, ""),
+    ("5 mini pp Opt Dz 1M Tokens", "gpt-5-mini", DZ, OUT, ""),
+    ("4.1 mini pp Inp Dz Tokens", "gpt-4.1-mini", DZ, IN, ""),
+    ("4.1 pp cd inp Gl Tokens", "gpt-4.1", GL, CACHED, ""),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("name", "model", "dtype", "meter", "tier"), PRIORITY_NAMES)
+def test_a_priority_meter_reprices_the_standard_meter_it_names(
+    name: str, model: str, dtype: str, meter: str, tier: str
+) -> None:
+    assert ap.priority_meter(name) == ap.Meter(model, dtype, meter, tier)
+    assert ap.priority_meter(name.replace("PP", "Std").replace(" pp", "")) is None
+
+
+def with_priority(times: dict[str, Decimal], label: str = "Gl") -> list[dict[str, Any]]:
+    """The fixture plus a priority twin of each gpt-6-luna `label` meter, at `times` the price
+    in each Region."""
+    data = items()
+    for one in [
+        i for i in data if i["meterName"].startswith("6-luna") and f" {label} " in i["meterName"]
+    ]:
+        if " Std " not in one["meterName"]:
+            continue
+        twin = copy.deepcopy(one)
+        twin["meterName"] = one["meterName"].replace(" Std ", " PP ")
+        twin["retailPrice"] = one["retailPrice"] * times[one["armRegionName"]]
+        twin["unitPrice"] = twin["retailPrice"]
+        data.append(twin)
+    return data
+
+
+def test_m46_priority_meters_give_the_largest_ratio_in_any_region_rounded_up() -> None:
+    found = entries(with_priority({"eastus2": Decimal(2), "swedencentral": Decimal("2.5")}))
+    (world,) = found["azure_openai/global.gpt-6-luna"]
+    assert world.tiers == (("priority", "2.5"),)
+    assert all(e.tiers is None for e in found["azure_openai/datazone.gpt-6-luna"])
+    odd = entries(with_priority({"eastus2": Decimal("1.754545"), "swedencentral": Decimal(1)}))
+    assert odd["azure_openai/global.gpt-6-luna"][0].tiers == (("priority", "1.7546"),)
+    zone = entries(with_priority({"eastus2": Decimal(2), "swedencentral": Decimal(2)}, "DZ"))
+    assert {e.tiers for e in zone["azure_openai/datazone.gpt-6-luna"]} == {(("priority", "2"),)}
+
+
+def test_m46_the_written_entry_lists_its_priority_tier_and_the_catalog_loads_it() -> None:
+    data = with_priority({"eastus2": Decimal(2), "swedencentral": Decimal(2)})
+    (world,) = entries(data)["azure_openai/global.gpt-6-luna"]
+    lines = ap.entry_lines(world, CHECKED)
+    assert '    service_tiers: { priority: "2" }' in lines
+    assert lines.index('    service_tiers: { priority: "2" }') + 1 == next(
+        i for i, line in enumerate(lines) if line.startswith("    meters:")
+    )
+    entry = PriceEntry.model_validate(yaml.safe_load("\n".join(lines))[0])
+    assert entry.service_tiers == {"priority": Decimal(2)}
+
+
+def test_m46_a_priority_price_below_standard_or_without_a_twin_stops_the_run() -> None:
+    with pytest.raises(ap.ImportFailure, match="below the standard"):
+        entries(with_priority({"eastus2": Decimal("0.5"), "swedencentral": Decimal("0.5")}))
+    data = items()
+    lone = copy.deepcopy(item(data, "6-luna ShortCo Inp Std Gl 1M Tokens", "eastus2"))
+    lone["meterName"] = "6-luna ShortCo Inp PP Gl 1M Tokens"
+    lone["armRegionName"] = "westus3"  # a Region that lists no standard meter of the model
+    priority = ap.read_items([lone]).priority[("gpt-6-luna", "global")]
+    with pytest.raises(ap.ImportFailure, match="no standard twin"):
+        ap.service_tiers({"eastus2": {}}, priority)
+    # A Region without the twin is compared with the cheapest twin elsewhere.
+    standard = ap.read_items(data).table[("gpt-6-luna", "global")]
+    assert ap.service_tiers(standard, priority) == (("priority", "1"),)
 
 
 def test_the_first_write_inserts_the_block_before_azure_speech() -> None:

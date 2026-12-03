@@ -6,12 +6,13 @@ where the docs give one.
 """
 
 import re
+from decimal import Decimal
 from typing import Annotated, Literal, Self
 
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from spendgate.config.secrets import check_credential_ref, check_ref
-from spendgate.core.money import Money, MoneyError, parse_amount
+from spendgate.core.money import INT64_MAX, AmountTooLarge, Money, MoneyError, parse_limit
 
 # Must match providers.anthropic: older SDKs send 2023-06-01; 2026-10-21 is the current version.
 ANTHROPIC_VERSIONS = ("2023-06-01", "2026-10-21")
@@ -28,7 +29,9 @@ def _money(value: object) -> Money:
     if not isinstance(value, str):
         raise ValueError("must be a quoted amount such as '50 USD'")
     try:
-        return parse_amount(value)
+        return parse_limit(value)
+    except AmountTooLarge as exc:
+        raise ValueError(str(exc)) from None
     except MoneyError:
         raise ValueError("must be a quoted amount such as '50 USD'") from None
 
@@ -39,10 +42,33 @@ def _decimal_text(value: object) -> str:
     return value
 
 
+# A voice's credit multiplier (ADR-0054): at least 1, at most `MAX_VOICE_MULTIPLIER`, exact.
+MAX_VOICE_MULTIPLIER = 100
+_MULTIPLIER = re.compile(r"[0-9]{1,3}(\.[0-9]{1,4})?")
+NO_VOICES = (
+    "elevenlabs.voices lists no voice, so every call to this route is refused (invalid_request, "
+    "param voice): list the voice ids its callers use, each with its credit multiplier "
+    "(1 for a voice at the standard rate)"
+)
+
+
+def _voice_multiplier(value: object) -> Decimal:
+    # An integer or a quoted decimal: a float is rejected because 1.1 is not 1.1.
+    text = str(value) if isinstance(value, int) and not isinstance(value, bool) else value
+    if not isinstance(text, str) or not _MULTIPLIER.fullmatch(text):
+        raise ValueError("must be an integer or a quoted decimal such as '2.25'")
+    multiplier = Decimal(text)
+    if not 1 <= multiplier <= MAX_VOICE_MULTIPLIER:
+        raise ValueError(f"must be at least 1 and at most {MAX_VOICE_MULTIPLIER}")
+    return multiplier
+
+
 Amount = Annotated[Money, BeforeValidator(_money)]
+VoiceId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9]{10,40}$")]
+VoiceMultiplier = Annotated[Decimal, BeforeValidator(_voice_multiplier)]
 SecretRef = Annotated[str, AfterValidator(check_ref)]
 CredentialRef = Annotated[str, AfterValidator(check_credential_ref)]  # a SecretRef or `adc`
-PosInt = Annotated[int, Field(strict=True, gt=0)]
+PosInt = Annotated[int, Field(strict=True, gt=0, le=INT64_MAX)]
 Currency = Annotated[str, Field(strict=True, pattern=r"^[A-Z]{3}$")]  # ISO 4217 code
 ScopePath = Annotated[str, Field(strict=True, pattern=_SCOPE_PATH)]
 Listen = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9.\-:\[\]]+:[0-9]{1,5}$")]
@@ -250,6 +276,12 @@ class Anthropic(_Strict):
     allowed_betas: list[str] = Field(default_factory=list)
 
 
+class ElevenLabs(_Strict):
+    # The voices callers may name, each with what it costs per character against the standard
+    # rate. Empty: every ElevenLabs call is refused (ADR-0054).
+    voices: dict[VoiceId, VoiceMultiplier] = Field(default_factory=dict)
+
+
 class BootstrapBudget(_Strict):
     id: Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")]
     scope: ScopePath
@@ -322,6 +354,7 @@ class Config(_Strict):
     fail_open: FailOpen = Field(default_factory=FailOpen)
     bootstrap: Bootstrap = Field(default_factory=Bootstrap)
     anthropic: Anthropic = Field(default_factory=Anthropic)
+    elevenlabs: ElevenLabs = Field(default_factory=ElevenLabs)
     routing: Routing = Field(default_factory=Routing)
     alerts: Alerts = Field(default_factory=Alerts)
     observability: Observability = Field(default_factory=Observability)

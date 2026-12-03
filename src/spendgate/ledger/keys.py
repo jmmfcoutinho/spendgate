@@ -29,7 +29,9 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from collections.abc import Callable
+from copy import copy
 from dataclasses import dataclass
 from typing import Final
 
@@ -39,6 +41,7 @@ from spendgate.core.policy import KeyPolicy
 from spendgate.ledger.admin_port import AdminLedger
 from spendgate.ledger.key_types import (
     AdminScope,
+    KeyChange,
     KeyKind,
     KeyRecord,
     KeySpec,
@@ -54,6 +57,7 @@ _KEY = re.compile(rf"(sga?)-([0-9a-f]{{{PREFIX_HEX}}})-([0-9a-f]{{{SECRET_HEX}}}
 _MAX_KEY_LEN: Final = 4 + PREFIX_HEX + 1 + SECRET_HEX
 _UNAUTHORIZED: Final = Refusal(ErrorCode.UNAUTHORIZED, "Invalid or missing API key.")
 _FORBIDDEN: Final = Refusal(ErrorCode.FORBIDDEN, "This key may not do that.")
+CACHE_TTL_MS: Final = 5_000  # how long another process may still accept a revoked key
 _MISS_TTL_MS: Final = 1_000
 # Compared against when the prefix is unknown, so a miss costs the same compare as a hit.
 _DUMMY_HASH: Final = "0" * 64
@@ -104,7 +108,7 @@ class KeyService:
         ledger: AdminLedger,
         pepper: bytes,
         *,
-        ttl_ms: int = 5_000,
+        ttl_ms: int = CACHE_TTL_MS,
         max_entries: int = 1_024,
     ) -> None:
         hash_secret("", pepper)  # validates the pepper at start, not on the first request
@@ -119,6 +123,8 @@ class KeyService:
         # key id -> prefix, for `still_active`. A key's prefix never changes (rotation makes a new
         # key), so an entry can only be missing, never wrong; it is bounded like the cache.
         self._prefixes: OrderedDict[str, str] = OrderedDict()
+        # Counts the changes made through this service and its views (shared, so not a plain int).
+        self._changes = Counter[str]()
 
     # --- verification ---
 
@@ -177,7 +183,10 @@ class KeyService:
         if missed is not None and 0 <= now - missed < min(self._ttl_ms, _MISS_TTL_MS):
             return None
         self._misses.pop(prefix, None)
+        changes = self._changes.total()
         stored = await self._ledger.find_key(prefix)
+        if changes != self._changes.total():
+            return stored  # read before a change: good for the call that asked, not to be kept
         if stored is not None and stored.record.revoked_at is None:
             self._cache[prefix] = (stored, now)
             self._prefixes[stored.record.id] = prefix
@@ -193,6 +202,7 @@ class KeyService:
         return stored
 
     def invalidate(self, key_id: str) -> None:
+        self._changes["made"] += 1
         for prefix in [p for p, (s, _) in self._cache.items() if s.record.id == key_id]:
             del self._cache[prefix]
 
@@ -202,18 +212,44 @@ class KeyService:
         self._misses.clear()  # a prefix that was unknown a moment ago may be this new key
         return await self._ledger.create_key(spec, pepper=self._pepper, actor=actor, now=now)
 
+    async def create_key_once(self, spec: KeySpec, *, actor: str, now: int) -> NewKey | None:
+        """None when a key of that name, kind and scope exists; two callers never both create it."""
+        self._misses.clear()
+        return await self._ledger.create_key_once(spec, pepper=self._pepper, actor=actor, now=now)
+
     async def revoke_key(self, key_id: str, *, actor: str, now: int) -> KeyRecord:
         try:
             return await self._ledger.revoke_key(key_id, actor=actor, now=now)
         finally:
             self.invalidate(key_id)
 
-    async def rotate_key(self, key_id: str, *, grace_ms: int, actor: str, now: int) -> NewKey:
+    def through(self, ledger: AdminLedger) -> "KeyService":
+        """The same service and caches, writing through another view of the ledger."""
+        view = copy(self)
+        view._ledger = ledger
+        return view
+
+    async def rotate_key(
+        self, key_id: str, *, grace_ms: int, actor: str, now: int, revoke_old: bool = False
+    ) -> NewKey:
         self._misses.clear()
         try:
             return await self._ledger.rotate_key(
-                key_id, grace_ms=grace_ms, pepper=self._pepper, actor=actor, now=now
+                key_id,
+                grace_ms=grace_ms,
+                pepper=self._pepper,
+                actor=actor,
+                now=now,
+                revoke_old=revoke_old,
             )
+        finally:
+            self.invalidate(key_id)
+
+    async def update_key(
+        self, key_id: str, decide: Callable[[KeyRecord], KeyChange], *, actor: str, now: int
+    ) -> KeyRecord:
+        try:
+            return await self._ledger.update_key(key_id, decide, actor=actor, now=now)
         finally:
             self.invalidate(key_id)
 

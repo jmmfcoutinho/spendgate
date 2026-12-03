@@ -10,7 +10,9 @@ import json
 import logging
 import re
 import uuid
-from collections.abc import Awaitable, Callable, Mapping
+from collections import Counter
+from collections.abc import Awaitable, Callable, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Final
@@ -21,8 +23,8 @@ from starlette.responses import JSONResponse, Response
 
 from spendgate import package_version
 from spendgate.config import Settings
-from spendgate.core.errors import ERROR_SPECS, DetailValue, ErrorCode, Refusal
-from spendgate.core.money import Money
+from spendgate.core.errors import ERROR_SPECS, DetailValue, ErrorCode, LimitName, Refusal
+from spendgate.core.money import INT64_MAX, MAX_AMOUNT, Money, storable
 from spendgate.core.policy import KeyPolicy
 from spendgate.gateway.admin_models import MoneyIn
 from spendgate.gateway.logs import LOGGER_NAME, log_internal
@@ -31,9 +33,16 @@ from spendgate.gateway.observability import ReadinessChecks
 from spendgate.ledger.admin_port import AdminLedger
 from spendgate.ledger.key_types import AdminScope, KeyKind, Principal
 from spendgate.ledger.keys import KeyService
-from spendgate.ledger.port import ConflictError, LedgerError, LedgerUnavailable, NotFoundError
+from spendgate.ledger.port import (
+    ConflictError,
+    LedgerError,
+    LedgerUnavailable,
+    NotAuthorisedError,
+    NotFoundError,
+)
 from spendgate.ledger.usage import UsageQueryError, UsageRangeError
 from spendgate.pipeline.faults import InternalEvent, fault_of
+from spendgate.pipeline.intake import read_capped, status_of
 from spendgate.pipeline.model import Clock
 from spendgate.pipeline.replies import REQUEST_ID_HEADER, error_body
 
@@ -44,6 +53,17 @@ _BEARER = "bearer "
 _RELATIVE = re.compile(r"(\d{1,6})([smhdw])")
 _UNIT_MS = {"s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
 _LEDGER_RETRY_SECONDS = 5
+_UNAUTHORIZED: Final = Refusal(ErrorCode.UNAUTHORIZED, "Invalid or missing admin key.")
+# One admin key's requests running at once, so that no key fills the gateway's own line for the
+# ledger (the Postgres pool, the SQLite thread queue) at the cost of other keys and of calls, nor
+# makes a long line of writes for a revoke to wait behind (ADR-0040).
+MAX_IN_FLIGHT: Final = 8
+_BUSY: Final = Refusal(
+    ErrorCode.RATE_LIMITED,
+    "Too many admin requests at once on this key; retry shortly.",
+    details={"limit": LimitName.CONCURRENCY.value},
+    retry_after_seconds=1,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +80,14 @@ class AdminContext:
     # CLI `--local` only: requests need no admin key and are audited under this actor. The
     # caller already holds the ledger itself (file or DSN), which is a stronger credential.
     trusted_actor: str | None = None
+    body_timeout: float | None = None  # None: `server.body_read_timeout_seconds`
     readiness: ReadinessChecks | None = None  # served in detail at /admin/v1/readiness (SR-06)
+
+    @property
+    def body_timeout_seconds(self) -> float:
+        if self.body_timeout is not None:
+            return self.body_timeout
+        return self.settings.config.server.body_read_timeout_seconds
 
     @property
     def currency(self) -> str:
@@ -81,6 +108,14 @@ class ApiError(Exception):
         self.refusal = Refusal(code, message, param, dict(details or {}))
 
 
+class RefusedRequest(Exception):
+    """Refused before its handler ran: a body too large or too slow, or no place free."""
+
+    def __init__(self, refusal: Refusal) -> None:
+        super().__init__(refusal.message)
+        self.refusal = refusal
+
+
 @dataclass(frozen=True, slots=True)
 class Call:
     """One authenticated admin request."""
@@ -88,8 +123,20 @@ class Call:
     ctx: AdminContext
     request: Request
     principal: Principal
-    now: int
+    now: int  # taken once the body has arrived: how long a sender took never dates a write
     request_id: str
+    raw: bytes = b""
+
+    @property
+    def ledger(self) -> AdminLedger:
+        """For writes: the key is checked again in each transaction, which dates itself."""
+        ctx = self.ctx
+        actor_key = None if ctx.trusted_actor else self.principal.key_id
+        return ctx.ledger.acting(actor_key, ctx.now, self.request_id)
+
+    @property
+    def keys(self) -> KeyService:
+        return self.ctx.keys.through(self.ledger)
 
     @property
     def actor(self) -> str:
@@ -117,13 +164,13 @@ class Call:
         return None if raw is None else parse_time(raw, self.now, name)
 
     async def body[M: BaseModel](self, model: type[M], *, optional: bool = False) -> M:
-        raw = await _read_body(self.request)
+        raw = self.raw
         if not raw.strip():
             if optional:
                 return model()
             raise ApiError(ErrorCode.INVALID_REQUEST, "A JSON body is required.")
         try:
-            return model.model_validate_json(raw)
+            found = model.model_validate_json(raw)
         except ValidationError as exc:
             first = exc.errors()[0]
             param = ".".join(str(p) for p in first["loc"]) or None
@@ -131,27 +178,53 @@ class Call:
             raise ApiError(
                 ErrorCode.INVALID_REQUEST, f"Invalid body: {first['msg']}.", param
             ) from None
+        for name, value in found:
+            if _has_nul(value):
+                raise ApiError(ErrorCode.INVALID_REQUEST, _NUL, name)
+        return found
+
+
+# SQLite would store it, Postgres refuses the whole statement: refused before either sees it.
+_NUL: Final = "Text must not contain a NUL character."
+
+
+def _has_nul(value: object) -> bool:
+    if isinstance(value, list):
+        return any(map(_has_nul, value))
+    return isinstance(value, str) and "\x00" in value
 
 
 type Handler = Callable[[Call], Awaitable[Response]]
 
 
-async def _read_body(request: Request) -> bytes:
-    size = 0
-    chunks: list[bytes] = []
-    async for chunk in request.stream():
-        size += len(chunk)
-        if size > MAX_BODY:
-            raise ApiError(ErrorCode.REQUEST_TOO_LARGE, "The request body is too large.")
-        chunks.append(chunk)
-    return b"".join(chunks)
+async def _open_call(
+    ctx: AdminContext, request: Request, found: Principal, request_id: str
+) -> Call:
+    """The body first, bounded in size and time; then, and only then, the key and the clock.
+
+    A sender decides how long a body takes, so whatever is decided before it has arrived may be
+    old by the time a handler acts on it: a revoked key (T-ADM-12), an expiry that has passed or
+    an audit time (T-ADM-16). Doing all three here keeps every handler right by construction.
+    """
+    got = await read_capped(request.stream(), MAX_BODY, ctx.body_timeout_seconds)
+    if isinstance(got, Refusal):
+        raise RefusedRequest(got)
+    now = ctx.now()
+    if not ctx.trusted_actor and not await ctx.keys.still_active(found, now):
+        raise ApiError(_UNAUTHORIZED.code, _UNAUTHORIZED.message)
+    query = request.query_params.multi_items()
+    if any(
+        "\x00" in part for part in (request.scope["path"], *(x for pair in query for x in pair))
+    ):
+        raise ApiError(ErrorCode.INVALID_REQUEST, _NUL)
+    return Call(ctx, request, found, now, request_id, bytes(got))
 
 
 # --- responses -------------------------------------------------------------------------------
 
 
 def error_response(refusal: Refusal, request_id: str) -> Response:
-    status = ERROR_SPECS[refusal.code].http_status
+    status = status_of(refusal) or ERROR_SPECS[refusal.code].http_status
     headers = {REQUEST_ID_HEADER: request_id, "Content-Type": "application/json"}
     if refusal.retry_after_seconds is not None:
         headers["Retry-After"] = str(refusal.retry_after_seconds)
@@ -166,22 +239,28 @@ def no_content() -> Response:
     return Response(status_code=204)
 
 
-def refusal_for(exc: Exception) -> Refusal | None:
-    """Ledger and validation failures as refusals; None for anything unexpected (a 500)."""
-    if isinstance(exc, UsageQueryError):  # UsageRangeError (a `since` past retention) is one
-        ranged = isinstance(exc, UsageRangeError)
-        message = "since is older than retention." if ranged else str(exc)
-        return Refusal(ErrorCode.INVALID_REQUEST, message, "since" if ranged else "by")
+def _ledger_refusal(exc: LedgerError) -> Refusal | None:
     if isinstance(exc, LedgerUnavailable):
         return Refusal(
             ErrorCode.LEDGER_UNAVAILABLE,
             "The ledger is unavailable; try again.",
             retry_after_seconds=_LEDGER_RETRY_SECONDS,
         )
+    if isinstance(exc, NotAuthorisedError):  # revoked or expired since the request was let in
+        return _UNAUTHORIZED
     if isinstance(exc, NotFoundError):
         return Refusal(ErrorCode.NOT_FOUND, "That object does not exist.")
-    if isinstance(exc, ConflictError):
-        return Refusal(ErrorCode.CONFLICT, str(exc))
+    return Refusal(ErrorCode.CONFLICT, str(exc)) if isinstance(exc, ConflictError) else None
+
+
+def refusal_for(exc: Exception) -> Refusal | None:
+    """Ledger and validation failures as refusals; None for anything unexpected (a 500)."""
+    if isinstance(exc, UsageQueryError):  # UsageRangeError (a `since` past retention) is one
+        ranged = isinstance(exc, UsageRangeError)
+        message = "since is older than retention." if ranged else str(exc)
+        return Refusal(ErrorCode.INVALID_REQUEST, message, "since" if ranged else "by")
+    if isinstance(exc, LedgerError):
+        return _ledger_refusal(exc)
     if isinstance(exc, ValueError):
         # Ledger and core validators raise ValueError with a rule, never with input values.
         return Refusal(ErrorCode.INVALID_REQUEST, str(exc))
@@ -194,7 +273,7 @@ async def authenticate(
     header = request.headers.get("authorization", "")
     raw = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
     if not raw:
-        return Refusal(ErrorCode.UNAUTHORIZED, "Invalid or missing admin key.")
+        return _UNAUTHORIZED
     try:
         return await ctx.keys.verify_admin(raw, ctx.now(), scope)
     except LedgerError:
@@ -210,20 +289,41 @@ def _trusted(ctx: AdminContext) -> Principal:
     return Principal(actor, KeyKind.ADMIN, "", KeyPolicy(actor, ""), frozenset(AdminScope))
 
 
+class Places:
+    """How many requests of each admin key are past their body and running."""
+
+    def __init__(self, limit: int = MAX_IN_FLIGHT) -> None:
+        self._limit, self._taken = limit, Counter[str]()
+
+    @contextmanager
+    def one(self, key_id: str) -> Iterator[None]:
+        if self._taken[key_id] >= self._limit:
+            raise RefusedRequest(_BUSY)
+        self._taken[key_id] += 1
+        try:
+            yield
+        finally:
+            self._taken[key_id] -= 1
+            if not self._taken[key_id]:
+                del self._taken[key_id]
+
+
 def guarded(
-    ctx: AdminContext, scope: AdminScope, handler: Handler
+    ctx: AdminContext, scope: AdminScope, handler: Handler, places: Places | None = None
 ) -> Callable[[Request], Awaitable[Response]]:
     """A Starlette view: authenticate with `scope`, run the handler, map every failure."""
+    room = places or Places()
 
     async def view(request: Request) -> Response:
         request_id = f"sg_adm_{uuid.uuid4().hex}"
         found = _trusted(ctx) if ctx.trusted_actor else await authenticate(ctx, request, scope)
         if isinstance(found, Refusal):
             return error_response(found, request_id)
-        call = Call(ctx, request, found, ctx.now(), request_id)
         try:
-            response = await handler(call)
-        except ApiError as exc:
+            call = await _open_call(ctx, request, found, request_id)
+            with room.one(found.key_id):
+                response = await handler(call)
+        except (ApiError, RefusedRequest) as exc:
             return error_response(exc.refusal, request_id)
         except Exception as exc:
             refusal = refusal_for(exc)
@@ -267,6 +367,12 @@ def nano_of(ctx: AdminContext, value: MoneyIn, param: str) -> int:
             f"Money must be in the ledger currency {ctx.currency}.",
             f"{param}.currency",
         )
+    if not storable(value.amount):
+        raise ApiError(
+            ErrorCode.INVALID_REQUEST,
+            f"An amount must be at most {MAX_AMOUNT} {value.currency}.",
+            f"{param}.amount",
+        )
     return Money.from_amount(value.amount, value.currency).nano
 
 
@@ -292,6 +398,19 @@ def encode_cursor(*parts: int | str) -> str:
     return base64.urlsafe_b64encode(json.dumps(parts).encode()).decode().rstrip("=")
 
 
+def _cursor_part(value: object, kind: type) -> bool:
+    """Of its kind, and a value a list could have put there."""
+    if isinstance(value, int):
+        return type(value) is kind and 0 <= value <= INT64_MAX
+    if isinstance(value, str):  # half a surrogate pair is no text a ledger stores
+        return (
+            kind is str
+            and not _has_nul(value)
+            and not any("\ud800" <= c <= "\udfff" for c in value)
+        )
+    return False
+
+
 def decode_cursor(raw: str | None, shape: tuple[type, ...]) -> tuple[int | str, ...] | None:
     """The values a cursor carries, or None when absent; a malformed one is `invalid_request`."""
     if raw is None:
@@ -299,8 +418,8 @@ def decode_cursor(raw: str | None, shape: tuple[type, ...]) -> tuple[int | str, 
     try:
         loaded = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
         ok = isinstance(loaded, list) and len(loaded) == len(shape)
-        if ok and all(type(v) is t for v, t in zip(loaded, shape, strict=True)):
+        if ok and all(_cursor_part(v, t) for v, t in zip(loaded, shape, strict=True)):
             return tuple(loaded)
-    except ValueError:
+    except (ValueError, RecursionError):
         pass
     raise ApiError(ErrorCode.INVALID_REQUEST, "The cursor is not valid.", "cursor")

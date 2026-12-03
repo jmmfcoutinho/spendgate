@@ -130,7 +130,10 @@ providers:
   bedrock: {{auth: sigv4}}
 catalog: {{paths: [./catalog_override.yaml]}}
 routing: {{max_attempts: {attempts}, cooldown_seconds: {cooldown}}}
+elevenlabs: {{voices: {{"21m00Tcm4TlvDq8ikWAM": 1, "aaaaaaaaaaaaaaaaaaaa": 1}}}}
 {models}"""
+# The ElevenLabs voices the tests name, at the standard rate (`elevenlabs.voices`, ADR-0054).
+VOICES = '{"21m00Tcm4TlvDq8ikWAM": 1, "aaaaaaaaaaaaaaaaaaaa": 1}'
 
 
 def async_test[**P](fn: Callable[P, Awaitable[None]]) -> Callable[P, None]:
@@ -254,7 +257,7 @@ async def open_stack(  # noqa: PLR0913 - a rig with named knobs
     pipeline_kwargs: dict[str, object] | None = None,
     wrap_ledger: Callable[[SqliteLedger], MoneyLedger] | None = None,
     providers: Mapping[str, Provider] | None = None, metrics: Metrics | None = None,
-    admin_listen: str | None = None, catalog_override: str = "",
+    admin_listen: str | None = None, catalog_override: str = "", voices: str = VOICES,
 ) -> AsyncIterator[Stack]:  # fmt: skip
     fake = fake or FakeUpstream()
     clock = FakeClock(NOW_MS)
@@ -266,7 +269,7 @@ async def open_stack(  # noqa: PLR0913 - a rig with named knobs
         attempts=attempts,
         models=models,
         cooldown=cooldown,
-    )
+    ).replace(f"elevenlabs: {{voices: {VOICES}}}", f"elevenlabs: {{voices: {voices}}}", 1)
     if admin_listen is not None:  # a separate admin listener (`server.admin`)
         main = 'server: {listen: "127.0.0.1:8080",'
         text = text.replace(main, f'{main} admin: {{listen: "{admin_listen}"}},', 1)

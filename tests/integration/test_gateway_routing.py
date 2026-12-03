@@ -76,15 +76,19 @@ async def test_server_error_is_not_failed_over_and_is_charged_in_full(tmp_path: 
 
 
 @async_test
-async def test_provider_rejection_is_free_and_not_failed_over(tmp_path: Path) -> None:
-    """A provider 4xx without usage settles at 0 and is not retried elsewhere (M-13)."""
+async def test_m28_a_rejection_behind_another_host_costs_the_hold_and_is_not_failed_over(
+    tmp_path: Path,
+) -> None:
+    """Claimed that any 4xx without usage is free; OpenAI publishes no such rule, and a host that
+    is not OpenAI's may have paid for output first (ADR-0044)."""
     async with open_stack(tmp_path) as s:
         s.fake.enqueue(Script(status=400))
         r = await s.chat()
         assert r.status_code == 400 and code_of(r) == "invalid_request"
-        assert hosts(s) == ["a"] and await s.totals() == (0, 0)
+        held = s.observer.held[0].hold.nano
+        assert hosts(s) == ["a"] and await s.totals() == (held, 0)
         calls = await s.ledger.get_calls(rid_of(r))
-        assert [(c.outcome, c.charged_nano) for c in calls] == [(Outcome.CLIENT_ERROR, 0)]
+        assert [(c.outcome, c.charged_nano) for c in calls] == [(Outcome.CLIENT_ERROR, held)]
 
 
 @async_test

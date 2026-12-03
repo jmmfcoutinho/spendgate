@@ -40,9 +40,10 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | | `region` | slug | no | Documentation (for example `swedencentral`); never used for lookup |
 | | `regions` | list of slugs, at least one, no repeats | no | The deployment Regions this entry prices, and only those (section 3, [ADR-0028](adr/0028-price-coverage-and-regional-prices.md)). Absent: every Region no entry in force lists, and deployments without a `region` |
 | | `price_multiplier` | decimal > 0, default `"1"` | no | Applied to every meter, for example Data Zone over Global |
+| | `service_tiers` | map of tier name (lower-case, up to 32 letters, digits or `_`; not `default`) to decimal > 0 | no | What each service tier other than the standard one multiplies every meter by, with `price_multiplier`. An OpenAI or Azure OpenAI chat or Responses answer is booked at the tier it names; see `service_tiers` below ([ADR-0053](adr/0053-a-call-is-booked-at-the-tier-it-ran-at.md), M-46) |
 | Meters | `meters` | object, at least one | yes | See below; all members optional, subject to mode rules |
 | Long context | `long_context` | `threshold_input_tokens`, `input_multiplier`, `output_multiplier` | no | Per model, never global |
-| Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription is held at this value alone: no transcription request field bounds the transcript, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19). |
+| Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription or speech entry with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription or speech call is held at this value alone: no request field bounds the transcript or the audio, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19; [ADR-0042](adr/0042-hold-covers-every-meter.md), M-26). |
 | | `limits.context_window` | int | no | Request validation |
 | | `limits.max_image_tokens` | int | no | Input tokens the hold assumes for each image part: the most the model bills for one image at any detail level a client can request, plus a margin. Unset means the conservative default of 61,000 (the largest per-image cost a provider documents, 48,169, plus 25 percent). Set it only to lower the hold, citing the provider page and the date it was read in the entry's `note` or a comment above the entry (M-14). `tests/unit/test_catalog.py` keeps a per-provider minimum table that every bundled entry must meet |
 | Lifecycle | `deprecation_date` | date | no | First day the model is refused (set it to the provider's shutdown date) |
@@ -62,10 +63,11 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | `audio_input_per_minute` | per audio minute | `audio_seconds` |
 | `audio_granularity_seconds` | seconds, default 1 | rounding unit for `audio_seconds`, rounded UP, minimum one unit |
 | `per_1k_characters` | per 1,000 characters | `characters` |
-| `per_image` | per image | `images` |
+| `per_image` | per image | `images` (refused in every mode: see the mode rules) |
 
-Fallbacks when a meter is absent (conservative, never free): cached tokens bill at `input_per_mtok`;
-cache-write tokens at `input_per_mtok`; reasoning tokens stay inside `output_tokens` at `output_per_mtok`.
+Fallbacks when a meter is absent (never free): cached tokens bill at `input_per_mtok`; cache-write
+tokens at `input_per_mtok`, which is below the bill of a provider that charges a premium for writes, so
+price the meter for such a model (an `anthropic` entry must; give the 1-hour price, which nothing checks, M-27); reasoning tokens stay inside `output_tokens` at `output_per_mtok`.
 Provider adapters normalise usage into this partition (text counters include their cached subsets;
 audio counters are separate), so no token is billed twice. An unknown audio/text split is the adapter's
 job to resolve to the dearer meter.
@@ -73,7 +75,21 @@ job to resolve to the dearer meter.
 Mode rules (enforced by the schema): chat/responses/messages need `input_per_mtok` and `output_per_mtok`;
 embedding needs `input_per_mtok`; transcription needs `audio_input_per_minute` or `audio_input_per_mtok`,
 and `limits.max_output_tokens` when it has an output meter (the transcript is billed per token, M-19);
-speech needs `per_1k_characters` or `audio_output_per_mtok`. A transcription model with both minute
+speech needs `per_1k_characters` or `audio_output_per_mtok`, not both, and `limits.max_output_tokens` when
+it has an output meter (M-26). An `anthropic` entry needs `cache_write_per_mtok` (M-27; presence only, the price is not checked).
+
+**An entry prices only the meters its mode's hold counts** ([ADR-0042](adr/0042-hold-covers-every-meter.md),
+M-25); any other meter, even at price `"0"`, is a load error:
+
+| Mode | Meters it may price |
+|---|---|
+| chat, responses, messages, transcription | input, cached input, cache write, output, reasoning, audio output, audio input, cached audio input (`_per_mtok`), `audio_input_per_minute` |
+| embedding | input, cached input, cache write |
+| speech per character | `per_1k_characters` |
+| speech per token | input, cached input, cache write, output, reasoning, audio output |
+
+`per_image` is in no mode: no adapter reads a billed image count, and generated images cannot be counted
+before the call. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
 and token meters (gpt-4o-transcribe) uses tokens when the reply reports usage and the minute rate for
 the reservation and when usage is missing.
 
@@ -91,6 +107,34 @@ tokenizer exceeds, plus the request, message, tool and structured-output overhea
 ceiling (`limits.max_image_tokens`, else `DEFAULT_IMAGE_TOKENS`) per image. The bytes are a proof; the
 overheads and the image ceiling are assumptions about hidden provider prompts and image billing. Settlement uses the reported count and the rule above.
 
+### `service_tiers`
+
+OpenAI and Azure OpenAI run a chat or Responses call at a service tier (Standard, Fast or priority,
+Flex, ...) that the request or the account chooses, and the answer names it (`service_tier`). The
+meters are the Standard price (`default`); `service_tiers` lists the others:
+
+```yaml
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+```
+
+- A tier the entry lists costs its multiplier on every meter, after long context and with
+  `price_multiplier`. `default` costs the meters.
+- A tier the entry does not list, or one named oddly (not a string, or two that disagree in one
+  stream), costs the dearest listed tier (never below 1).
+- An answer that names no tier costs the dearest listed tier on OpenAI's own hosts
+  (`api.openai.com`, `*.api.openai.com`), where the gateway asks for `default` and every answer
+  names its tier, and the standard tier on Azure and every other host. If your account runs a
+  dearer tier there by default, declare it with an override
+  ([catalog how-to](catalog-how-to.md#account-defaults-that-change-the-price)).
+- Without `service_tiers` the entry knows no tier: an answer that names none costs the meters; one
+  that names anything but `default` costs the larger of its hold and its usage (as M-39).
+  `service_tiers: {}` says the model has only the standard tier.
+- Answers of other providers and endpoints name no tier and cost the meters.
+
+The hold is the Standard price: a client may not name a tier (protocol sections 2.2 and 2.3), and on OpenAI's own
+hosts the gateway asks for `default`. A dearer tier the account chose (an Azure deployment set to
+priority processing) is booked above the hold.
+
 ### `settlement` (per provider, optional, top-level `providers:`)
 
 Deliberately tiny. `free_statuses`: a subset of `[429, 529]` (throttling only); a reply with one of these statuses
@@ -98,7 +142,8 @@ means the provider rejected the call before processing it. Together with "the re
 core predicate `not_processed(attempt)` ([ledger-state-machine.md](./ledger-state-machine.md)): such an attempt costs 0 and
 the request may fail over to the next deployment; anything else after send is charged per money rule M-13. Default `[429]`
 for every provider when omitted (schema default); `anthropic` sets `[429, 529]`.
-Any other status is a schema error. There is **no** zero-charge option for a reply without usage: such a call
+Any other status is a schema error, and 529 is a load error for any provider but `anthropic`, the only one that
+documents it as not charged. A status left out (`[]`) is charged the full hold, never fails over and is not retried; a 529 is free only while every host of the alias is Anthropic's own ([ADR-0044](adr/0044-rejected-calls-cost-what-they-may-be-billed.md)). There is **no** zero-charge option for a reply without usage: such a call
 settles as `ok_no_usage` and charges the full reservation. Catalog data cannot fail open; every fail-open
 behaviour lives in `spendgate.yaml` under `fail_open:` and is logged at start (ADR-0003). Everything else is core
 behaviour, not data.
@@ -123,7 +168,11 @@ neither is set).
 7. Override file: same schema; its entries are merged by `(id, effective_from, regions)` (the set of Regions,
    in any order), an override replaces the bundled one. Its `providers` keys replace the bundled block for that
    provider. To retire a bundled model locally, add an entry with a newer `effective_from` and a past
-   `deprecation_date`.
+   `deprecation_date`. Rule 3 holds across files: a bundled entry dated after an override entry of the
+   same id (in the same Region tier) wins from its date until the next entry of that tier, even when
+   only its date changed. `check-config`, `serve` and library mode warn about each such override whose
+   window is open on that day or later (T-CAT-06). A Region-scoped bundled entry wins over a region-less
+   override in its Regions by rule 2, whatever the dates; that is not warned about.
 8. One route, one price: every deployment of a `models:` route must resolve to the same entry, today and on
    every later `effective_from` already in the catalog. `check-config` and `serve` refuse a route whose
    deployments resolve to different entries (a configuration error, exit 3), naming the route and the Regions;
@@ -177,7 +226,7 @@ are `verified: true`; every other price keeps the earlier guard's number with th
 ## 5. Cost formula and worked examples
 
 ```
-native   = sum(units_i * rate_i) * (long_context factor per meter) * price_multiplier
+native   = sum(units_i * rate_i) * (long_context factor per meter) * price_multiplier * service tier
 usage_cost_nano = ceil( native * fx_to_ledger * 1_000_000_000 )      # one ceiling, at the end
 ```
 
@@ -210,7 +259,10 @@ audio output), long-context applied once the margined input estimate reaches 80%
 (`input_tokens_bound`: one token per UTF-8 byte of the text, plus the assumed overheads and image ceiling)
 reaches it (the estimate is counted without the provider's tokenizer, so the real count may be above it; the
 bytes of the text cannot be: M-14), and the dearer of minute vs
-token meters for audio.
+token meters for audio, with that tier applied. A clip's tokens are also priced at the dearest text input
+meter, because an answer may report them unsplit, all as input tokens, and count towards the tier whether or
+not they are billed (M-25). Neither adds audio to the TPM count at admission. An entry's output
+limit (transcription, speech) counts towards TPM at admission.
 
 ## 6. Open points
 

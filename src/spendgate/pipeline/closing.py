@@ -10,28 +10,39 @@ that did not answer) falls back to a lock-free read.
 
 import asyncio
 import contextlib
-from collections.abc import Awaitable, Callable
+import logging
+from collections import deque
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 
 from spendgate.config import Settings
+from spendgate.core.budgets import ScopeKind
 from spendgate.core.limits import Admit, LimitStore
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
 from spendgate.ledger.key_types import Principal
-from spendgate.ledger.port import BudgetRoom, MoneyLedger, Settlement
+from spendgate.ledger.port import BudgetRoom, LedgerError, MoneyLedger, NotFoundError, Settlement
 from spendgate.pipeline import steps, tracing
 from spendgate.pipeline.alerts import log_alerts
 from spendgate.pipeline.model import Clock, Inbound, Observer, SettledEvent, report_ledger
-from spendgate.pipeline.settle import Book, Closed, Decision, decide
+from spendgate.pipeline.settle import Book, Closed, Decision, decide, log_full
 from spendgate.pipeline.steps import Prepared
 
 _SETTLE_TRIES = 3
 _BACKOFF_SECONDS = (0.05, 0.25)  # waits between the tries of one close
-_GIVE_UP_LEASES = 10  # an unsettled close is dropped this many leases after it failed
-# How long a scope chain is reused. Re-parenting a scope or closing one must reach headers, the
-# settled event and the stream watch's kill-switch check without a restart; half a minute keeps
-# the ledger reads per request near zero under load and bounds how stale a chain can be.
+# An unsettled close is dropped this many leases after it failed, unless its charge is above its
+# hold: the sweeper charged the hold, and the rest is booked however long it takes (M-03).
+_GIVE_UP_LEASES = 10
+# How long a scope chain is reused. Re-parenting a scope must reach headers and the settled event
+# without a restart; half a minute keeps the ledger reads per request near zero under load and
+# bounds how stale a chain can be. Nothing that stops a call reads it: the hold returns its chain.
 CHAIN_TTL_MS = 30_000
+_log = logging.getLogger("spendgate.pipeline")
+_LOST = "a charge above its hold was lost, the ledger has no such hold"
+_UNBOOKED = (
+    "a charge above its hold was not booked, the hold was swept and has no call left to update"
+)
+READ_SECONDS = 10.0
 type Sleeper = Callable[[float], Awaitable[None]]
 
 
@@ -52,6 +63,21 @@ class Call:
         return tracing.tags(self.id, self.prepared.route.catalog_id, self.inbound.endpoint.path)
 
 
+# Whose turn it is among the unsettled closes: settles (0), releases of calls that were answered
+# (1), refused calls (2). Swept, each costs its whole hold. A refused call's hold most often never
+# committed and an outage leaves many, so they take one turn in five.
+_TURNS = (0, 0, 0, 1, 2)
+
+
+def _in_turn(kinds: Sequence[Iterable[str]], turn: int) -> Iterator[tuple[int, str]]:
+    """Every id once, by turns from `turn` on, each with the turn it took; an empty kind passes."""
+    waiting = [deque(ids) for ids in kinds]
+    while any(waiting):
+        if kind := waiting[_TURNS[turn % len(_TURNS)]]:
+            yield turn, kind.popleft()
+        turn += 1
+
+
 class Closer:
     def __init__(  # noqa: PLR0913, PLR0917 - the closer's collaborators
         self,
@@ -62,13 +88,17 @@ class Closer:
         now: Clock,
         sleep: Sleeper = asyncio.sleep,
         tracer: tracing.Tracer | None = None,
+        read_seconds: float = READ_SECONDS,
     ) -> None:
+        self._read_s = read_seconds  # when a header gives up on the ledger
         self._settings, self._ledger, self._limits = settings, ledger, limits
         self._observer, self._now, self._sleep = observer, now, sleep
         self._tracer = tracer or tracing.NoTracer()
         # Closes the ledger did not take: (decision, when it first failed). Each heartbeat retries
         # them; their holds are no longer renewed, so the sweeper charges them in full (CR-02).
         self._unsettled: dict[str, tuple[Decision, int]] = {}
+        self._refused: set[str] = set()  # of those, calls refused over a hold that failed
+        self._turn = 0  # whose turn the next retry is
         self._chains: dict[str, tuple[int, tuple[tuple[str, str], ...]]] = {}  # (read at, links)
 
     async def close(
@@ -88,7 +118,7 @@ class Closer:
         await self._finish_limits(call, book, decision)
         left = await self.left_after(call.principal.scope_id, done, book.budget_ids)
         closed = replace(closed, remaining=left)
-        self._settled(call, book, closed, ttft_ms)
+        self._settled(call, book, closed, ttft_ms, full=done is not None and done.full)
         return closed
 
     def _cost(self, done: Settlement | None) -> Money | None:
@@ -106,43 +136,89 @@ class Closer:
         decision = decide(book, Outcome.CANCELLED, self._now())
         if await self._book(request_id, decision, tries=1) is None:
             self._unsettled[request_id] = (decision, self._now())
+            self._refused.add(request_id)
 
     async def _book(
         self, request_id: str, decision: Decision, tries: int = _SETTLE_TRIES
     ) -> Settlement | None:
         """The one transition; None when the ledger did not take it."""
-        op = "release" if decision.release else "settle"
         for attempt in range(tries):
             if attempt:
                 await self._sleep(_BACKOFF_SECONDS[min(attempt, len(_BACKOFF_SECONDS)) - 1])
-            started = self._now()
-            try:
-                if decision.release:
-                    released = await self._ledger.release(request_id, decision.attempts, started)
-                    report_ledger(self._observer, op, started, self._now(), ok=True)
-                    return released
-                done = await self._ledger.settle(
-                    request_id, decision.charge.nano, decision.attempts, started
-                )
-            except Exception:  # tried again; the sweeper is the backstop
-                report_ledger(self._observer, op, started, self._now(), ok=False)
-                continue
-            report_ledger(self._observer, op, started, self._now(), ok=True)
-            log_alerts(done.alerts, self._settings.ledger_currency)  # a breach, a block
-            return done
+            with contextlib.suppress(Exception):  # tried again; the sweeper is the backstop
+                return await self._try(request_id, decision)
         return None
+
+    async def _try(self, request_id: str, decision: Decision) -> Settlement:
+        started, attempts = self._now(), decision.attempts
+        op = "release" if decision.release else "settle"
+        try:
+            if decision.release:
+                done = await self._ledger.release(request_id, attempts, started)
+            else:
+                charge = decision.charge.nano
+                done = await self._ledger.settle(request_id, charge, attempts, started)
+        except Exception:
+            report_ledger(self._observer, op, started, self._now(), ok=False)
+            raise
+        report_ledger(self._observer, op, started, self._now(), ok=True)
+        log_alerts(done.alerts, self._settings.ledger_currency)  # a breach, a block
+        if done.full:
+            log_full(request_id)
+        return done
 
     def unsettled(self) -> frozenset[str]:
         """Requests whose one money transition the ledger has not yet taken."""
         return frozenset(self._unsettled)
 
     async def retry_unsettled(self) -> None:
-        """One more try for each close the ledger refused; a hold nobody settles is swept."""
-        give_up = _GIVE_UP_LEASES * self._settings.lease_ms
-        for rid, (decision, since) in list(self._unsettled.items()):
-            booked = await self._book(rid, decision, tries=1) is not None
-            if booked or self._now() - since > give_up:
-                self._unsettled.pop(rid, None)
+        """One more try for each close the ledger refused; a hold nobody settles is swept.
+
+        A round starts no try once it took a quarter of what the lease leaves beside a heartbeat, so
+        it delays the next renewal by that and one try at most. The kinds of close take turns
+        (`_in_turn`) and the next round goes on where this one stopped, so stuck closes of one kind,
+        or tries that each fill a round, never keep the others from being tried (M-36).
+        """
+        started, lease = self._now(), self._settings.lease_ms
+        budget = (lease - self._settings.heartbeat_ms) // 4
+        waiting = dict(self._unsettled)
+        kinds: tuple[list[str], ...] = ([], [], [])
+        for rid, (decision, _) in waiting.items():
+            kinds[2 if rid in self._refused else int(decision.release)].append(rid)
+        for turn, rid in _in_turn(kinds, self._turn):
+            if self._now() - started >= budget:
+                return
+            decision, since = waiting[rid]
+            over = await self._retried(rid, decision, since)
+            self._turn = turn + 1
+            self._unsettled.pop(rid, None)
+            if over:
+                self._refused.discard(rid)
+            else:
+                self._unsettled[rid] = (decision, since)  # behind the others of its kind
+
+    async def last_round(self) -> None:
+        """`retry_unsettled` for a pipeline that closes: bounded, also when the ledger is silent."""
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(self._read_s):
+                await self.retry_unsettled()
+
+    async def _retried(self, request_id: str, decision: Decision, since: int) -> bool:
+        """One try of an unsettled close; True when there is nothing left to try."""
+        lease, gone = self._settings.lease_ms, False
+        try:
+            done = await self._try(request_id, decision)
+            kept = done.total_nano
+            if decision.over and kept is not None and kept < decision.charge.nano:
+                _log.error("%s request_id=%s", _UNBOOKED, request_id)  # retention took the row
+            return True
+        except NotFoundError:
+            gone = self._now() - since > lease  # its COMMIT cannot be running any more
+        except Exception:  # the ledger did not take it: the next round tries again
+            gone = False
+        if gone and decision.over:
+            _log.error("%s request_id=%s", _LOST, request_id)
+        return gone or (self._now() - since > _GIVE_UP_LEASES * lease and not decision.over)
 
     async def _finish_limits(self, call: Call, book: Book, decision: Decision) -> None:
         if call.admit is None:
@@ -152,11 +228,10 @@ class Closer:
                 await self._limits.release(call.admit)
                 return
             await self._limits.complete(call.admit)
-            if book.usage is not None:
-                actual = book.usage.input_tokens + book.usage.output_tokens
-                await self._limits.reconcile(
-                    call.admit, steps.tpm_key(call.principal.key_id), actual
-                )
+            # An answer that counts no tokens (speech, minute-billed audio) replaces no estimate.
+            if book.usage is not None and book.usage.tokens:
+                key = steps.tpm_key(call.principal.key_id)
+                await self._limits.reconcile(call.admit, key, book.usage.tokens)
 
     async def free_limits(self, admit: Admit | None) -> None:
         if admit is not None:
@@ -169,6 +244,8 @@ class Closer:
         book: Book,
         closed: Closed,
         ttft_ms: int | None,
+        *,
+        full: bool,
     ) -> None:
         now, decision, left = self._now(), closed.decision, closed.remaining
         cached = self._chains.get(call.principal.scope_id)  # just refreshed by `remaining`
@@ -188,7 +265,7 @@ class Closer:
             not closed.charged,
             left[0] if left else None,
             chain[0][1] if chain else None,
-            any(a.review_required for a in decision.attempts),
+            full or any(a.review_required for a in decision.attempts),
             ttft_ms,
             decision.attempts[-1].http_status if decision.attempts else None,
             sum(a.latency_ms or 0 for a in decision.attempts),
@@ -204,17 +281,18 @@ class Closer:
         `budget_ids` limits it to the budgets the call's hold took, so a budget filtered to another
         model is never reported as this call's remainder.
         """
+        best: tuple[int, str] | None = None
         try:
-            chain = await self._chain(scope_id)
-            now = self._now()
-            best: tuple[int, str] | None = None
-            for sid, path in chain:
-                for row in await self._ledger.totals(sid, now):
-                    if budget_ids is not None and row.budget_id not in budget_ids:
-                        continue
-                    room = max(row.effective_cap_nano - row.spent_nano - row.held_nano, 0)
-                    if best is None or room < best[0]:
-                        best = (room, path)
+            async with asyncio.timeout(self._read_s):
+                chain = await self._chain(scope_id)
+                now = self._now()
+                for sid, path in chain:
+                    for row in await self._ledger.totals(sid, now):
+                        if budget_ids is not None and row.budget_id not in budget_ids:
+                            continue
+                        room = max(row.effective_cap_nano - row.spent_nano - row.held_nano, 0)
+                        if best is None or room < best[0]:
+                            best = (room, path)
         except Exception:
             return None
         return (Money(best[0], self._settings.ledger_currency), best[1]) if best else None
@@ -242,7 +320,8 @@ class Closer:
         and on a tie the scope nearest the key, as in `remaining`.
         """
         try:
-            chain = await self._chain(scope_id)
+            async with asyncio.timeout(self._read_s):
+                chain = await self._chain(scope_id)
         except Exception:
             return None
         depth = {sid: (n, path) for n, (sid, path) in enumerate(chain)}
@@ -257,10 +336,6 @@ class Closer:
             best = candidate if best is None else min(best, candidate)
         return (Money(best[0], self._settings.ledger_currency), best[2]) if best else None
 
-    async def chain_scope_ids(self, scope_id: str) -> tuple[str, ...]:
-        """The scope and its ancestors, as kill switches see them."""
-        return tuple(sid for sid, _ in await self._chain(scope_id))
-
     async def _chain(self, scope_id: str) -> tuple[tuple[str, str], ...]:
         """The (id, path) links from the scope up to its root, read again after `CHAIN_TTL_MS`."""
         now = self._now()
@@ -271,8 +346,8 @@ class Closer:
         current: str | None = scope_id
         while current is not None:
             row = await self._ledger.get_scope(current)
-            if row is None:
-                break
+            if row is None or len(links) == len(ScopeKind):  # never watch half a chain (ADR-0041)
+                raise LedgerError("the scope chain cannot be read in full")
             links.append((row.id, row.path))
             current = row.parent_id
         self._chains[scope_id] = (now, tuple(links))

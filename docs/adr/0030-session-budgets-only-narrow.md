@@ -1,6 +1,7 @@
 # ADR-0030: Session budgets only narrow, and `keys:write` cannot hand out spend room
 
-**Status:** Accepted
+**Status:** Accepted (amended by [ADR-0041](0041-the-whole-scope-chain.md): clearing a session budget, dropping
+`session_required` and keys on session scopes)
 **Date:** 2026-11-27
 
 ## Context

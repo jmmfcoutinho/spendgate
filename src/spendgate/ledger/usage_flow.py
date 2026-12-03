@@ -1,5 +1,8 @@
 """Flows for usage reports and retention. Each retention batch is its own transaction."""
 
+import json
+
+from spendgate.ledger import sql
 from spendgate.ledger import sql_retention as retention
 from spendgate.ledger.common import s
 from spendgate.ledger.port import NotFoundError
@@ -41,7 +44,12 @@ def _sum_rows(rows: list[UsageRow]) -> UsageRow:
 
 
 def usage_flow(
-    query: UsageQuery, currency: str, now: int, retention_days: int | None
+    query: UsageQuery,
+    currency: str,
+    now: int,
+    retention_days: int | None,
+    *,
+    exact: bool = False,
 ) -> Flow[UsageResult]:
     # The floor is what retention already deleted, or what a configured retention is about to.
     floor = yield from _stored_boundary()
@@ -61,14 +69,15 @@ def usage_flow(
     )
     grouped: list[Row] = []
     if query.group_by:
-        grouped = yield build(effective, scope_path, grouped=True)
+        grouped = yield build(effective, scope_path, grouped=True, exact=exact)
     rows = [decode_row(r, query.group_by) for r in grouped]
     has_more = len(rows) > query.limit
     rows = rows[: query.limit]
     if query.group_by and not has_more and not query.offset and "tag" not in query.group_by:
         total = _sum_rows(rows)  # the groups partition the calls: no second scan needed
     else:
-        total = decode_row((yield build(effective, scope_path, grouped=False))[0], ())
+        whole = yield build(effective, scope_path, grouped=False, exact=exact)
+        total = decode_row(whole[0], ())
     return UsageResult(
         currency=currency,
         basis=query.basis,
@@ -91,14 +100,38 @@ def calls_batch_flow(boundary: int, n: int) -> Flow[int]:
 
 
 def reservations_batch_flow(boundary: int, n: int) -> Flow[int]:
-    yield q(retention.RES_ITEMS_PURGE, boundary=boundary, n=n)  # items first: they reference rows
-    return len((yield q(retention.RES_PURGE, boundary=boundary, n=n)))
+    old = yield q(retention.RES_OLD, boundary=boundary, n=n)
+    ids = json.dumps([s(row, "id") for row in old])
+    yield q(retention.RES_ITEMS_PURGE, ids=ids)  # items first: they reference rows
+    yield q(retention.RES_PURGE, ids=ids)
+    return len(old)
 
 
 def sessions_batch_flow(boundary: int, n: int) -> Flow[int]:
     """Delete up to `n` closed sessions with their budgets, periods, grants and reservations."""
     ids = yield q(retention.SESSIONS_OLD, boundary=boundary, n=n)
+    return (yield from _purge_sessions(ids, retention.SESSION_STILL_OLD, boundary))
+
+
+def sessions_over_flow(boundary: int, n: int, after: str) -> Flow[tuple[list[str], int]]:
+    """The same for sessions that are over and that no call closed, in id order past `after`: the
+    ids read, for the next page, and how many were deleted."""
+    ids = yield q(retention.SESSIONS_OVER, boundary=boundary, n=n, after=after)
+    purged = yield from _purge_sessions(ids, retention.SESSION_STILL_OVER, boundary)
+    return [s(row, "id") for row in ids], purged
+
+
+def _purge_sessions(ids: list[Row], still: str, boundary: int) -> Flow[int]:
+    purged = 0
     for row in ids:
+        session = s(row, "id")
+        locked, kept = yield from sql.batch(
+            q(retention.SESSION_PURGE_LOCK, id=session),
+            q(still, id=session, boundary=boundary),
+        )
+        if not (locked and kept):
+            continue
+        purged += 1
         for statement in retention.SESSION_PURGE:
-            yield q(statement, id=s(row, "id"))
-    return len(ids)
+            yield q(statement, id=session)
+    return purged

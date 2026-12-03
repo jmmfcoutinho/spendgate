@@ -12,12 +12,14 @@ key and makes no request except LiteLLM's file when `--litellm-commit` is given:
 Each importer runs `--check` first and `--write` only when its block is out of date, so a day
 without a price change leaves the catalog byte for byte as it was (`--write` would otherwise move
 `checked_on`). Any other exit of an importer stops the run with exit 2 and nothing is proposed: a
-source format change fails loudly instead of yielding partial data. The LiteLLM diff runs on the
-regenerated catalog and is informational only.
+source format change fails loudly instead of yielding partial data. The same goes for a change to
+another provider's entry and for a catalog the proxy would not load. When a check or an importer
+fails, the catalog file is put back as it was. The LiteLLM diff runs on the regenerated catalog and
+is informational only.
 
 Writes into OUT: `title.txt`, `body.md` (the pull request text), `commit.txt` (the commit
 message) and, with `--litellm-commit`, `litellm.txt` (the full diff report).
-Exit codes: 0 done, changed or not; 2 an importer or git failed.
+Exit codes: 0 done, changed or not; 2 an importer or git failed, or the catalog cannot be read.
 """
 
 import argparse
@@ -31,6 +33,9 @@ from pathlib import Path
 
 import yaml
 
+from spendgate.config.yamlio import load_yaml_bytes
+from spendgate.core.catalog import parse
+
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
 MAX_IDS = 40  # per list in the pull request body, which GitHub caps at 65,536 characters
@@ -43,12 +48,15 @@ class Importer:
     source: str  # where its prices come from, for the summary
     snapshot: str  # the importer's downloaded data, relative to the snapshot directory
     flag: str  # how the importer is told where that data is
+    owns: str  # how every id it may touch begins
 
 
 IMPORTERS = (
-    Importer("bedrock_prices.py", "AWS Price List", "aws", "--from-dir"),
-    Importer("azure_prices.py", "Azure Retail Prices API", "azure.json", "--from-file"),
-    Importer("vertex_prices.py", "Google Cloud Pricing API", "vertex", "--from-dir"),
+    Importer("bedrock_prices.py", "AWS Price List", "aws", "--from-dir", "bedrock/"),
+    Importer(
+        "azure_prices.py", "Azure Retail Prices API", "azure.json", "--from-file", "azure_openai/"
+    ),
+    Importer("vertex_prices.py", "Google Cloud Pricing API", "vertex", "--from-dir", "google/"),
 )
 
 
@@ -117,8 +125,27 @@ def regenerate(snapshot: Path, catalog: Path, run: Run) -> dict[str, Change]:
             write = run([*base, "--write"])
             if write.returncode != 0:
                 raise WatchError(f"{imp.script} --write exited {write.returncode}")
-        changes[imp.script] = compare(before, catalog.read_text(encoding="utf-8"))
+            check_loads(catalog)
+        change = compare(before, catalog.read_text(encoding="utf-8"))
+        _only_its_own(imp, change)
+        changes[imp.script] = change
     return changes
+
+
+def _only_its_own(imp: Importer, change: Change) -> None:
+    """One provider's price list must never move another provider's price."""
+    touched = change.added + change.changed + change.removed
+    if stray := [i for i in touched if not i.startswith(imp.owns)]:
+        raise WatchError(f"{imp.script} changed ids outside {imp.owns}: {stray[:5]!r}")
+
+
+def check_loads(catalog: Path) -> None:
+    """The whole catalog must load as the proxy loads it, so every id in the pull request is one."""
+    try:
+        doc = load_yaml_bytes(catalog.read_bytes())
+        parse([doc], "0" * 64, ledger_currency="USD")  # type: ignore[list-item]  # parse checks it
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        raise WatchError(f"the catalog would not load: {str(exc)[:500]!r}") from None
 
 
 def litellm_summary(report: str) -> str:
@@ -227,16 +254,28 @@ def _parser() -> argparse.ArgumentParser:
     return p
 
 
+def refuse(why: str) -> int:
+    print(f"price_watch: {why}; nothing is proposed", file=sys.stderr)
+    return 2
+
+
 def main(argv: Sequence[str] | None = None, run: Run = run_command) -> int:
     args = _parser().parse_args(argv)
     today: str = args.today or datetime.now(UTC).date().isoformat()
     args.out.mkdir(parents=True, exist_ok=True)
     try:
+        before = args.catalog.read_bytes()
+    except OSError as exc:
+        return refuse(f"cannot read the catalog ({type(exc).__name__})")
+    try:
+        check_loads(args.catalog)
         changes = regenerate(args.from_dir, args.catalog, run)
         stat = diff_stat(args.catalog, run)
-    except WatchError as exc:
-        print(f"price_watch: {exc}; nothing is proposed", file=sys.stderr)
-        return 2
+    except BaseException as exc:
+        args.catalog.write_bytes(before)  # what is not proposed is not left in the tree either
+        if not isinstance(exc, WatchError):
+            raise
+        return refuse(str(exc))
     litellm: LiteLLM | None = None
     if args.litellm_commit:
         litellm = cross_check(args.litellm_commit, args.catalog, args.out, run)

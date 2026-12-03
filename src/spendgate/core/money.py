@@ -11,6 +11,10 @@ from datetime import date
 from decimal import ROUND_CEILING, Context, Decimal, DivisionByZero, InvalidOperation, Overflow
 
 NANO_PER_UNIT = 10**9
+# Every amount and counter the ledger stores is an int64 column: nothing larger can be kept exactly,
+# so a larger amount is refused where it enters (M-21) and a sum stops here (M-22).
+INT64_MAX = 2**63 - 1
+MAX_AMOUNT = Decimal("9223372036.854775807")  # INT64_MAX nano, as a whole-unit amount
 
 # Ceiling rounding in the context itself: even an intermediate product that runs out of
 # digits can only round up. 80 digits is far beyond any real price times any real volume.
@@ -27,6 +31,10 @@ class MoneyError(ValueError):
 
 class CurrencyMismatch(MoneyError):
     """Two currencies were mixed without an FX conversion."""
+
+
+class AmountTooLarge(MoneyError):
+    """More than the ledger can store (`MAX_AMOUNT`)."""
 
 
 class MissingFxRate(MoneyError):
@@ -131,6 +139,21 @@ def parse_amount(text: str) -> Money:
     return Money.from_amount(match.group(1), match.group(2).upper())
 
 
+def storable(amount: Number) -> bool:
+    """Whether a whole-unit amount, rounded up to nano-units, fits the ledger. Exact: the decimal
+    is compared as it is, whatever its number of digits."""
+    return _decimal(amount) <= MAX_AMOUNT
+
+
+def parse_limit(text: str) -> Money:
+    """`parse_amount` for an amount that is configured (a cap, a session budget): `AmountTooLarge`
+    when the ledger could not store it."""
+    match = _AMOUNT.fullmatch(text) if isinstance(text, str) else None
+    if match is not None and not storable(match.group(1)):
+        raise AmountTooLarge(f"an amount must be at most {MAX_AMOUNT} {match.group(2).upper()}")
+    return parse_amount(text)
+
+
 def from_price(per_unit: Number, units: Number, currency: str, per: int = 1) -> Money:
     """Cost of `units` at `per_unit` money per `per` units (e.g. USD per 1,000,000 tokens)."""
     price, count = _decimal(per_unit), _decimal(units)
@@ -159,6 +182,8 @@ class FxSnapshot:
             raise TypeError("FxSnapshot.rate must be a Decimal; build it with FxSnapshot.of")
         if not self.rate.is_finite() or self.rate <= 0:
             raise MoneyError("FX rate must be a positive finite number")
+        if not storable(self.rate):
+            raise AmountTooLarge(f"FX rate must be at most {MAX_AMOUNT}")
         try:
             date.fromisoformat(self.as_of)
         except ValueError as exc:

@@ -28,6 +28,7 @@ from spendgate.ledger.sql import Stmt, Value, q
 DAY_MS: Final = 86_400_000
 MAX_GROUP_BY: Final = 6
 MAX_LIMIT: Final = 10_000
+MAX_OFFSET: Final = 2**53  # more rows than a table holds, and far inside int64
 
 
 class Basis(StrEnum):
@@ -85,8 +86,8 @@ class UsageQuery:
         unknown = [d for d in self.group_by if d not in DIMENSIONS]
         if unknown:
             raise UsageQueryError(f"unknown group_by dimension {unknown[0]!r}")
-        if not 1 <= self.limit <= MAX_LIMIT or self.offset < 0:
-            raise UsageQueryError(f"limit must be 1..{MAX_LIMIT} and offset >= 0")
+        if not 1 <= self.limit <= MAX_LIMIT or not 0 <= self.offset <= MAX_OFFSET:
+            raise UsageQueryError(f"limit must be 1..{MAX_LIMIT} and offset 0..{MAX_OFFSET}")
         if self.filters.tag is not None and "=" not in self.filters.tag:
             raise UsageQueryError("a tag filter is written name=value")
 
@@ -205,15 +206,39 @@ _SUMS: Final = (
 _OUTCOMES: Final = tuple(Outcome)  # enum values only: a closed set, never input
 
 
-def _total(column: str, alias: str) -> str:
-    # CAST: Postgres sums BIGINT to NUMERIC, which would arrive as Decimal.
-    return f"CAST(COALESCE(SUM({column}), 0) AS BIGINT) AS {alias}"
+_LOW_BITS: Final = 32
+_LOW_MASK: Final = 2**_LOW_BITS - 1
 
 
-def _measures(basis: Basis) -> list[str]:
+def _halves(column: str) -> tuple[str, str]:
+    """The sums of the high and of the low 32 bits of `column`: exact for up to 2^31 rows."""
+    parts = (f"{column} >> {_LOW_BITS}", f"{column} & {_LOW_MASK}")
+    high, low = (f"CAST(COALESCE(SUM({p}), 0) AS BIGINT)" for p in parts)
+    return high, low
+
+
+def _total(column: str, alias: str, exact: bool) -> list[str]:
+    """Each stored value fits int64, a sum of them need not: both databases then fail the report,
+    which is run again `exact`, as two halves (M-22). One absurd call must not end every report."""
+    if not exact:  # CAST: Postgres sums BIGINT to NUMERIC, which would arrive as Decimal.
+        return [f"CAST(COALESCE(SUM({column}), 0) AS BIGINT) AS {alias}"]
+    high, low = _halves(column)
+    return [f"{high} AS {alias}_high", f"{low} AS {alias}"]
+
+
+def _descending(column: str, exact: bool) -> str:
+    """ORDER BY the sum, largest first: the carry of the low half belongs to the high one."""
+    if not exact:
+        return "cost_nano DESC"
+    high, low = _halves(column)
+    return f"({high} + ({low} >> {_LOW_BITS})) DESC, ({low} & {_LOW_MASK}) DESC"
+
+
+def _measures(basis: Basis, exact: bool) -> list[str]:
     cols = ["COUNT(*) AS calls"]
-    cols += [_total(f"c.{name}", name) for name in _SUMS]
-    cols.append(_total(f"c.{_BASIS_COLUMN[basis]}", "cost_nano"))
+    for name in _SUMS:
+        cols += _total(f"c.{name}", name, exact)
+    cols += _total(f"c.{_BASIS_COLUMN[basis]}", "cost_nano", exact)
     # COUNT of a CASE with no ELSE counts only the matching rows, cheaper than summing 1/0.
     cols += [
         f"COUNT(CASE WHEN c.outcome = '{o.value}' THEN 1 END) AS o_{o.value}" for o in _OUTCOMES
@@ -221,7 +246,7 @@ def _measures(basis: Basis) -> list[str]:
     return cols
 
 
-def build(query: UsageQuery, scope_path: str | None, *, grouped: bool) -> Stmt:
+def build(query: UsageQuery, scope_path: str | None, *, grouped: bool, exact: bool = False) -> Stmt:
     """The aggregate statement. `grouped=False` is the total: same filters, no dimensions."""
     dims = [DIMENSIONS[d] for d in query.group_by] if grouped else []
     needed: set[str] = {j for d in dims for j in d.joins}
@@ -243,7 +268,7 @@ def build(query: UsageQuery, scope_path: str | None, *, grouped: bool) -> Stmt:
             where.append(clause)
             params[f"f_{name}"] = str(value)
             needed.update(joins)
-    select = [f"{d.expr} AS d{n}" for n, d in enumerate(dims)] + _measures(query.basis)
+    select = [f"{d.expr} AS d{n}" for n, d in enumerate(dims)] + _measures(query.basis, exact)
     joins_sql = " ".join(sql for name, sql in _JOINS.items() if name in needed)
     text = f"SELECT {', '.join(select)} FROM calls c {joins_sql}"
     if where:
@@ -251,7 +276,8 @@ def build(query: UsageQuery, scope_path: str | None, *, grouped: bool) -> Stmt:
     if grouped and dims:
         ordinals = ", ".join(str(n + 1) for n in range(len(dims)))
         order = ", ".join(f"d{n}" for n in range(len(dims)))
-        text += f" GROUP BY {ordinals} ORDER BY cost_nano DESC, {order} LIMIT :limit OFFSET :offset"
+        cost = _descending(f"c.{_BASIS_COLUMN[query.basis]}", exact)
+        text += f" GROUP BY {ordinals} ORDER BY {cost}, {order} LIMIT :limit OFFSET :offset"
         params["limit"] = query.limit + 1  # one extra row tells whether there is more
         params["offset"] = query.offset
     return q(text, **params)
@@ -270,6 +296,10 @@ def decode_row(row: dict[str, Value], group_by: tuple[str, ...]) -> UsageRow:
             raise TypeError(f"{key} is not an integer: {value!r}")
         return value
 
+    def total(key: str) -> int:
+        high = f"{key}_high"
+        return ((n(high) << _LOW_BITS) if high in row else 0) + n(key)
+
     group = {
         dim: _day(row[f"d{k}"]) if dim == "day" else str(row[f"d{k}"])
         for k, dim in enumerate(group_by)
@@ -278,13 +308,13 @@ def decode_row(row: dict[str, Value], group_by: tuple[str, ...]) -> UsageRow:
     return UsageRow(
         group=group,
         calls=n("calls"),
-        tokens_in=n("tokens_in"),
-        tokens_out=n("tokens_out"),
-        tokens_cached=n("tokens_cached"),
-        tokens_cache_write=n("tokens_cache_write"),
-        tokens_reasoning=n("tokens_reasoning"),
-        audio_ms=n("audio_ms"),
-        characters=n("characters"),
-        cost_nano=n("cost_nano"),
+        tokens_in=total("tokens_in"),
+        tokens_out=total("tokens_out"),
+        tokens_cached=total("tokens_cached"),
+        tokens_cache_write=total("tokens_cache_write"),
+        tokens_reasoning=total("tokens_reasoning"),
+        audio_ms=total("audio_ms"),
+        characters=total("characters"),
+        cost_nano=total("cost_nano"),
         outcomes=outcomes,
     )

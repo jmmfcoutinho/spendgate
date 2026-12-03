@@ -37,7 +37,9 @@ def rfc3339_ms(value: object) -> int:
 
 Time = Annotated[int, BeforeValidator(rfc3339_ms)]
 Reason = Annotated[str, Field(strict=True, min_length=1, max_length=MAX_REASON)]
+# A key's limits are bounded by the ledger, which also takes back one stored before (M-21).
 PosInt = Annotated[int, Field(strict=True, ge=1)]
+Nano = Annotated[int, Field(strict=True, ge=0)]
 # `[]` would read as "no models" but is stored as "every model" (SR-09): refuse it. Absent or null
 # means every model; to deny a key everything, revoke it.
 ModelList = Annotated[list[str], Field(min_length=1)]
@@ -66,11 +68,11 @@ class KeyLimitsIn(_In):
     tpm: PosInt | None = None
     max_concurrent: PosInt | None = None
     max_output_tokens: PosInt | None = None
-    per_call_ceiling_nano: Annotated[int, Field(strict=True, ge=0)] | None = None
+    per_call_ceiling_nano: Nano | None = None
 
 
 class SessionDefaultsIn(_In):
-    budget_nano: Annotated[int, Field(strict=True, ge=0)] | None = None
+    budget_nano: Nano | None = None
     max_steps: PosInt | None = None
     max_seconds: PosInt | None = None
     idle_seconds: PosInt | None = None

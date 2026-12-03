@@ -1,6 +1,6 @@
 # ADR-0021: Short jittered throttle cooldown and a bounded wait for a cooling deployment
 
-**Status:** Accepted
+**Status:** Accepted; amended by [ADR-0043](0043-a-half-open-probe-always-ends.md) (what a half-open deployment lets through)
 **Date:** 2026-11-24
 
 ## Context

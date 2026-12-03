@@ -324,6 +324,21 @@ def draft_entry(m: Mapped, source: Source, today: date) -> dict[str, Any]:
     return entry
 
 
+def _cheap_cache_write(entry: Mapping[str, Any]) -> bool:
+    """An Anthropic write price below twice the input price: it cannot be the 1-hour one.
+
+    LiteLLM lists only the 5-minute price (1.25x) for some models, but a caller picks the lifetime.
+    A price that is missing is for the entry's own rules to refuse (M-27).
+    """
+    meters = entry.get("meters") or {}
+    write, plain = meters.get("cache_write_per_mtok"), meters.get("input_per_mtok")
+    if not str(entry.get("id")).startswith("anthropic/") or write is None or plain is None:
+        return False
+    price = Decimal(plain)
+    doubled = Context(prec=len(price.as_tuple().digits) + 1).add(price, price)  # exact
+    return Decimal(write) < doubled
+
+
 def entry_problem(entry: Mapping[str, Any]) -> str | None:
     """Why `entry` must not be drafted, or None. Never names a value.
 
@@ -337,6 +352,8 @@ def entry_problem(entry: Mapping[str, Any]) -> str | None:
     for meter, price in (entry.get("meters") or {}).items():
         if Decimal(price) == 0:
             return f"zero price for {meter}"
+    if _cheap_cache_write(entry):
+        return "cache_write_per_mtok below twice input_per_mtok (cannot be the 1-hour price)"
     lc = entry.get("long_context") or {}
     for name in ("input_multiplier", "output_multiplier"):
         if name in lc and Decimal(lc[name]) < 1:

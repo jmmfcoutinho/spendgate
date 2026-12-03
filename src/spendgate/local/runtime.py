@@ -20,11 +20,14 @@ from spendgate.client.session import SESSION_HEADER, SessionContext, activate_se
 from spendgate.config import Settings
 from spendgate.core.money import Money
 from spendgate.ledger.ids import new_id
+from spendgate.ledger.port import SweepResult, SweepStopped
 from spendgate.ledger.sqlite import SqliteLedger
 from spendgate.local.principal import LocalPrincipal
 from spendgate.local.setup import prepare_directory, prepare_scope
 from spendgate.pipeline.adapters import build_providers
+from spendgate.pipeline.alerts import log_sweep
 from spendgate.pipeline.assembly import system_ms
+from spendgate.pipeline.departure import ReportingSender
 from spendgate.pipeline.faults import InternalEvent
 from spendgate.pipeline.model import ENDPOINTS, Clock, NoopObserver, Reply
 from spendgate.pipeline.pipeline import Pipeline
@@ -34,6 +37,7 @@ PEPPER_VAR = "SPENDGATE_LOCAL_PEPPER"  # config files must name a pepper; librar
 _PLACEHOLDER_KEY = "Bearer spendgate-local"  # not a secret: the principal needs no credential
 _CREDENTIALS = frozenset({"authorization", "x-api-key"})
 _MODELS = "/v1/models"
+_LOGGED_ROWS = 10  # of the rows a sweep could not process; the next pass names them again
 _log = logging.getLogger("spendgate.local")
 
 
@@ -97,7 +101,10 @@ class Runtime:
         self.settings = settings
         self._path, self._cap, self._now = path, cap, now_ms
         prepare_directory(path)
-        self._ledger = SqliteLedger.open(path, currency=settings.ledger_currency)
+        wait = float(settings.config.ledger.pool_timeout_seconds)
+        self._ledger = SqliteLedger.open(
+            path, currency=settings.ledger_currency, report_wait_s=wait
+        )
         self._owns_client = client is None
         timeout = upstream_timeout(settings.config.routing.connect_timeout_seconds)
         self._client = client or httpx.AsyncClient(timeout=timeout)
@@ -123,7 +130,8 @@ class Runtime:
             ledger=self._ledger,
             keys=principal,
             providers=build_providers(settings),
-            sender=self._client,
+            # Only our own client's transports are known to report when a request leaves.
+            sender=ReportingSender(self._client) if self._owns_client else self._client,
             now_ms=self._now,
             instance=instance,
             observer=LocalObserver(),
@@ -134,12 +142,14 @@ class Runtime:
             _log.log(level, "%s", line)
         if (unverified := settings.unverified_summary()) is not None:
             _log.warning("%s", unverified)
-        for line in settings.unlisted_regions():
+        if (outdated := settings.outdated_overrides_summary(self._now())) is not None:
+            _log.warning("%s", outdated)
+        for line in (*settings.unlisted_regions(), *settings.override_warnings):
             _log.warning("%s", line)
         if (entra := settings.entra_summary(os.environ, ledger=False)) is not None:
             _log.warning("%s", entra)
         with contextlib.suppress(Exception):  # stale holds of a crashed script, charged in full
-            await self._ledger.sweep_expired(self._now())
+            await self._sweep()
         self._beat = asyncio.ensure_future(self._maintain(pipeline))
         return pipeline
 
@@ -155,7 +165,19 @@ class Runtime:
         await pipeline.heartbeat(sleep, also=[("sweep", self._sweep)])
 
     async def _sweep(self) -> None:
-        await self._ledger.sweep_expired(self._now())
+        try:
+            done = await self._ledger.sweep_expired(self._now())
+        except SweepStopped as stopped:  # what it committed is never due again: report it now
+            self._report(stopped.done)
+            raise stopped.error from None
+        self._report(done)
+
+    def _report(self, done: SweepResult) -> None:
+        log_sweep(done, self.settings.ledger_currency)
+        for row in done.failed[:_LOGGED_ROWS]:
+            _log.error("sweep could not process id=%s error_class=%s", row.id, row.error)
+        if done.failed:  # they stay held, so still counted against the cap, and are tried again
+            _log.error("sweep could not process rows=%s", len(done.failed))
 
     async def handle(self, call: Call) -> Reply:
         pipeline = await self.start()

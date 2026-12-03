@@ -1,7 +1,7 @@
 # Operations
 
 Day-two tasks for a running proxy: backups, upgrades and rollbacks, keys, the kill switch, usage,
-retention, Postgres connections, the sweeper, draining on restart, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
+retention, Postgres connections, the sweeper, draining on restart, ElevenLabs voices, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
 the [configuration reference](configuration.md).
 
 Commands talk to the admin API, so they need an admin key in `SPENDGATE_ADMIN_KEY`. The API's
@@ -70,7 +70,11 @@ are compatible.
 
 **Upgrade (Postgres, any number of instances):**
 
-1. Read the release's changelog entry for migrations.
+1. Read the release's changelog entry for migrations. If the gateway's database role does not own the
+   tables, check its grants: every hold needs `UPDATE`, `DELETE` or `TRUNCATE` on `kill_switches` (any one)
+   and `UPDATE` on `keys`, or it is refused `ledger_unavailable`. `GRANT UPDATE ON kill_switches, keys TO
+   spendgate` is enough; a role that can lift a switch and change a key has both. Retention also needs
+   `UPDATE` on `scopes`, which any hold with a session needs.
 2. Back up: `pg_dump --format=custom` (see [Backups](#backups)).
 3. Run the new release's `spendgate migrate --config spendgate.yaml` once, as a one-off job (in
    Compose: `docker compose --profile postgres run --rm spendgate migrate`). Migrators on several
@@ -80,7 +84,10 @@ are compatible.
    then check the result.
 4. If every new migration is compatible, the old instances keep working: replace them one at a
    time (see [Draining on restart](#draining-on-restart)). If one is not (a contract step), stop the
-   old instances before step 3 and start the new release after it.
+   old instances before step 3 and start the new release after it. While old instances run, stop
+   sessions (kill switch or `disable_scope`) through a new instance: an old one takes no lock on the
+   session's row, so a stop it makes can land on a row an idle restart has just replaced. If one did,
+   the session's name carries `#`: stop the running row by its path, or stop the key or the scope.
 
 **Upgrade (SQLite):** stop the proxy, take an online backup, install the new release, run
 `spendgate migrate` (or let `serve` do it: `auto_migrate` is on for SQLite), start.
@@ -113,6 +120,9 @@ rollback-safe ships at most one migration, and marks it compatible.
   Keys can also be declared under `bootstrap.keys`; `spendgate migrate --bootstrap` creates them
   (handing each secret over once, see below) and never changes them afterwards. `serve` creates
   the bootstrap scopes and budgets but never keys, so no secret reaches the server's log.
+- **Admin keys (`sga-`)** are another kind: the `keys` commands below and the admin API do not list,
+  change or stop them. Bootstrap creates them and the `admin-keys` commands manage them, on the host
+  (see [a leaked admin key](#a-leaked-admin-key)).
 - **Where a printed secret goes:** `keys create`, `keys rotate` and `migrate --bootstrap` print it
   to the terminal. Run them interactively; in containers, as a one-off
   `docker compose run --rm spendgate …` (with `--rm` the container and its log are deleted when it
@@ -134,7 +144,9 @@ rollback-safe ships at most one migration, and marks it compatible.
 
   Put PATH on a volume only the operator can read (in a container it must be mounted to outlive
   the run), move the secrets into your secret store, then delete the file. If the file exists, the
-  command refuses (exit 2) before creating anything. Without a terminal and without the flag, a run
+  command refuses (exit 2) before creating anything. A bootstrap section that cannot be applied in
+  full exits 3 before any row is written, and `check-config` says so too. Ctrl-C and SIGTERM wait for
+  the key being made, then exit 5: run it again for the rest. Without a terminal and without the flag, a run
   that would create a key exits 2 before writing any bootstrap row and names the keys; a run that
   creates no key (only scopes and budgets, or every key already there) needs neither, so a Job can
   run `migrate --bootstrap` on every deploy and needs the file only the first time.
@@ -143,18 +155,28 @@ rollback-safe ships at most one migration, and marks it compatible.
 - **Rotate** with no downtime: `spendgate keys rotate KEY_ID --grace-seconds 3600`. It issues a
   replacement with the same settings; the old key keeps working for the grace period (default one
   hour, at most seven days), so you can roll the new one out first. A key kill switch on the old
-  key also stops the replacement (see [kill switch](#kill-switch)).
+  key also stops the replacement (see [kill switch](#kill-switch)). Rotating a key that already
+  has a live replacement (again during its grace period, or several times at once) issues one more
+  replacement each time, which copies the old key's expiry, the end of its grace period: until then
+  several keys work, so revoke the replacements you do not use.
 - **Expiry** is set, moved or cleared with `PATCH /admin/v1/keys/{key_id}` (`expires_at`, `null`
   clears it). On a key that a rotation replaced, or one that has already expired, the expiry can
   only be moved earlier: clearing or extending it is refused (`conflict`, 409), so a rotation done
   because a secret leaked cannot be undone by mistake. Issue a new key, or rotate the current one,
   instead.
 - **Session limits and admin scopes.** An admin key with `keys:write` may create and change keys,
-  but setting or raising a key's session budget (`session_defaults.budget_nano`), or raising
-  `max_new_sessions_per_hour` or setting it to `null`, also needs `budgets:write`; lowering them
-  does not. A session budget never replaces a real budget: put a budget on the key's scope or an
+  but setting, raising or clearing a key's session budget (`session_defaults.budget_nano`), raising
+  `max_new_sessions_per_hour` or setting it to `null`, or dropping `session_required`, also needs
+  `budgets:write`; narrowing them does not. `session_defaults` is replaced as a whole, so repeat what
+  is stored. A session budget never replaces a real budget: put a budget on the key's scope or an
   ancestor, or every call on the key is refused `no_budget`
   ([ADR-0030](adr/0030-session-budgets-only-narrow.md)).
+- **Keys on a session scope** cannot spend: `forbidden`, `details.reason` `key_on_session`. Up to
+  0.6.1 they could be created, and nesting sessions below them hid the org's budgets and kill
+  switches. Find them with `spendgate keys list --on-session --include-revoked` (or
+  `GET /admin/v1/keys?on_session=true`, page by page), create a key on the scope the session is under, and revoke
+  the old one. One you did not create is a sign of abuse: look for its `key.create` row in the audit
+  log ([ADR-0041](adr/0041-the-whole-scope-chain.md)).
 - **Revoke** now: `spendgate keys revoke KEY_ID`. List with `spendgate keys list`; secrets are
   never shown.
 - **Provider keys** live in the proxy's environment or secret files (`env:` and `file:` references).
@@ -163,10 +185,66 @@ rollback-safe ships at most one migration, and marks it compatible.
   needs a restart.
 - **The pepper** protects stored key hashes. Do not rotate it casually: it invalidates every key.
 
+### A leaked admin key
+
+Admin keys are managed only on the gateway's host, by whoever can read its config and open its
+ledger: every command needs `--local`, and no admin key can stop, replace or extend another one
+([ADR-0040](adr/0040-admin-key-lifecycle.md)). In Compose, run them through
+`docker compose exec spendgate`.
+
+```bash
+spendgate admin-keys list --local                    # id, name, prefix, scopes, expiry, status
+spendgate admin-keys revoke KEY --local              # stop it now, for good
+spendgate admin-keys rotate KEY --local              # replace it; the old one stops now too
+spendgate admin-keys rotate KEY --local --grace-seconds 3600 --secrets-file /run/ops-key.jsonl
+spendgate admin-keys expire KEY --local --at 7d      # or an RFC 3339 time
+```
+
+`KEY` is the key's id or its prefix, the middle part of `sga-PREFIX-...`: never paste the whole
+secret. Once `revoke` has answered, nothing more is written with the key, also by a request opened or
+queued before. Its requests are refused by every gateway process within 5 seconds (the key cache
+TTL); until then one that has the key cached still answers its reads. `revoke` tries again by itself while the
+ledger cannot take the revoke; if it cannot open the ledger or find the key it stops at once. Whenever it
+exits 5, or you interrupt it, the key is not known to be revoked: run it again until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first. `rotate` keeps the name, scopes and expiry; unlike `keys rotate` it
+leaves no grace period unless you ask for one. The new secret is printed only to a terminal (stderr),
+else written to `--secrets-file`, a new 0600 file; with neither it refuses before changing anything.
+An expiry is judged by each gateway's clock, so use `revoke` to stop a key now. On a key that expired
+or was replaced, the expiry can only be moved earlier.
+
+When one has leaked:
+
+1. `revoke` it (or `rotate` it, if a person or job needs a replacement at once). A kill switch does
+   not stop an admin key: one that names it is refused, and a global or scope switch stops provider
+   calls only. Removing its entry from `bootstrap.keys` does nothing either.
+2. Read what it did: `GET /admin/v1/audit?actor=KEY_ID` lists each write with before and after, dated
+   when it happened. Read it after `revoke` has answered: no later row can appear.
+3. Undo it. What the key made outlives it: revoke the virtual keys it created or rotated
+   (`key.create`, `key.rotate`), check budgets, caps, grants and acknowledged overruns, and engage
+   again any kill switch it lifted (`kill.lift`). While you look, `spendgate kill on --local --reason
+   ...` stops all provider calls; `kill off --local` lifts it without an admin key.
+
+Bootstrap never recreates or revives a stopped admin key, even if its entry stays in the config. If
+none is left, `--local` commands still work; to issue one, add an entry with a new name to
+`bootstrap.keys` and run `spendgate migrate --bootstrap`.
+
 ## Kill switch
 
-Stops traffic without a deploy. A kill switch refuses calls with `kill_switch` (503) before any
-provider contact, and ends running streams within one heartbeat.
+Stops traffic without a deploy. A kill switch refuses new calls with `kill_switch` (503) before any
+provider contact. Once the command says "engaged", no call is admitted that has not seen it. The calls in
+flight are checked at each instance's heartbeat (`ledger.heartbeat_seconds`, 20 s by default): usually
+the next one, the one after it for a call that was just being admitted, so within two heartbeats plus
+what a slow ledger adds to them.
+
+| The call | What happens | Charge |
+|---|---|---|
+| is not sent yet (a token refresh, a cooling deployment, between attempts, queued for a connection, connecting) | ends, nothing is sent | 0 |
+| is buffered and was sent | finishes; no further attempt | its usage |
+| is a stream that was sent and waits for its first byte | its connection is closed, it ends | full hold, or 0 if a 429 (or 529) had begun to arrive |
+| is an open stream | its connection is closed, it ends | final usage if seen, else full hold |
+
+The provider may go on with work it has begun, and bills it; a switch cannot undo that. In library mode
+with a `client` of your own, a call counts as sent from the start of its attempt (nobody says when a
+request leaves there). A call whose hold the sweeper had already charged costs that hold, sent or not.
 
 ```bash
 spendgate kill on --reason "runaway job"                    # everything
@@ -176,8 +254,40 @@ spendgate status                                            # lists switches and
 spendgate kill off SWITCH_ID
 ```
 
-A provider-level switch refuses only when every candidate deployment of the model is killed, so
-other deployments keep serving.
+A provider switch stops every deployment of that provider's models: all deployments of one alias are
+of one provider.
+
+A switch that could stop nothing is refused with an error instead of "engaged": an unknown scope or
+key, an admin key, a provider spendgate has no adapter for, a model that is not in the catalog. (A
+provider or model that is known but that no deployment of yours uses is accepted, and stops nothing
+until one does.) So is a session that was restarted after going idle: name the running one by its path
+(`org:acme/user:u1/session:KEY_ID:NAME`). A session restarts only once its calls are over (ADR-0050). A
+switch on a session stops that session only. Its caller can open another one, so to stop the caller, kill the key
+or the scope.
+
+If the command fails with `ledger_unavailable`, look at `spendgate status` and repeat it if it is not
+there: normally nothing was engaged, but a connection that broke during the commit leaves that open. On
+Postgres the command waits for the holds that are being committed, a round trip of their gateways to
+the database, and new holds wait behind it. A gateway that hangs in that moment makes the command fail
+after `lock_timeout` (2 s by default), and admission is paused for that long; the database ends the
+hung transaction after `idle_in_transaction_session_timeout` (10 s by default), so try again.
+
+Never write to `kill_switches` by hand in a transaction you leave open: until it ends, every hold on every
+instance waits `lock_timeout` and is refused, and lease renewals queue behind them. Use the CLI, or one
+statement in autocommit. psql has no idle timeout unless you set one.
+
+A switch written by hand on a session row takes no lock on that row, so a call that restarts the idle
+session at that moment can leave the switch on the old row, where it stops nothing (ADR-0045). Check it:
+if the session's name (`GET /admin/v1/scopes/{scope_id}`) now carries `#`, stop the running row by
+its path, or stop the key or the scope above it.
+
+Python code that holds the ledger can also `disable_scope`. It binds the same calls as a switch on that
+scope, at once whatever time it is given; new calls are refused `forbidden` (`scope_disabled`).
+There is no command that enables a scope again.
+
+Switches stop calls to providers. They never stop the admin API, which is what lifts them, so no
+switch stops an admin key: `--key` with an admin key's id is refused, and
+[`admin-keys revoke`](#a-leaked-admin-key) is the command that works.
 
 A key switch also stops every key that replaces that key by rotation, so rotating a killed key
 does not lift it; lifting the one switch lifts it for the whole chain. It stops credentials, not a
@@ -210,6 +320,31 @@ So route the model first, or declare the budget in `bootstrap.budgets` next to t
 check uses the routes of the instance that serves the admin call, which during a rolling deploy
 may not have the new route yet.
 
+### Largest amounts, full budgets and repairs
+
+The ledger stores at most 9223372036.854775807 units of its currency in one column
+([ADR-0039](adr/0039-amounts-fit-int64.md)). A cap, grant, limit, rate or price above that is
+refused, and so is a cap or grant that would take the effective cap above it at any moment.
+
+**A full budget.** When a provider reports usage that does not fit on top of what a period has
+spent, the period shows `spent` at that largest amount, the call is flagged
+(`review_required_at`; its `charged_nano` is the exact charge), and nothing more is admitted in
+that period, also after `ack-overrun` and whatever the cap. Find out what the provider reported
+first. A `day` or `month` budget opens again with its next period (after `ack-overrun`, if it is
+strict). For a lifetime budget (`none`), delete it and create a new one; in library mode, use
+another `ledger_path`.
+
+**A budget damaged by 0.6.1 or earlier** (SQLite only: calls refused `ledger_unavailable`, `GET
+/budgets` and `/status` failing, sweeps failing on `held_nano >= 0`). Upgrade and it is readable.
+A damaged `held` is put right by the next call that ends or expires on that budget, or at once by
+a `PATCH` of the budget (not a grant or `ack-overrun`): set its cap to what it is
+(for example `spendgate budgets set org:acme --cap "200 EUR" --period month`, with the budget's own
+period and `--model-filter`, or it makes another budget), or `PATCH` it with a `note`. The audit log
+then has a `budget.repair` row with the numbers before and after. Do this once after the
+upgrade for a budget that ever had more than 9.2 billion units in flight, whose `held` may be
+wrong without looking so. A damaged `spent` is a full budget, as above: the true sum passed the
+largest amount.
+
 ## Usage queries
 
 ```bash
@@ -231,7 +366,9 @@ carries its request id in `X-Spendgate-Request-Id`). Both need an admin key with
 
 Call records older than `ledger.retention_days` (default 90) are deleted by a job that `serve`
 runs once a day, starting at its first pass. Whole UTC days are kept or deleted together, finished
-reservations and sessions go with them, and pending holds never do. On Postgres each batch
+reservations and closed sessions go with them, and pending holds never do. A session no call ever
+closed goes too once its own limits had ended it by then (`idle_seconds`, `max_seconds` or
+`max_steps`); give keys one of the first two, or their unclosed sessions stay. On Postgres each batch
 statement may run for 60 s (see [Postgres connections](#postgres-connections)). Consequences:
 
 - Usage reports cover the retention window only; a `since` before it is refused rather than
@@ -244,7 +381,9 @@ statement may run for 60 s (see [Postgres connections](#postgres-connections)). 
 
 A call waits for its hold (the one transaction that checks and reserves its budgets) for at most
 10 seconds; after that it is refused with `ledger_unavailable` (503, `Retry-After: 5`) and nothing
-is sent upstream. If that transaction commits later anyway, the hold is released at 0. SQLite
+is sent upstream. If that transaction commits later anyway, the hold is released at 0. The reads
+behind a budget header are given up on after the same time (on Postgres the cancellation can take
+up to about 10 s more); the answer then goes without the header. SQLite
 waits up to 30 seconds for the file lock (`busy_timeout`); the 10-second bound applies to it too.
 
 On Postgres, every pooled connection also gets these bounds, so a locked budget row or a stuck
@@ -264,7 +403,10 @@ its owner, or a sweeper is expiring a lease that is already overdue (that stream
 `lease_lost`); if the sweep rolls back, the hold stays pending and a later sweep expires it.
 Callers waiting for a pooled connection queue for up to `ledger.pool_timeout_seconds` (default
 10 s); none is refused just for queueing, so a burst of new calls cannot block settlements or
-renewals of calls already running.
+renewals of calls already running. Reports (usage, calls, audit, scopes, keys and status) have at most
+half of the connections at once and wait for a place as long (then `ledger_unavailable`). On SQLite
+they have a read-only connection of their own and run one at a time; the next waits as long for its
+turn, then gets `ledger_unavailable`.
 
 **Round trips.** A budget row stays locked while the gateway waits on the network, so the
 ledger keeps round trips few: a call costs five, three for its hold and two for its settlement or
@@ -319,7 +461,10 @@ percent-encode it as `%40` (the message says so when it sees one).
 most `ledger.pool_max` (default 10); a call that finds none free waits
 `ledger.pool_timeout_seconds` (default 10) and is then refused with `ledger_unavailable`. Size the
 server's `max_connections` for `pool_max` times the number of instances, plus room for
-migrations, `psql` and backups. SQLite ignores these keys.
+migrations, `psql` and backups. SQLite reads only `pool_timeout_seconds`, how long an admin report
+waits for the one before it. Admin reports (usage, calls, audit,
+scopes, keys, `/status`) have at most half of the pool, at least one connection: with `pool_max: 1`
+a running report holds up the calls, so keep it at 2 or more where the admin API is used (ADR-0046).
 
 ## Cloud identity
 
@@ -499,9 +644,20 @@ every `ledger.sweep_seconds` (default 30). An expired hold is charged **in full*
 that may have reached the provider is paid for. After a crash, a budget therefore shows held money
 for up to `ledger.lease_seconds` (default 60) plus one sweep interval, then it settles. Nothing to schedule: every instance sweeps, any of them may settle an expired hold, and a hold
 still being renewed by a live instance is left alone. A failing pass is logged as `sweep_failed` and retried on the next tick, never fatal.
+A hold that cannot be charged does not stop the others: the rest of the pass goes on, then
+`sweep_failed` is logged with reason `StuckRows`, after one `sweep_row_failed` line for each of the
+first ten (`request_id`, or `budget_id` for a budget whose expired grants could not be recorded, and
+`error_class`). The hold keeps counting against its budgets. A budget the sweeper blocks is logged
+as any other ([budget warnings](#metrics-and-logs)), also when the ledger stops answering later in
+the pass; only a pass cut off by a shutdown or a crash, or a commit whose answer was lost, may leave
+it unlogged (the budget shows `review_required_at` either way).
 
 Each instance also runs one heartbeat every `ledger.heartbeat_seconds`: it renews the leases of
-the calls it owns and stops open streams a kill switch or session limit now forbids. Library mode
+the calls it owns, streams still waiting for their provider's response head included, and stops
+the calls that a kill switch, a disabled scope or a session limit now forbids (see
+[Kill switch](#kill-switch) for which). A slow head (a long prompt, a reasoning
+model, a loaded provider) therefore neither cuts the stream nor charges its full hold, up to
+`server.max_request_seconds`, as long as the beats reach the ledger. Library mode
 runs the same heartbeat and sweeps at each beat. A step that fails is logged on the
 `spendgate.pipeline` logger with the step name and the error type, and runs again at the next
 beat; the heartbeat only stops when the process stops it. These lines are plain text, not JSON
@@ -510,20 +666,25 @@ handler (or whatever logging your application sets up in library mode). Alert on
 `heartbeat step failed`, or on `spendgate_heartbeat_failures_total` (see
 [Metrics and logs](#metrics-and-logs)).
 
-The stream watch needs, for each stream, the key's scope chain and its session's clock. They are
-read when the stream opens, after its hold and before the provider is called. A stream is never
-run unwatched: if that read fails it is tried once more at once (both tries within the hold's 10 s
+If `watch_streams` is the step that fails, the switches could not be read: nobody knows whether the
+calls in flight may go on. A call is ended, with `error_code` `switches_unreadable`, once its last good
+check is a lease old and at least two beats in a row have failed: with the defaults at the third failed
+beat, with a heartbeat above half a lease at the second. A read that works starts it again. New calls
+are not affected: each hold reads the switches itself, or is refused.
+
+The stream watch checks each call on the scope chain its hold was admitted on. A stream with a session
+also needs the session's clock, which is read after its hold and before the provider is called. A
+stream is never run unwatched: if that read fails it is tried once more at once (both tries within the hold's 10 s
 bound), and if it fails again the call is refused `ledger_unavailable` (503, `Retry-After: 5`)
 before any provider contact and its hold is released at 0. Each failed read writes a
 `spendgate.internal` line with `where: pipeline.watch`; the refused call is counted in
 `spendgate_requests_total` as `internal_error` (its hold existed, so it is a settled call, not a
 `spendgate_ledger_unavailable_total` refusal).
 
-Scope chains (a key's scope and its ancestors, used for the budget headers, the settled call's
-`scope_path` and the stream watch) are cached for 30 seconds. A scope moved to a new parent shows
-in the headers and settled calls after that time, and in streams opened after it; a stream already
-open keeps the chain it started with until it ends. Holds never use this cache: they read the
-chain in their own transaction.
+Scope chains (a key's scope and its ancestors, used for the budget headers and the settled call's
+`scope_path`) are cached for 30 seconds. A scope moved to a new parent shows there after that time.
+Holds never use this cache: they read the chain in their own transaction, and what the heartbeat
+checks a call against is the chain its hold read, until it ends.
 
 ## Draining on restart
 
@@ -537,11 +698,21 @@ stream already under way, a connection closed mid-stream. uvicorn logs one `Canc
 task(s)` line and one `Exception in ASGI application` error per stopped call; these are expected
 during a drain, not bugs. Then it shuts down. A separate admin listener (`server.admin`) gets the
 signal at the same moment and drains in parallel with the same deadline, so the stop takes one
-deadline, not two. Once
-shutdown has started, a `SIGINT` forces an exit and a second `SIGTERM` does nothing (uvicorn 0.54).
-A forced exit, or a kill before the deadline has passed, skips that settle: those holds expire after
-`ledger.lease_seconds` and the next sweep (any instance, or this one after restart) charges them
-**in full**. Size the stop so the deadline, not the kill, ends the drain:
+deadline, not two. Last, each close the ledger had not taken is tried once more. That round ends
+after 10 s, whatever the ledger does: on Postgres a silent try is then cancelled, up to about 10 s
+later; on SQLite a try cannot be cancelled and goes on in its thread.
+
+What comes after is the same for both signals. uvicorn (0.54) raises the signal again once that
+shutdown is over; `serve` ignores that second `SIGTERM`, so after a `SIGTERM`, as after a `SIGINT`,
+the ledger is closed and the exit code is 0, also when `serve` is not PID 1. On SQLite that close
+waits for a try still running, up to the busy timeout (30 s). A second `SIGTERM` does nothing; one
+that comes before `serve` starts serving ends the process at once (exit code 143). A `SIGINT` after
+the `SIGTERM` forces an exit only while uvicorn still waits for calls in flight: the settles of
+stopped calls and the last round are skipped, then the ledger is closed and the exit code is 0.
+Once the calls have ended or been stopped at the deadline,
+the shutdown runs to its end whatever signal comes. A hold that a forced exit or a kill leaves
+pending expires after `ledger.lease_seconds`, and the next sweep (any instance, or this one after
+restart) charges it **in full**. Size the stop so the deadline, not the kill, ends the drain:
 
 - **Stop sending new calls first.** The listener closes as soon as `SIGTERM` arrives, so new
   connections are refused until the load balancer drops the instance, and `/readyz` does not turn
@@ -550,11 +721,13 @@ A forced exit, or a kill before the deadline has passed, skips that settle: thos
   (Kubernetes 1.30 and later) or `exec: {command: ["sleep", "10"]}`.
 - **Grace period above the drain deadline.** Set `terminationGracePeriodSeconds` (Compose:
   `stop_grace_period`, default 10 s) to at least the `preStop` wait plus
-  `server.graceful_shutdown_seconds` plus about 15 s for the settles and the shutdown. In
-  Kubernetes the `preStop` wait counts against the grace period. With the defaults that is 55 s
-  for a 10 s `preStop`: the Kubernetes default of 30 s is too short, so raise it or lower the
-  deadline. The bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s` (no
-  `preStop` in Compose).
+  `server.graceful_shutdown_seconds` plus about 15 s for the settles and the shutdown, and 20 s more
+  for the last round to end by itself when Postgres is silent. In Kubernetes the `preStop` wait counts
+  against the grace period. With the defaults that is 75 s for a 10 s `preStop` (55 s without the
+  last round): the Kubernetes default of 30 s is too short, so raise it or lower the deadline. The
+  bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s` (no `preStop` in Compose),
+  which leaves 20 s after the drain: enough when the ledger answers or refuses. A last round that is
+  cut off loses only those retries: their holds are swept.
 - **Drain deadline against the longest call.** One call or stream runs at most
   `server.max_request_seconds` (default 900). A drain deadline below it is a choice to stop the
   longest calls on every restart and charge them as cancelled; to let every call finish, set
@@ -568,6 +741,56 @@ connection stays open. Keep it above the load balancer's idle timeout (60 s on m
 closes first, the balancer can send a request on a connection that is being closed and answer it
 with a 502. Raise it when your balancer keeps idle connections longer.
 
+## ElevenLabs voices
+
+An ElevenLabs call is accepted only for a voice listed in `elevenlabs.voices`, with its credit
+multiplier: what the voice costs per character on your plan against the standard rate
+([ADR-0054](adr/0054-elevenlabs-voices-and-their-rates.md)). The hold and the charge are the input's
+characters times the multiplier, rounded up, at the catalog price. A voice that is not listed is
+refused `invalid_request` (`param` `voice`) before anything is held or sent; with no list every
+ElevenLabs call is refused, and `check-config`, `serve` and library mode warn at start once per
+ElevenLabs route. Every ElevenLabs deployment shares the list: with several ElevenLabs accounts on
+different plans, list the highest multiplier any of them pays. The list is read at start: after a
+change, restart the gateway (SIGHUP re-reads only `file:` secrets).
+
+```yaml
+elevenlabs:
+  voices:
+    sTaNdArDvOiCe1xRaTe0: 1         # a voice at the standard rate
+    dEaRvOiCe2x25rAtE000: "2.25"    # a Voice Library voice with its own rate, on one plan
+```
+
+Finding a voice's multiplier:
+
+- ElevenLabs documents a custom rate only for Professional Voice Clones that their owners shared in
+  the Voice Library, and no longer for newly shared ones ("What are custom rates and credit
+  multipliers?"). Such a voice is marked in the Voice Library, and Speech Synthesis shows a notice
+  when you pick it. The multiplier depends on the voice and on your plan.
+- The Voice Library API's `rate` field ("The rate multiplier of the voice") is not the multiplier
+  you pay: the one voice measured had `rate` 2.0 and was billed 2.25 times the standard voice. Do not
+  list `rate`; measure.
+- Measure it: make the same call (same model and text) with the voice and with a voice at the
+  standard rate, and divide the `character-cost` headers of the two answers (they count credits).
+  Use enough text that the standard voice costs at least about 100 credits (about 500 characters on
+  Flash at 0.2 credits per character): each header is a whole number, so a short text can read low.
+  Round the ratio up to two decimals, and up again if in doubt. A 37-character check gave 16 and 7
+  for a voice that cost 2.25 times as much.
+- From the Voice Library API (`GET /v1/shared-voices` with `include_custom_rates=true`), `fiat_rate`
+  is "the rate of the voice in USD per 1000 credits". The multiplier is then
+  1 + `fiat_rate` / (1000 x the USD one credit costs on your plan); this agrees with the one voice
+  measured, and is not stated by ElevenLabs.
+
+ElevenLabs retires its default voices on 2026-12-31 and suggests Infinity voices as replacements
+("What are Default voices?"): list the voices you move to, not only the ones you use today.
+
+A multiplier listed far too low shows in the `character-cost` header: when its credits exceed the
+characters booked, the call is booked at that count instead, past its hold as an overrun, and the
+`spendgate.providers` log has a warning naming the voice. Raise its multiplier. A multiplier too low
+by less than that margin is not seen, and the calls are booked low by the difference: on the plan
+measured, Flash credits pass the characters only at about five times the standard rate (2.5 times on
+Multilingual v2), because the header cannot be priced (a credit's price depends on the plan). List the measured
+multiplier, rounded up.
+
 ## Provider failures and the circuit breaker
 
 Each deployment has one circuit breaker, shared by every alias, key and org routed to it. Once
@@ -576,23 +799,51 @@ failures, it opens for `cooldown_seconds`: calls go to the alias's next deployme
 is left, are refused `503 upstream_unavailable` without contacting the provider. One probe then
 goes through; a success closes it. A provider 429 only cools the deployment (ADR-0021).
 
+A probe that ends without saying anything about the provider (it could not be translated, its client
+left, it met `max_request_seconds`) frees its place for the next call. While one does not end, one
+more call is admitted beside it each `cooldown_seconds` (one that ends unsent does not count), and only
+for an alias with no other deployment to use. So `cooldown_seconds` is also how long a hung or slow probe keeps everyone
+else waiting: with 120 s instead of the default 5, a provider that recovers behind a hung probe can
+stay refused for minutes. A streamed call counts when its head arrives, and as a failure instead if the
+provider cuts the stream. An answer or stream over a size limit is never a failure: the caller's text
+sets its size ([ADR-0043](adr/0043-a-half-open-probe-always-ends.md)). Look for those in the `calls`
+rows with `error_code` `stream_limit_exceeded` or `response_too_large`.
+
+While another deployment of the alias serves, one whose probe hangs is not tried again until that
+probe ends, after `server.max_request_seconds` (900 s by default) at the latest. Nothing is refused for it, unless
+the other deployment throttles or fails meanwhile.
+
 What counts as a failure is what would fail for every caller ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)):
-a connection failure, a timeout, a 5xx or 408, any 401, and an answer whose provider code says
+a connection failure, a timeout, a 5xx or 408, any 401 (from ElevenLabs only one whose code is about
+the key, [ADR-0048](adr/0048-provider-answers-read-on-the-safe-side.md)), and an answer whose provider code says
 our key, account, grants or configured model is wrong: OpenAI `invalid_api_key` or
 `model_not_found`, Azure `DeploymentNotFound` or `PermissionDenied`, Anthropic
 `authentication_error` or `not_found_error`, Google `API_KEY_*` or a `PERMISSION_DENIED` with a
 reason, Bedrock `AccessDeniedException`, `ResourceNotFoundException` or a signature error,
 ElevenLabs `invalid_api_key` (the ADR has each adapter's full list). Any other 4xx, a 403 or 404
-included, answered one caller's request and never opens the breaker, so one key cannot take a
-deployment away from the others. A model sent to an endpoint of another mode (a chat alias on
-`/v1/embeddings`) is refused `invalid_request` before anything is sent.
+included, answered one caller's request and never opens the breaker. A model sent to an endpoint of
+another mode (a chat alias on `/v1/embeddings`) is refused `invalid_request` before anything is sent.
 
 So a bad or revoked provider key still opens the breaker and moves traffic to the next
 deployment. A misconfiguration the provider reports with a 403 or 404 and no code spendgate
 reads (an Anthropic workspace without access to the model, an Azure Speech 403) does not: every
-call to that deployment fails at once with `502 upstream_unavailable`, charged 0. Alert on a rise
+call to that deployment fails at once with `502 upstream_unavailable`. It is charged 0 where, on the
+provider's own host, the provider documents that (Anthropic, Google) or the answer says our
+credential or deployment is wrong and nothing in it speaks of an output; the input part of the hold
+for another plain rejection from that host; and the full hold where we recognise that output may
+exist, where the adapter must read the error to show that it is cheaper and cannot, and from any
+other host ([ADR-0044](adr/0044-rejected-calls-cost-what-they-may-be-billed.md)). Alert on a rise
 of `spendgate_requests_total{outcome="client_error"}` for one model, and read the `calls` rows
 (`http_status`, `error_code`, `key_id`) to tell a broken deployment from one caller's bad requests.
+
+The breaker is shared, so one key's failing or very slow calls can weigh on the others. If
+`spendgate_requests_total{outcome="unreachable"}` rises for one model while the provider reports no
+incident, group that model's `calls` rows by `key_id`: one key with most of the 5xx, `timeout` or
+`cancelled` rows is the one to look at. Look also at the pending holds of that model (the ledger's
+`reservations` rows in state `pending`; the model is in `meta`): a slow call that still holds the
+probe has no `calls` row yet. Lower the key's `rpm` or `max_concurrent`, or engage a
+[kill switch](#kill-switch) on it. A second deployment behind the alias keeps the others served
+meanwhile.
 
 ## Ledger outage and failover
 
@@ -607,12 +858,15 @@ answers again.
 - `/readyz` answers 503 on every replica (`ledger_unreachable` in the admin detail), or does not
   answer within the load balancer's probe timeout (the ledger wait can last up to 10 s). Once the
   load balancer marks them all unready, clients get the balancer's own error instead.
-- A new stream whose kill-switch and session facts cannot be read after its hold is refused the same
+- A new stream whose session clock cannot be read after its hold is refused the same
   way, before any provider contact, and its hold is released at 0 (see the stream watch above).
 - A stream whose lease renewal fails is stopped and settled from its final (end-of-stream) usage if
   that already arrived, else at the full hold (M-13). A settle the ledger refuses is retried by the
   heartbeat; if the hold's lease runs out first, the sweeper charges it in full and a later settle
-  books only the excess (M-04).
+  books only the excess (M-04). A settle above its hold is retried until it is booked, however long
+  the outage, unless the process stops; if the ledger no longer has the hold or the swept call's
+  row, an error line on `spendgate.pipeline` names the request. Each call refused meanwhile keeps
+  about 330 bytes until its close is tried: after the outage, one turn in five while others wait.
 
 When the new primary accepts connections at the DSN's address, the next call opens a fresh
 connection (broken ones are checked and discarded) and succeeds, `/readyz` turns 200 at the next
@@ -639,6 +893,9 @@ no restart and no drain:
   the new password; open connections keep their session. Only the password may change. A DSN that
   names another host, port, database, user or option is refused and the old one stays in use:
   moving to another ledger is a restart.
+- **The budget webhook's signing secret** (`alerts.webhook.signing_secret`): the next warning is
+  signed with the new value; one that is being retried keeps its signature. The webhook's URL is not
+  read again: another address is a restart.
 
 The files are read in a thread of its own, so a slow or hung mount delays only the reload, never the
 calls being served, and shutdown does not wait for it; a `SIGHUP` that arrives during a reload makes
@@ -689,7 +946,7 @@ path (`unknown` if it could not be read). Names:
 | `spendgate_ledger_pool_wait_ms` | Time a transaction queued for a Postgres pool connection |
 | `spendgate_ledger_pool_size`, `spendgate_ledger_pool_in_use`, `spendgate_ledger_pool_max` | Postgres pool connections held, lent out, and the most it opens (no series on SQLite, or before the first transaction) |
 | `spendgate_sweeper_expired_total` | Expired holds the sweeper charged in full |
-| `spendgate_unsettled_closes` | Closes the ledger has not taken yet: retried at each heartbeat, else swept in full |
+| `spendgate_unsettled_closes` | Closes the ledger has not taken yet: retried at each heartbeat after the renewal, else swept in full; one whose usage costs more than its hold stays until it is booked |
 | `spendgate_heartbeat_failures_total{step}` | Heartbeat steps that raised (`renew_leases`, `watch_streams`); retried at the next beat |
 | `spendgate_gateway_overhead_ms` | Time a held call spent outside the upstream call: pricing, hold, routing, settle and the budget read after it (the upload is not counted) |
 
@@ -782,8 +1039,10 @@ headers and secrets are never logged: a field not on the list is dropped, and st
 keys are dropped too. `spendgate serve` writes no HTTP access log: the call line replaces it, and an
 access log would record each request target with its query string, where some clients put a key.
 uvicorn's own start, stop and error lines stay, as plain text on stderr.
-Refused requests write a log line but no call row. `fail_open` opt-outs are logged as warnings at
-start.
+A refused request writes neither a log line nor a call row: it is counted in
+`spendgate_requests_total{outcome,model}` (refusals before a model is known under
+`model="unknown"`), and an admin request that was refused is not recorded at all. `fail_open`
+opt-outs are logged as warnings at start.
 
 An unexpected exception (a bug in an adapter, the pipeline or an admin handler) that a catch-all
 turns away writes one `spendgate.internal` event at level `ERROR`:
@@ -801,7 +1060,7 @@ turns away writes one `spendgate.internal` event at level `ERROR`:
 | `steps.prepare` | `400 invalid_request` | Nothing held |
 | `pipeline.handle` | `500 internal_error` | One closed before the fault keeps its charge; a hold whose close the ledger did not answer is retried by the heartbeat, or left to the sweeper; any other open hold is left to the sweeper; `charged` is `false` (not known) |
 | `pipeline.forward` | `500 internal_error` | Full hold if the request was sent, else released |
-| `pipeline.watch` | A stream's kill-switch and session facts could not be read after the hold. The first failed read is retried at once and the stream goes on if that works; a second failure, or no answer within the hold's 10 s, gives `503 ledger_unavailable` (stream not started) | Never sent: released |
+| `pipeline.watch` | A stream's session clock could not be read after the hold. The first failed read is retried at once and the stream goes on if that works; a second failure, or no answer within the hold's 10 s, gives `503 ledger_unavailable` (stream not started) | Never sent: released |
 | `routing.translate` | `500 internal_error` | Never sent: released |
 | `routing.relay` | `500 internal_error` (stream not started) | Sent: the full hold |
 | `routing.usage` | `500 internal_error` | Usage unreadable: the full hold |

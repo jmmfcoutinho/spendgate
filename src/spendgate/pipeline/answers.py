@@ -1,14 +1,23 @@
 """Pure assembly of the answers the pipeline gives: the finished-call reply and the model list."""
 
 from spendgate.config import Settings
-from spendgate.core.errors import ErrorCode, Refusal
+from spendgate.core.errors import ErrorCode, LimitName, Refusal
+from spendgate.core.failures import StopReason
+from spendgate.core.outcomes import Outcome
 from spendgate.core.policy import KeyPolicy, model_allowed
 from spendgate.pipeline import replies
 from spendgate.pipeline.closing import Call
 from spendgate.pipeline.forward_results import Answered, Failed
 from spendgate.pipeline.model import Reply
-from spendgate.pipeline.settle import Closed
+from spendgate.pipeline.settle import Book, Closed
 
+_BAD_GATEWAY, _UNAVAILABLE, _PAYMENT_REQUIRED = 502, 503, 402
+_LEDGER_RETRY_SECONDS = 5
+LEDGER_DOWN = Refusal(
+    ErrorCode.LEDGER_UNAVAILABLE,
+    "The ledger is unavailable; try again.",
+    retry_after_seconds=_LEDGER_RETRY_SECONDS,
+)
 INTERNAL = Refusal(ErrorCode.INTERNAL_ERROR, "The gateway failed; the request was not completed.")
 
 
@@ -31,6 +40,25 @@ def finished_reply(call: Call, result: Answered | Failed | None, closed: Closed)
     return replies.success_reply(
         result.response, call.id, charged, left[0] if left else None, left[1] if left else None
     )
+
+
+def stopped(book: Book, reason: StopReason) -> tuple[Outcome, Failed]:
+    """How a call the heartbeat stopped while it waited ended, and what its client is told."""
+    sent = book.sent
+    book.stop_code = reason
+    outcome = Outcome.STREAM_BROKEN if sent else Outcome.CANCELLED
+    if reason is StopReason.KILL_SWITCH:
+        message = "A kill switch was engaged before the provider answered."
+        return outcome, Failed(Refusal(ErrorCode.KILL_SWITCH, message), _UNAVAILABLE)
+    if reason is StopReason.SESSION_TIME:
+        message = "The session's time limit passed before the provider answered."
+        details = {"limit": LimitName.TIME.value}
+        refusal = Refusal(ErrorCode.SESSION_LIMIT_REACHED, message, None, details)
+        return outcome, Failed(refusal, _PAYMENT_REQUIRED)
+    if not sent:
+        return outcome, Failed(LEDGER_DOWN, _UNAVAILABLE, should_retry=True)
+    message = "The call was stopped: the ledger could not confirm that it may go on."
+    return outcome, Failed(Refusal(ErrorCode.UPSTREAM_UNAVAILABLE, message), _BAD_GATEWAY)
 
 
 def listable(settings: Settings, key: KeyPolicy, now: int) -> list[str]:

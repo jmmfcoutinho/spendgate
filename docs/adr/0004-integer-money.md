@@ -1,6 +1,6 @@
 # ADR-0004: Integer money
 
-**Status:** Proposed
+**Status:** Proposed; amended by [ADR-0039](0039-amounts-fit-int64.md) (every stored amount and sum fits int64)
 **Date:** 2026-11-13
 
 ## Context

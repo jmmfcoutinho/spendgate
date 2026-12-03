@@ -31,16 +31,18 @@ from spendgate.core.cost import (
 )
 from spendgate.core.estimate import (
     DEFAULT_IMAGE_TOKENS,
-    MESSAGE_OVERHEAD_TOKENS,
-    REQUEST_OVERHEAD_TOKENS,
-    STRUCTURED_OUTPUT_OVERHEAD_TOKENS,
-    TOOL_OVERHEAD_TOKENS,
-    TOOLS_OVERHEAD_TOKENS,
     RequestKind,
     estimate,
     image_tokens,
 )
 from spendgate.core.heuristic import heuristic_tokens, utf8_bound
+from spendgate.core.input_count import (
+    MESSAGE_OVERHEAD_TOKENS,
+    REQUEST_OVERHEAD_TOKENS,
+    STRUCTURED_OUTPUT_OVERHEAD_TOKENS,
+    TOOL_OVERHEAD_TOKENS,
+    TOOLS_OVERHEAD_TOKENS,
+)
 from tests.unit import token_corpora
 from tests.unit.test_estimate import chat, make_entry, ok, tokens
 
@@ -209,7 +211,12 @@ def long_entry(threshold: int, provider: str = "openai") -> PriceEntry:
             "effective_from": "2026-01-01",
             "source_url": "https://example.com/p",
             "verified": False,
-            "meters": {"input_per_mtok": "1", "output_per_mtok": "8"},
+            # A cache-write price no dearer than plain input: Anthropic entries need one (M-27).
+            "meters": {
+                "input_per_mtok": "1",
+                "cache_write_per_mtok": "1",
+                "output_per_mtok": "8",
+            },
             "limits": {"max_output_tokens": 1000},
             "long_context": {
                 "threshold_input_tokens": threshold,

@@ -14,15 +14,17 @@ import json
 import math
 import re
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from datetime import UTC
 from decimal import Decimal
 from enum import StrEnum
 from typing import Protocol
 
-from spendgate.core.cost import Usage
+from spendgate.core.cost import Usage, counters
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.core.outcomes import Attempt, Outcome, not_processed, outcome_for_status
+from spendgate.core.json_bytes import compact_json
+from spendgate.core.outcomes import Attempt, Least, Outcome, not_processed, outcome_for_status
+from spendgate.core.sent import SENT_SLACK_BYTES, Sent
 
 # Parsed JSON. A recursive alias keeps `Any` out of request and response bodies.
 type Json = bool | int | float | str | list[Json] | Mapping[str, Json] | None
@@ -55,8 +57,8 @@ def bounded(usage: Usage | None) -> Usage | None:
     """`usage`, or None when any counter (or a sum an adapter built) does not fit int64."""
     if usage is None:
         return None
-    for f in fields(usage):
-        value = getattr(usage, f.name)
+    for name in counters(usage):
+        value = getattr(usage, name)
         if isinstance(value, Decimal):
             if not value.is_finite() or value > INT64_MAX:
                 return None
@@ -172,6 +174,17 @@ class CleanRequest:
     # Adapters forward exactly this value in one field and drop the client's ceiling fields, so a
     # second, larger field can never reach the provider (M-15). None on endpoints without one.
     output_ceiling: int | None = None
+    # `Provider.render(...).wire`, set by the pipeline before the hold: the bytes the hold was sized
+    # on. `translate` sends these and adds only the model name and a deployment's fixed fields
+    # (`service_tier` on OpenAI's own hosts, ADR-0053) within `max_sent_bytes` (M-42); empty for
+    # direct callers.
+    wire: bytes = field(default=b"", repr=False)
+
+    @property
+    def max_sent_bytes(self) -> int:
+        """The most `translate` may return for this request; the pipeline refuses anything larger
+        before it is sent (M-42)."""
+        return len(self.wire) + sum(map(len, self.files.values())) + SENT_SLACK_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,10 +227,15 @@ class SseLimits:
     and passes them to `Provider.relay`.
     """
 
-    max_line_bytes: int = 64 * 1024
+    max_line_bytes: int = 1024 * 1024  # an event is one line: below the next limit, it replaces it
     max_event_bytes: int = 1024 * 1024
     max_events: int = 100_000
     max_stream_bytes: int = 64 * 1024 * 1024
+
+
+# Providers whose 401 may answer one request (ADR-0048): their `UpstreamError` says `by_code_only`,
+# and an unread body of theirs with a 401 says nothing to the breaker.
+UNAUTHORIZED_BY_CODE_ONLY: frozenset[str] = frozenset({"elevenlabs"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -233,6 +251,9 @@ class UpstreamError:
     model), so it would fail for every caller. Only then does a 403 or 404 count towards the
     deployment's circuit breaker; a 401 always does, a 403 or 404 without such a code is taken as
     an answer to this one request (ADR-0033). It never changes `code` or the charge.
+
+    `by_code_only` says that this provider's 401 may answer one request too, so its 4xx counts
+    towards the breaker by `deployment_fault` alone, a 401 included.
     """
 
     code: ErrorCode
@@ -241,6 +262,7 @@ class UpstreamError:
     retry_after_seconds: int | None = None
     message: str = field(default="", repr=False)  # provider text; never shown to the client
     deployment_fault: bool = False
+    by_code_only: bool = False
 
     def not_processed(self, free_statuses: Collection[int]) -> bool:
         return not_processed(Attempt(self.sent, self.status), free_statuses)
@@ -263,6 +285,23 @@ class Untranslatable(Exception):
     def __init__(self, message: str, param: str | None = None) -> None:
         super().__init__(message)
         self.refusal = Refusal(ErrorCode.INVALID_REQUEST, message, param)
+
+
+def wire_json(value: Mapping[str, Json]) -> bytes:
+    """The one encoder of request bodies: compact UTF-8, so text is sent at its own size.
+
+    ASCII escapes would send up to 6 bytes for one the client wrote; only a lone surrogate, which
+    UTF-8 cannot carry, keeps its escape. `NaN` and `Infinity` are not JSON: the caller's fault.
+    """
+    try:
+        return compact_json(value, allow_nan=False)
+    except ValueError:
+        raise Untranslatable("The body holds a number that is not finite.") from None
+
+
+def with_field(wire: bytes, name: str, value: str) -> bytes:
+    """A non-empty rendered JSON object plus one field: the rest of the bytes are untouched."""
+    return b"".join((memoryview(wire)[:-1], b",", wire_json({name: value})[1:]))
 
 
 def held_ceiling(req: CleanRequest, param: str) -> int:
@@ -306,6 +345,19 @@ class StreamRelay(Protocol):
         """
         ...
 
+    def tier(self) -> str | None:
+        """The service tier the stream has named so far, for a stream that ends without its final
+        usage: its hold is then charged at that tier (M-46), never below the hold. None when the
+        stream named none (the hold as is); `core.service_tiers.UNKNOWN` when what it named cannot
+        be read or trusted (two different tiers, or one that is not a string)."""
+        ...
+
+    def least(self) -> Least:
+        """`HOLD` once the stream carried an error event: the provider says the call failed, so
+        the usage it reported may be short of what it bills and only raises the charge (M-28).
+        `NOTHING` otherwise: `usage` alone decides."""
+        ...
+
 
 class Provider(Protocol):
     name: str  # provider slug, equal to the adapter module name
@@ -313,6 +365,17 @@ class Provider(Protocol):
     def validate(self, req: CleanRequest) -> Refusal | None:
         """Pure endpoint, body, header and file checks, once before routing (one provider serves
         every candidate of a catalog id). Adapter configuration is given to the constructor."""
+        ...
+
+    def render(self, req: CleanRequest) -> Sent:
+        """The upstream body in full but for the model name, before routing and the hold.
+
+        Pure. The hold is sized on the result. `translate` sends its `wire` with the model name and
+        what the deployment adds (`service_tier` on OpenAI's own hosts, ADR-0053), never more than
+        `max_sent_bytes` (M-42, ADR-0049): what was not held is at most those few bytes of input.
+        Raises `Untranslatable` for a request this provider cannot carry: refused before any limit
+        or hold.
+        """
         ...
 
     async def prepare(self, deployment: Deployment) -> None:
@@ -329,9 +392,9 @@ class Provider(Protocol):
         ...
 
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
-        """Shape, URL (config base plus a fixed path) and auth for one routed candidate.
+        """URL (config base plus a fixed path) and auth around `req.wire`, for one candidate.
 
-        Raises `Untranslatable` for a request the chosen provider cannot carry.
+        Without a `wire` (direct callers, tests) it renders first, and may raise `Untranslatable`.
         """
         ...
 
@@ -356,6 +419,19 @@ class Provider(Protocol):
 
     def error(self, response: UpstreamResponse) -> UpstreamError:
         """Map an error answer to a core error code."""
+        ...
+
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """The least a complete answer may cost, whatever usage it reports (M-28, ADR-0044).
+
+        For an error answer, `HOLD` always for usage reported on it, a 408, 424, 499 or 5xx, a
+        charged 429 or 529, and any host but the provider's own. Otherwise `NOTHING` where the
+        provider documents that a failed request is not billed, or the answer says that our
+        credential or deployment is wrong; `INPUT` for a plain rejection; and `HOLD` where the
+        adapter cannot show that no output was made, or the answer speaks of an output or of a
+        verdict, unless its provider documents it as not billed or it is a documented refusal of
+        the prompt (`INPUT`). For a 2xx: `NOTHING`, unless the body says the call failed.
+        """
         ...
 
 
@@ -387,6 +463,19 @@ def never_raises_response[S](
             return fn(self, req, resp)
         except UNREADABLE:
             return UpstreamResponse(502, {}, b"")  # unreadable: the pipeline charges the hold
+
+    return run
+
+
+def never_raises_least[S](
+    fn: Callable[[S, CleanRequest, Deployment, UpstreamResponse], Least],
+) -> Callable[[S, CleanRequest, Deployment, UpstreamResponse], Least]:
+    @functools.wraps(fn)
+    def run(self: S, req: CleanRequest, deployment: Deployment, resp: UpstreamResponse) -> Least:
+        try:
+            return fn(self, req, deployment, resp)
+        except UNREADABLE:
+            return Least.HOLD  # nobody can say what it cost
 
     return run
 

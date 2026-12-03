@@ -13,7 +13,8 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 
 from spendgate.config import ResolvedDeployment, Route
-from spendgate.core.health import DeploymentHealth, Draw, HealthConfig
+from spendgate.core.health import DeploymentHealth, Draw, HealthConfig, Permit
+from spendgate.core.verdicts import Verdict
 from spendgate.providers.port import (
     AuthMode,
     Deployment,
@@ -48,6 +49,14 @@ class Target:
     provider: str
     deployment: Deployment
     shared: Shared
+
+
+@dataclass(frozen=True, slots=True)
+class Admitted:
+    """A target health let this call use. The attempt runs inside `with admitted.permit:`."""
+
+    target: Target
+    permit: Permit
 
 
 class Router:
@@ -95,16 +104,26 @@ class Router:
 
         return swap
 
-    def pick(self, targets: Iterable[Target], tried: set[str], now: int) -> Target | None:
-        """The first untried deployment health allows (a half-open probe is taken only here)."""
+    def pick(
+        self, targets: Iterable[Target], tried: set[str], now: int, *, beside: bool = False
+    ) -> Admitted | None:
+        """The first untried deployment health allows; with `beside`, also one whose probe has not
+        ended. That is the last resort: the call may hang as the probe does, and be charged."""
         for target in targets:
-            if target.label not in tried and target.shared.health.allow(now):
-                return target
+            if target.label not in tried:
+                admitted = self.again(target, now, beside=beside)
+                if admitted is not None:
+                    return admitted
         return None
+
+    def again(self, target: Target, now: int, *, beside: bool = False) -> Admitted | None:
+        """This one deployment, if health allows it (a half-open place is taken only here)."""
+        permit = target.shared.health.allow(now, beside=beside)
+        return Admitted(target, permit) if permit is not None else None
 
     def cool(
         self,
-        target: Target,
+        admitted: Admitted,
         now: int,
         retry_after_s: int | None,
         cause: Cause,
@@ -120,19 +139,20 @@ class Router:
         hint = retry_after_s * _MS if retry_after_s is not None else 0
         if cause is Cause.QUOTA or unknown:
             hint = max(hint, self._config.cooldown_ms)
-        cooldown = target.shared.health.record_throttled(now, hint)
-        target.shared.cause = cause
+        shared = admitted.target.shared
+        cooldown = shared.health.record_throttled(admitted.permit, now, hint)
+        shared.cause = cause
         return cooldown
 
-    # A result the tracker ignored (the deployment is already cooling) keeps the cause: a call
-    # that started before a 429 and answers after it must not turn the cooldown into an outage.
-    def failed(self, target: Target, now: int) -> None:
-        if target.shared.health.record_failure(now):
-            target.shared.cause = Cause.FAILING
-
-    def succeeded(self, target: Target, now: int, started: int | None = None) -> None:
-        if target.shared.health.record_success(now, started):
-            target.shared.cause = None
+    # A result the tracker ignored (the deployment is cooling, or was since) keeps the cause: a
+    # call that started before a 429 and answers after it must not turn the cooldown into an outage.
+    def tell(self, admitted: Admitted, verdict: Verdict, now: int, started: int) -> None:
+        """What an attempt's end says about its deployment; `SILENT` says nothing (ADR-0043)."""
+        shared, permit = admitted.target.shared, admitted.permit
+        if verdict is Verdict.BROKEN and shared.health.record_failure(permit, now):
+            shared.cause = Cause.FAILING
+        elif verdict is Verdict.WORKING and shared.health.record_success(permit, now, started):
+            shared.cause = None
 
     def soonest(self, targets: Iterable[Target], tried: set[str], now: int) -> int | None:
         """Ms until the first untried, busy deployment is back from its cooldown; None if none.

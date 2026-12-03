@@ -10,16 +10,20 @@ import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import PlainTextResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
+from spendgate.gateway.line_breaks import LineBreaksUnrouted
 from spendgate.gateway.metrics import Metrics
 from spendgate.gateway.observability import (
     ReadinessChecks,
+    either_way,
     livez_endpoint,
     metrics_endpoint,
+    no_redirects,
     readyz_endpoint,
 )
 from spendgate.pipeline.intake import ClientGone
@@ -111,7 +115,8 @@ def _not_found(pipeline: Pipeline) -> View:
 
 
 def _unrouted(pipeline: Pipeline) -> Callable[[Request, Exception], Response]:
-    """A newline in a `/v1` URL matches no route (`.*` skips it): the same JSON 404 (FZ-02)."""
+    """A path no route takes: the JSON 404 under `/v1/` (FZ-02), Starlette's plain one elsewhere.
+    `LineBreaksUnrouted` sends a path with a line break here before routing."""
 
     def handler(request: Request, exc: Exception) -> Response:
         if request.url.path.startswith("/v1/"):
@@ -152,13 +157,19 @@ def create_app(
     routes += [
         Route("/v1/models", _models(pipeline), methods=["GET"]),
         Route("/v1/models/{model_id:path}", _models(pipeline), methods=["GET"]),
-        Route("/livez", livez_endpoint(), methods=["GET"]),
     ]
+    routes += either_way("/livez", livez_endpoint())
     if readiness is not None:
-        routes.append(Route("/readyz", readyz_endpoint(readiness), methods=["GET"]))
+        routes += either_way("/readyz", readyz_endpoint(readiness))
     if metrics is not None:
-        routes.append(Route("/metrics", metrics_endpoint(metrics), methods=["GET"]))
+        routes += either_way("/metrics", metrics_endpoint(metrics))
     routes.append(Route("/v1/{path:path}", _not_found(pipeline), methods=_ANY))
-    return Starlette(
-        routes=routes, lifespan=lifespan, exception_handlers={404: _unrouted(pipeline)}
+    unrouted = _unrouted(pipeline)
+    return no_redirects(
+        Starlette(
+            routes=routes,
+            middleware=[Middleware(LineBreaksUnrouted, unrouted=unrouted)],
+            lifespan=lifespan,
+            exception_handlers={404: unrouted},
+        )
     )

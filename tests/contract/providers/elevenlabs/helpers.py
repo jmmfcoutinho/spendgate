@@ -1,12 +1,15 @@
 """Shared builders for the ElevenLabs contract tests (fake key, no network)."""
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
+from decimal import Decimal
 from importlib import resources
 from pathlib import Path
 
 import yaml
 
 from spendgate.core.catalog import Catalog, parse
+from spendgate.providers.elevenlabs import ElevenLabs, ElevenLabsConfig
 from spendgate.providers.port import AuthMode, CleanRequest, Deployment, Json, UpstreamResponse
 from tests.fakes import BASE_URL
 
@@ -17,6 +20,12 @@ MODEL = "eleven_flash_v2_5"
 TEXT = "What have you worked on at Brightline since March 2024?"  # the earlier guard's text
 MP3 = b"ID3\x04" + b"\x00" * 64
 NOW_MS = int(datetime(2026, 11, 17, tzinfo=UTC).timestamp()) * 1000  # entries in force
+# The voices the operator lists (`elevenlabs.voices`), all at the standard rate.
+VOICES = {v: Decimal(1) for v in (VOICE, "A" * 10, "a1" * 20, "21m00Tcm4TlvDq8ikWAM")}
+
+
+def adapter(voices: Mapping[str, Decimal] | None = None) -> ElevenLabs:
+    return ElevenLabs(ElevenLabsConfig(VOICES if voices is None else voices))
 
 
 def deployment(model: str = MODEL) -> Deployment:

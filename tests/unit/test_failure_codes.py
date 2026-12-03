@@ -85,7 +85,7 @@ async def test_a_buffered_answer_over_the_cap_is_response_too_large() -> None:
     try:
         await read_body(response, max_bytes=4)
     except SendError as exc:
-        assert exc.failure == SendFailure(True, False, AttemptError.RESPONSE_TOO_LARGE)
+        assert exc.failure == SendFailure(True, False, AttemptError.RESPONSE_TOO_LARGE, 200)
     else:
         raise AssertionError("an answer over the cap must fail")
 

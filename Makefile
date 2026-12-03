@@ -1,5 +1,5 @@
 # Same commands as CONTRIBUTING.md section 3; CI calls these targets.
-.PHONY: check lint format-check format type arch test coverage-gates test-postgres load fuzz \
+.PHONY: check lint format-check format type arch test test-memory coverage-gates test-postgres load fuzz \
 	secrets audit size price-watch
 
 check: lint format-check type arch test secrets audit size
@@ -30,8 +30,13 @@ COVERAGE_POSTGRES_FLOOR := 90
 COVERAGE_POSTGRES_FILE := .coverage-postgres
 
 test:
-	uv run pytest -m "not live and not load and not fuzz" --cov --cov-fail-under=90
+	uv run pytest -m "not live and not load and not fuzz and not memory" --cov --cov-fail-under=90
 	@$(MAKE) --no-print-directory coverage-gates
+
+# The rest of the peak-memory table (ADR-0049): minutes of tracemalloc, so not in `make test`, which
+# runs the plain variant of every shape and the emoji one where the body is converted.
+test-memory:
+	uv run pytest -m memory tests/integration/test_sent_within_hold.py -q
 
 # Reads the `.coverage` file the last `make test` wrote.
 coverage-gates:

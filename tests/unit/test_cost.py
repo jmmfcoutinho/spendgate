@@ -7,7 +7,7 @@ import yaml
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from spendgate.core.catalog import Catalog, PriceEntry, parse
+from spendgate.core.catalog import Catalog, Meters, PriceEntry, parse
 from spendgate.core.cost import Estimate, UnpricedUsage, Usage, actual_cost, worst_case
 from spendgate.core.money import FxSnapshot, Money
 
@@ -222,6 +222,13 @@ def parsed(*entries: dict[str, object]) -> PriceEntry:
     ).lookup("openai", "m", NOW)
 
 
+def unloadable(*entries: dict[str, object]) -> PriceEntry:
+    """An entry with a set of meters the loader refuses (M-25): the arithmetic must still hold."""
+    meters = Meters.model_validate(entries[0]["meters"])
+    bare = {"meters": {"input_per_mtok": "0", "output_per_mtok": "0"}}
+    return parsed(entries[0] | bare).model_copy(update={"meters": meters})
+
+
 def test_single_ceiling_at_the_end_not_per_meter() -> None:
     # Each token costs 0.1 nano: per-meter ceilings would book 2 nano, one ceiling on the sum 1.
     e = parsed({"meters": {"input_per_mtok": "0.0001", "output_per_mtok": "0.0001"}})
@@ -272,7 +279,7 @@ def test_audio_granularity_rounds_up_to_the_unit() -> None:
 
 
 def test_images_and_price_multiplier() -> None:
-    e = parsed(
+    e = unloadable(
         {
             "mode": "chat",
             "meters": {"input_per_mtok": "1", "output_per_mtok": "1", "per_image": "0.01"},
@@ -327,7 +334,7 @@ LONG = {
 
 
 def test_long_context_applies_to_input_cached_audio_and_output_but_not_per_unit_meters() -> None:
-    e = parsed(LONG)
+    e = unloadable(LONG)
     below = Usage(input_tokens=1000, output_tokens=100, images=2, audio_input_tokens=10)
     above = Usage(input_tokens=1001, output_tokens=100, images=2, audio_input_tokens=10)
     base = Decimal(1000 * 10 + 100 * 20 + 10 * 5) / 10**6 + 2
@@ -337,7 +344,7 @@ def test_long_context_applies_to_input_cached_audio_and_output_but_not_per_unit_
 
 
 def test_worst_case_takes_the_long_tier_when_the_estimate_is_within_the_margin() -> None:
-    e = parsed(LONG)  # threshold 1000: 800 x 1.25 reaches it (M-14)
+    e = unloadable(LONG)  # threshold 1000: 800 x 1.25 reaches it (M-14)
     below = worst_case(e, Estimate(input_tokens=799, max_output_tokens=100))
     near = worst_case(e, Estimate(input_tokens=800, max_output_tokens=100))
     assert below == Money.from_amount(Decimal(799 * 10 + 100 * 20) / 10**6, "USD")
@@ -394,6 +401,43 @@ def test_worst_case_audio_uses_the_dearer_of_minute_and_token_meters() -> None:
     assert cheap_tokens == Money.from_amount(1, "USD")
 
 
+LONG_AUDIO: dict[str, object] = {
+    "mode": "transcription",
+    "long_context": {
+        "threshold_input_tokens": 1000,
+        "input_multiplier": "2",
+        "output_multiplier": "1",
+    },
+}
+
+
+def test_m25_the_dearer_audio_meter_is_chosen_with_its_long_context_factor() -> None:
+    # A minute costs 0.02 and 1,920 tokens 0.01152, so 0.02304 in the long tier a prompt reaches.
+    meters = {"audio_input_per_minute": "0.02", "audio_input_per_mtok": "6", "input_per_mtok": "0"}
+    e = parsed(LONG_AUDIO | {"meters": meters})
+    est = Estimate(input_tokens=2000, audio_seconds=Decimal(60), audio_input_tokens=1920)
+    billed = Usage(input_tokens=2000, audio_input_tokens=1920)
+    assert worst_case(e, est) >= actual_cost(e, billed)
+
+
+def test_m25_audio_tokens_are_held_at_a_dearer_text_price() -> None:
+    # The same unsplit answer, priced as text, when text costs more than audio.
+    e = parsed(
+        {
+            "mode": "transcription",
+            "meters": {"audio_input_per_minute": "0.001", "input_per_mtok": "10"},
+        }
+    )
+    est = Estimate(input_tokens=20, audio_seconds=Decimal(60), unsplit_audio_tokens=1920)
+    assert worst_case(e, est) >= actual_cost(e, Usage(input_tokens=1940))
+
+
+def test_m25_a_text_price_does_not_make_audio_priced() -> None:  # a regression guard
+    e = parsed({"meters": {"input_per_mtok": "1", "output_per_mtok": "1"}})
+    with pytest.raises(UnpricedUsage, match="no audio meter"):
+        worst_case(e, Estimate(audio_seconds=Decimal(1), unsplit_audio_tokens=50))
+
+
 def test_worst_case_audio_tokens_only_entry() -> None:
     e = parsed({"mode": "transcription", "meters": {"audio_input_per_mtok": "8"}})
     assert worst_case(e, Estimate(audio_input_tokens=1000)) == Money(8_000_000, "USD")
@@ -402,9 +446,7 @@ def test_worst_case_audio_tokens_only_entry() -> None:
 
 
 def test_worst_case_speech_adds_characters_and_audio_output() -> None:
-    e = parsed(
-        {"mode": "speech", "meters": {"per_1k_characters": "0.1", "audio_output_per_mtok": "20"}}
-    )
+    e = unloadable({"meters": {"per_1k_characters": "0.1", "audio_output_per_mtok": "20"}})
     got = worst_case(e, Estimate(characters=1000, max_output_tokens=500))
     assert got == Money.from_amount(Decimal("0.1") + Decimal(500 * 20) / 10**6, "USD")
 
@@ -443,7 +485,7 @@ def rich_entries(draw: st.DrawFn) -> PriceEntry:
             "input_multiplier": draw(MULT),
             "output_multiplier": draw(MULT),
         }
-    return parsed(extra)
+    return unloadable(extra)
 
 
 @st.composite

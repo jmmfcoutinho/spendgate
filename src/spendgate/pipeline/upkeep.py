@@ -10,10 +10,12 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 
+from spendgate.core.policy import KillSwitch
 from spendgate.ledger.port import MoneyLedger
 from spendgate.pipeline.closing import Closer
 from spendgate.pipeline.leases import Leases
 from spendgate.pipeline.model import Clock, NoopObserver, Observer, report_ledger
+from spendgate.pipeline.waiting import Waiting
 
 _log = logging.getLogger("spendgate.pipeline")
 type Step = tuple[str, Callable[[], Awaitable[object]]]
@@ -73,34 +75,61 @@ class Upkeep:
         self._now, self._instance, self._lease_ms = now, instance, lease_ms
         self._observer = observer or NoopObserver()
 
+    def own(self, request_id: str, until: int, waiting: Waiting) -> None:
+        """A hold committed: the heartbeat renews it until its one transition is made, and stops it
+        when its facts say so. Its lease is followed from here: a slow head costs a stream nothing.
+        """
+        self._owned.add(request_id)
+        self._leases.track(request_id, until, waiting)
+        self._leases.watch(request_id, waiting.facts)
+
+    def disown(self, request_id: str) -> None:
+        """Its transition was made (or is left to the sweeper): renewed no more."""
+        self._owned.discard(request_id)
+        self._leases.untrack(request_id)
+
     async def watch_streams(self) -> None:
-        """Stop open streams a kill switch or their session's time limit now forbids (2.8)."""
-        if not self._leases.watching():
+        """Stop the calls in flight a kill switch, a disabled scope or their session's time limit
+        now forbids (2.8). A read that fails fails the beat, and too many of them stop the calls:
+        none runs on when nobody can say that it may (M-32)."""
+        watched = self._leases.watching()  # before the read: a later hold checked for itself
+        if not watched:
             return
+        switches: tuple[KillSwitch, ...] | None = None
+        started = self._now()
         try:
-            switches = await self._ledger.active_kill_switches()
-        except Exception:  # the lease logic already stops streams while the ledger is down
-            switches = ()
-        self._leases.stop_forbidden(switches, self._now())
+            switches = await self._ledger.active_kill_switches(self._leases.scopes_of(watched))
+        finally:  # the heartbeat logs and counts whatever the read raised
+            self._leases.judge(watched, switches, self._now(), started)
 
     async def renew_leases(self) -> None:
-        """One heartbeat. A stream whose lease was not renewed is aborted and settled.
+        """One heartbeat: renew what is still owned, then retry the closes the ledger refused.
+
+        In that order, so closes that pile up in an outage never keep the renewal waiting (M-36).
+        Also after a renewal the ledger refused; but if stopping a stream raises, the whole step
+        fails, is logged and starts again at the next beat.
+        """
+        await self._renew()
+        await self._closer.retry_unsettled()
+
+    async def _renew(self) -> None:
+        """A stream whose lease was not renewed is aborted and settled.
 
         Renews only the holds this pipeline still owns (calls in flight and open streams). A hold
-        whose close the ledger refused is retried here and no longer renewed, so it reaches the
-        sweeper and is charged in full (CR-02).
+        whose close the ledger refused is no longer renewed, so it reaches the sweeper and is
+        charged in full (CR-02).
         """
-        await self._closer.retry_unsettled()
         now = self._now()
         self._leases.expire(now)  # an overdue stream is settled even if its client stopped reading
         watched = self._leases.watched()
         owned = (self._owned | watched) - self._closer.unsettled() - self._leases.stopping()
+        waiting = self._leases.waiting() & owned  # a lease the renewal does not name proves nothing
         try:
             renewed = await self._ledger.renew_all(self._instance, owned, now, self._lease_ms)
         except Exception:  # nobody knows the leases are alive: streams stop, the next beat retries
             report_ledger(self._observer, "renew", now, self._now(), ok=False)
-            self._leases.failed(watched)
+            self._leases.failed(watched, waiting)
             return
         if owned:  # an empty renewal never reaches the ledger: no latency to report
             report_ledger(self._observer, "renew", now, self._now(), ok=True)
-        self._leases.renewed(now, watched, frozenset(renewed))
+        self._leases.renewed(now, watched | waiting, frozenset(renewed))

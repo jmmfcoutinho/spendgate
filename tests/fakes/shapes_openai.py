@@ -9,6 +9,12 @@ from tests.fakes.script import FakeUsage
 from tests.fakes.shape_types import JSON, SSE, Ctx, Reply, dumps
 
 
+def _tier(ctx: Ctx) -> dict[str, object]:
+    """The answer's `service_tier`, as the real API names it on every chat and Responses answer."""
+    tier = ctx.script.service_tier
+    return {} if tier is None else {"service_tier": tier}
+
+
 def _usage(ctx: Ctx) -> FakeUsage:
     usage = ctx.script.usage
     assert isinstance(usage, FakeUsage)
@@ -47,20 +53,24 @@ class Chat(_OpenAIBase):
             "object": "chat.completion",
             "model": str(ctx.body.get("model", "fake")),
             "choices": [{"index": 0, "message": {"role": "assistant", "content": "Hello"}}],
+            **_tier(ctx),
         }
         if ctx.script.final_usage:
             body["usage"] = _chat_usage(u)
         return Reply(JSON, dumps(body))
 
     def stream(self, ctx: Ctx) -> tuple[str, list[bytes]]:
+        tier = _tier(ctx)
         frames = [
-            sse_json(_chunk({"content": text}, finish=None)) for text in ctx.script.stream_deltas()
+            sse_json(_chunk({"content": text}, finish=None) | tier)
+            for text in ctx.script.stream_deltas()
         ]
-        frames.append(sse_json(_chunk({}, finish="stop")))
+        frames.append(sse_json(_chunk({}, finish="stop") | tier))
         options = ctx.body.get("stream_options")
         # Like the real API: the usage-only chunk (empty choices) exists only when asked for.
         if ctx.script.final_usage and isinstance(options, dict) and options.get("include_usage"):
-            frames.append(sse_json({"id": "c", "choices": [], "usage": _chat_usage(_usage(ctx))}))
+            usage = {"id": "c", "choices": [], "usage": _chat_usage(_usage(ctx))}
+            frames.append(sse_json(usage | tier))
         return SSE, [*frames, sse("[DONE]")]
 
 
@@ -85,12 +95,15 @@ class Responses(_OpenAIBase):
 
     def reply(self, ctx: Ctx) -> Reply:
         body: dict[str, object] = {"id": "resp_fake", "status": "completed", "output_text": "Hello"}
+        body |= _tier(ctx)
         if ctx.script.final_usage:
             body["usage"] = _responses_usage(_usage(ctx))
         return Reply(JSON, dumps(body))
 
     def stream(self, ctx: Ctx) -> tuple[str, list[bytes]]:
-        frames = [sse_json({"type": "response.created"}, "response.created")]
+        # The first events repeat the request's tier (`auto` when it names none), not the one used.
+        asked = {"service_tier": ctx.body.get("service_tier", "auto")}
+        frames = [sse_json({"type": "response.created", "response": asked}, "response.created")]
         for text in ctx.script.stream_deltas():
             frames.append(
                 sse_json(
@@ -98,7 +111,7 @@ class Responses(_OpenAIBase):
                     "response.output_text.delta",
                 )
             )
-        response: dict[str, object] = {"id": "resp_fake", "status": "completed"}
+        response: dict[str, object] = {"id": "resp_fake", "status": "completed", **_tier(ctx)}
         if ctx.script.final_usage:
             response["usage"] = _responses_usage(_usage(ctx))
         frames.append(

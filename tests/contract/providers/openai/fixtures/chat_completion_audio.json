@@ -14,5 +14,6 @@
       "reasoning_tokens": 0,
       "audio_tokens": 30
     }
-  }
+  },
+  "service_tier": "default"
 }

@@ -18,8 +18,10 @@ so it must not name the operator's state. Reasons and warnings are served to an 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
+from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
+from starlette.routing import Route
 
 from spendgate.gateway.metrics import Metrics
 
@@ -104,6 +106,19 @@ async def compute_readiness(checks: ReadinessChecks) -> ReadyStatus:
     if age is not None and age > checks.stale_after_days:
         warnings.append(f"catalog_stale: the price catalog is {int(age)} days old")
     return ReadyStatus(not reasons, tuple(reasons), tuple(warnings))
+
+
+def either_way(path: str, endpoint: Callable[[Request], Awaitable[Response]]) -> list[Route]:
+    """`path` with and without a last slash: a probe set up with the slash got a redirect, which
+    most probes take for success, and `no_redirects` ends that."""
+    return [Route(p, endpoint, methods=["GET"]) for p in (path, f"{path}/")]
+
+
+def no_redirects(app: Starlette) -> Starlette:
+    """Starlette answers a path that only lacks, or has, a last slash with a redirect whose host is
+    the request's own Host header, before any key is checked."""
+    app.router.redirect_slashes = False
+    return app
 
 
 def livez_endpoint() -> Callable[[Request], Awaitable[Response]]:

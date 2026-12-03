@@ -1,11 +1,10 @@
-"""Settle, release, expire and renew: the transitions after `hold` (ledger-state-machine.md).
+"""Settle and release: the owner's transitions after `hold` (ledger-state-machine.md).
 
 Every transition starts with the state-guarded UPDATE on the reservation row; 0 rows means a
 terminal transition already happened, which makes each one idempotent per request id.
 """
 
-import json
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from spendgate.core.budgets import (
     AlertKind,
@@ -17,18 +16,24 @@ from spendgate.core.budgets import (
 )
 from spendgate.core.outcomes import Outcome, ReservationState
 from spendgate.ledger import sql
+from spendgate.ledger.booking import breach, passes, sound_period
 from spendgate.ledger.common import (
     attempt_params,
-    budget_alert,
     budget_from,
     call_params,
+    fit,
     i,
-    lock_budget,
     oi,
     period_state,
     s,
 )
-from spendgate.ledger.port import AttemptRecord, BudgetRoom, HoldMeta, NotFoundError, Settlement
+from spendgate.ledger.port import (
+    AttemptRecord,
+    BudgetRoom,
+    HoldMeta,
+    NotFoundError,
+    Settlement,
+)
 from spendgate.ledger.sql import Flow, Row, Stmt, q
 
 
@@ -47,6 +52,7 @@ def settle_flow(
     """Move the money once: `H -= held; S += charge`; the part above the hold is an overrun.
 
     The state-guarded UPDATE and the budget locks go in one batch, the bookings with the COMMIT.
+    A charge that does not fit on top of what a period has spent fills it (M-22).
     """
     _check_attempts(charge, attempts)
     settled, *reads = yield from sql.batch(
@@ -54,7 +60,7 @@ def settle_flow(
             sql.RES_SETTLE,
             id=request_id,
             outcome=attempts[-1].outcome.value,
-            charged=charge,
+            charged=fit(charge),
             now=now,
         ),
         *_item_reads(request_id),
@@ -62,25 +68,35 @@ def settle_flow(
     if not settled:
         kept = yield from _kept(request_id)
         if kept.state is ReservationState.EXPIRED:
-            return (yield from _late_settle(request_id, charge, attempts, now))
+            return (yield from _late_settle(request_id, reads, charge, attempts, now))
         return kept
-    locked = _locked_items(reads)
+    locked = yield from _sound(_locked_items(reads))
     held = max((lk.held for lk in locked), default=0)
     over = max(0, charge - held)
+    full = any(passes(lk.period, charge) for lk in locked)
     writes, alerts = yield from _bookings(locked, request_id, charge, over, now)
-    writes += _call_stmts(settled[0], request_id, attempts, held, over)
+    writes += _call_stmts(
+        settled[0], request_id, _flagged(attempts) if full else attempts, held, over
+    )
     yield from sql.finish(*writes)
     rooms = _rooms(locked, now, spent=charge)
     return Settlement(
         True,
         ReservationState.SETTLED,
-        charge,
-        over,
+        fit(charge),
+        fit(over),
         review_flagged=_blocked(alerts),
         alerts=tuple(alerts),
         rooms=rooms,
-        total_nano=charge,
+        total_nano=fit(charge),
+        full=full,
     )
+
+
+def _flagged(attempts: tuple[AttemptRecord, ...]) -> tuple[AttemptRecord, ...]:
+    """The same attempts, the one that consumed the hold flagged for review (C-22)."""
+    used = _consuming(attempts)
+    return tuple(replace(a, review_required=True) if a is used else a for a in attempts)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,12 +108,17 @@ class _Item:
     held: int
     period: PeriodState  # before this transition
     enabled: bool
+    take: int  # what its booking takes off the stored `held_nano` (see `Sound`)
 
 
 def _bookings(
     locked: list[_Item], request_id: str, charge: int, over: int, now: int
 ) -> Flow[tuple[list[Stmt], list[BudgetAlert]]]:
-    """Book `charge` in each locked period; an overrun is also recorded per item and alerted."""
+    """Book `charge` in each locked period; an overrun is also recorded per item and alerted.
+
+    A charge that passes int64 is judged like an overrun, by what was charged and not by what the
+    column could take: it is above any cap, so a strict budget is blocked.
+    """
     alerts: list[BudgetAlert] = []
     writes: list[Stmt] = []
     for lk in locked:  # ascending budget id
@@ -107,15 +128,16 @@ def _bookings(
                 sql.PERIOD_BOOK,
                 budget_id=b.id,
                 period_start=start,
-                held=lk.held,
-                charge=charge,
-                over=over,
+                held=lk.take,
+                charge=fit(charge),
+                over=fit(over),
             )
         )
         if over:
-            writes.append(q(sql.ITEM_OVERRUN, id=request_id, budget_id=b.id, over=over))
+            writes.append(q(sql.ITEM_OVERRUN, id=request_id, budget_id=b.id, over=fit(over)))
+        if over or passes(lk.period, charge):
             used = lk.period.spent_nano + lk.period.held_nano - lk.held + charge  # after booking
-            alerts += yield from _breach(b, start, used, charge - lk.held, now)
+            alerts += yield from breach(b, start, used, charge - lk.held, now)
     return writes, alerts
 
 
@@ -142,7 +164,19 @@ def _locked_items(reads: list[list[Row]]) -> list[_Item]:
         state = period_state(period) if period else PeriodState(0, 0)
         budget = budget_from(row, mine)
         enabled = row["disabled_at"] is None
-        out.append(_Item(budget, i(item, "period_start"), i(item, "held_nano"), state, enabled))
+        held = i(item, "held_nano")
+        out.append(_Item(budget, i(item, "period_start"), held, state, enabled, held))
+    return out
+
+
+def _sound(locked: list[_Item], *, gone: bool = False) -> Flow[list[_Item]]:
+    """The items with their periods put right, in lock order (see `sound_period`). `gone`: the
+    hold left `held` before, as a late settle's did."""
+    out: list[_Item] = []
+    for lk in locked:
+        mine = 0 if gone else lk.held
+        sound = yield from sound_period(lk.budget.id, lk.start, lk.period, mine)
+        out.append(replace(lk, period=sound.period, take=sound.take))
     return out
 
 
@@ -192,14 +226,6 @@ def _call_stmts(
     ]
 
 
-def _locked(item: Row) -> Flow[Budget]:
-    """Lock the budget of a reservation item; it cannot have been deleted while held."""
-    budget = yield from lock_budget(s(item, "budget_id"))
-    if budget is None:
-        raise NotFoundError(f"budget {item['budget_id']} is gone")
-    return budget
-
-
 def _kept(request_id: str) -> Flow[Settlement]:
     """Not applied: an earlier transition stands. Its state and the charge it booked."""
     rows = yield q(sql.RES_GET, id=request_id)
@@ -207,29 +233,6 @@ def _kept(request_id: str) -> Flow[Settlement]:
         raise NotFoundError(f"reservation {request_id} does not exist")
     state = ReservationState(s(rows[0], "state"))
     return Settlement(False, state, total_nano=oi(rows[0], "charged_nano"))
-
-
-def _breach(budget: Budget, start: int, used: int, added: int, now: int) -> Flow[list[BudgetAlert]]:
-    """An overrun that leaves `S + H` (`used`, after the booking) above the effective cap: alert,
-    and flag a strict budget.
-
-    `cap_breached` is reported only by the booking that crossed the cap (`S + H` was within it
-    before `added`): once per crossing. Overruns while above the cap do not repeat it; a period
-    that dips back within the cap and crosses again reports a new crossing. `blocked` follows
-    `BUDGET_FLAG`, which sets `review_required_at` only once until `ack-overrun`.
-    """
-    cap = effective_cap(budget, now)
-    if used <= cap:
-        return []
-    kinds: list[AlertKind] = []
-    if used - added <= cap:
-        kinds.append(AlertKind.CAP_BREACHED)
-    if budget.strict_overrun and (yield q(sql.BUDGET_FLAG, id=budget.id, now=now)):
-        kinds.append(AlertKind.BLOCKED)
-    alerts: list[BudgetAlert] = []
-    for kind in kinds:
-        alerts.append((yield from budget_alert(kind, budget, start, used, cap)))
-    return alerts
 
 
 def _blocked(alerts: list[BudgetAlert]) -> tuple[str, ...]:
@@ -242,7 +245,11 @@ def _consuming(attempts: tuple[AttemptRecord, ...]) -> AttemptRecord:
 
 
 def _late_settle(
-    request_id: str, charge: int, attempts: tuple[AttemptRecord, ...], now: int
+    request_id: str,
+    reads: list[list[Row]],
+    charge: int,
+    attempts: tuple[AttemptRecord, ...],
+    now: int,
 ) -> Flow[Settlement]:
     """The sweeper already charged the full hold; book only `max(0, charge - held)` (M-04).
 
@@ -250,12 +257,14 @@ def _late_settle(
     `outcome = 'expired'` marks "not yet late-settled", so a repeat finds nothing to do. The
     reservation's `charged_nano` follows the same `max(held, charge)` as that row.
     """
-    items = yield q(sql.ITEMS_OF, id=request_id)
-    held = max((i(it, "held_nano") for it in items), default=0)
+    locked = _locked_items(reads)
+    held = max((lk.held for lk in locked), default=0)
     over = max(0, charge - held)
+    full = any(passes(lk.period, over) for lk in locked)
     swept = yield q(sql.CALL_SWEEPER_ROW, id=request_id)
     if not swept:
         return (yield from _kept(request_id))
+    attempts = _flagged(attempts) if full else attempts
     used = _consuming(attempts)
     updated = yield q(
         sql.CALL_LATE,
@@ -265,18 +274,22 @@ def _late_settle(
     )
     if not updated:  # another late settle won the race: report what it booked
         return (yield from _kept(request_id))
-    yield q(sql.RES_LATE, id=request_id, charged=max(held, charge))
-    alerts = yield from _book_late(request_id, items if over else [], over, now)
+    yield q(sql.RES_LATE, id=request_id, charged=fit(max(held, charge)))
+    alerts: list[BudgetAlert] = []
+    if over:  # judged on a repaired `held`, as every other booking
+        locked = yield from _sound(locked, gone=True)
+        alerts = yield from _book_late(request_id, locked, over, now)
     yield from _other_calls(request_id, attempts, used, held)
     return Settlement(
         True,
         ReservationState.EXPIRED,
-        over,
-        over,
+        fit(over),
+        fit(over),
         late=True,
         review_flagged=_blocked(alerts),
         alerts=tuple(alerts),
-        total_nano=max(held, charge),
+        total_nano=fit(max(held, charge)),
+        full=full,
     )
 
 
@@ -303,17 +316,16 @@ def _other_calls(
             )
 
 
-def _book_late(request_id: str, items: list[Row], over: int, now: int) -> Flow[list[BudgetAlert]]:
+def _book_late(
+    request_id: str, locked: list[_Item], over: int, now: int
+) -> Flow[list[BudgetAlert]]:
     """Add only the overrun to spent (the hold was already charged in full by the sweeper)."""
     alerts: list[BudgetAlert] = []
-    for item in items:
-        budget = yield from _locked(item)
-        start = i(item, "period_start")
-        yield q(sql.PERIOD_LATE, budget_id=budget.id, period_start=start, over=over)
-        yield q(sql.ITEM_OVERRUN, id=request_id, budget_id=budget.id, over=over)
-        period = (yield q(sql.PERIOD_GET, budget_id=budget.id, period_start=start))[0]
-        used = i(period, "spent_nano") + i(period, "held_nano")
-        alerts += yield from _breach(budget, start, used, over, now)
+    for lk in locked:  # ascending budget id, locked by the settle that found the hold expired
+        yield q(sql.PERIOD_LATE, budget_id=lk.budget.id, period_start=lk.start, over=fit(over))
+        yield q(sql.ITEM_OVERRUN, id=request_id, budget_id=lk.budget.id, over=fit(over))
+        used = lk.period.spent_nano + lk.period.held_nano + over
+        alerts += yield from breach(lk.budget, lk.start, used, over, now)
     return alerts
 
 
@@ -332,9 +344,9 @@ def release_flow(
     if not released:
         return (yield from _kept(request_id))  # swept: the hold was charged, not given back
     res = released[0]
-    locked = _locked_items(reads)
+    locked = yield from _sound(_locked_items(reads))
     writes = [
-        q(sql.PERIOD_RELEASE, budget_id=lk.budget.id, period_start=lk.start, held=lk.held)
+        q(sql.PERIOD_RELEASE, budget_id=lk.budget.id, period_start=lk.start, held=lk.take)
         for lk in locked
     ]
     if res["session_id"] is not None:  # the step is refunded, the session stays
@@ -344,68 +356,3 @@ def release_flow(
     yield from sql.finish(*writes)
     rooms = _rooms(locked, now, spent=0)
     return Settlement(True, ReservationState.RELEASED, rooms=rooms, total_nano=0)
-
-
-def expire_flow(request_id: str, now: int) -> Flow[bool]:
-    """Sweeper: charge the whole hold of one lease-expired reservation. True if it did."""
-    rows = yield q(sql.RES_EXPIRE, id=request_id, now=now)
-    if not rows:
-        return False  # the owner settled first, or someone else swept it
-    res = rows[0]
-    items = yield q(sql.ITEMS_OF, id=request_id)
-    held = max((i(it, "held_nano") for it in items), default=0)
-    for item in items:
-        budget = yield from _locked(item)
-        yield q(
-            sql.PERIOD_BOOK,
-            budget_id=budget.id,
-            period_start=i(item, "period_start"),
-            held=i(item, "held_nano"),
-            charge=i(item, "held_nano"),
-            over=0,
-        )
-    meta = HoldMeta.from_json(s(res, "meta"))
-    guess = meta.candidates[0]  # which deployment was in use is unknown after a crash
-    a = AttemptRecord(
-        1,
-        guess.provider,
-        guess.deployment,
-        guess.price_id,
-        Outcome.EXPIRED,
-        held,
-        i(res, "created_at"),
-        now,
-        native_currency=guess.native_currency,
-        fx_rate_nano=guess.fx_rate_nano,
-    )
-    yield q(
-        sql.CALL_INSERT,
-        **call_params(
-            res,
-            meta,
-            a,
-            hold=held,
-            overrun=0,
-            charged=held,
-            settled_by="sweeper",
-            request_id=request_id,
-        ),
-    )
-    return True
-
-
-def due_flow(now: int, limit: int) -> Flow[list[str]]:
-    rows = yield q(sql.RES_DUE, now=now, limit=limit)
-    return [s(r, "id") for r in rows]
-
-
-def renew_flow(instance: str, ids: tuple[str, ...], until: int) -> Flow[tuple[str, ...]]:
-    """Extend the lease of each named hold that is still pending and owned by this instance.
-
-    Only the ids the caller still owns: a hold whose owner failed to settle must reach the sweeper.
-    One statement for all of them. On Postgres a locked row is skipped, not waited for (a lock wait
-    would fail every renewal): the owner is closing it, or a sweeper is expiring an overdue lease.
-    If that sweep rolls back, the hold stays pending and a later sweep expires it.
-    """
-    rows = yield q(sql.RES_RENEW, ids=json.dumps(list(ids)), owner=instance, until=until)
-    return tuple(sorted(s(r, "id") for r in rows))

@@ -11,16 +11,21 @@ from http import HTTPStatus
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
+from spendgate.core.outcomes import Least
+from spendgate.core.sent import Sent
+from spendgate.providers import billing
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers import openai_usage as wire
 from spendgate.providers.port import (
     CleanRequest,
+    Deployment,
     SseLimits,
     StreamRelay,
     UpstreamError,
     UpstreamRequest,
     UpstreamResponse,
     never_raises_error,
+    never_raises_least,
     never_raises_response,
     never_raises_usage,
 )
@@ -35,6 +40,9 @@ class OpenAIWire:
 
     def validate(self, req: CleanRequest) -> Refusal | None:
         return shapes.validate(req.endpoint, req.body, req.files, remote_ok=self._remote_ok)
+
+    def render(self, req: CleanRequest) -> Sent:
+        return shapes.render(req)
 
     def _check(self, req: CleanRequest) -> None:
         """`translate` checks the allowlist again; raises `Untranslatable`."""
@@ -72,3 +80,26 @@ class OpenAIWire:
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:
         return wire.map_error(response)
+
+    @never_raises_least
+    def least(self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse) -> Least:
+        """An error costs what `_rejected` says; a 200 that says it failed, the hold, as does a
+        transcription that does not split its tokens."""
+        if response.status >= HTTPStatus.BAD_REQUEST:
+            return self._rejected(req, deployment, response)
+        if req.endpoint == shapes.SPEECH:  # audio bytes: nothing to read
+            return Least.NOTHING
+        if req.endpoint == shapes.TRANSCRIPTIONS and wire.unsplit(response):
+            return Least.HOLD  # all of it is charged as audio, and at least the hold (M-40)
+        return billing.answered(response)
+
+    def _rejected(
+        self, req: CleanRequest, deployment: Deployment, response: UpstreamResponse
+    ) -> Least:
+        """OpenAI publishes no rule for a rejected request (checked 2026-12-01: error codes, rate
+        limits, pricing, the services agreement), so only a wrong key or model is free, from its
+        own host, and the rest costs the input part or, where we recognise that output may exist,
+        the hold."""
+        own = billing.at_host(deployment.base_url, *billing.OPENAI)
+        output = wire.may_have_output(response)
+        return billing.rejected(response, self.error(response), own=own, output=output)

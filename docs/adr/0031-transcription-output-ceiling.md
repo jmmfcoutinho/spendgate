@@ -1,6 +1,6 @@
 # ADR-0031: A token-billed transcription holds the model's output limit
 
-**Status:** Accepted
+**Status:** Accepted; the limit of Azure gpt-4o-mini-transcribe is replaced by [ADR-0048](0048-provider-answers-read-on-the-safe-side.md)
 **Date:** 2026-11-27
 
 ## Context
@@ -45,8 +45,8 @@ limit.
 - A custom catalog with a transcription entry that has an output meter and no
   `limits.max_output_tokens` no longer loads; add the model's documented output limit. A
   `spendgate catalog import` from LiteLLM skips such a model and says why.
-- Token-billed speech (an entry with `audio_output_per_mtok`; none is bundled) still lets a key cap
-  lower its hold although no request field bounds the audio either. It is left for a separate
-  change.
+- Token-billed speech (an entry with `audio_output_per_mtok`; none is bundled) was left as it was:
+  a key cap still lowered its hold although no request field bounds the audio either. Amended by
+  [ADR-0042](0042-hold-covers-every-meter.md): such an entry needs the limit too and is held at it.
 - Not guaranteed: the limit is the provider's documented one. A provider that bills more than it
   documents is booked in full as overrun (M-03).

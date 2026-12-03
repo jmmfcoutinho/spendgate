@@ -17,10 +17,11 @@ from typing import NoReturn
 import pytest
 from starlette.requests import Request
 from starlette.responses import Response
+from starlette.types import Message
 
 from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
-from spendgate.core.outcomes import ReservationState
+from spendgate.core.outcomes import Least, ReservationState
 from spendgate.gateway.admin_http import AdminContext, Call, guarded
 from spendgate.gateway.logs import INTERNAL_EVENT, configure_json_logging
 from spendgate.gateway.metrics import Metrics
@@ -110,6 +111,12 @@ class BrokenRelay:
         if self._method == "stream_usage":
             boom()
         return self._inner.usage()
+
+    def least(self) -> Least:
+        return self._inner.least()
+
+    def tier(self) -> str | None:
+        return self._inner.tier()
 
 
 def providers(openai: Provider) -> dict[str, Provider]:
@@ -292,10 +299,15 @@ async def test_an_admin_handler_bug_is_reported_with_its_request_id() -> None:
     async def handler(call: Call) -> Response:
         boom()
 
-    ctx = AdminContext(None, None, None, lambda: 0, 0, trusted_actor="test")  # type: ignore[arg-type]
+    async def receive() -> Message:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    ctx = AdminContext(
+        None, None, None, lambda: 0, 0, trusted_actor="test", body_timeout=30.0  # type: ignore[arg-type]
+    )  # fmt: skip
     view = guarded(ctx, AdminScope.USAGE_READ, handler)
     with json_log() as sink:
-        response = await view(Request({"type": "http", "method": "GET", "headers": []}))
+        response = await view(Request({"type": "http", "method": "GET", "headers": []}, receive))
         assert response.status_code == 500
         (event,) = internal_lines(sink)
         assert event["where"] == "admin.handler" and event["error_class"] == "KeyError"

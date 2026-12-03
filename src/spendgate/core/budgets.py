@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from spendgate.core.errors import ErrorCode, LimitName, Refusal
-from spendgate.core.money import Money
+from spendgate.core.money import INT64_MAX, MAX_AMOUNT, Money
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _MS = timedelta(milliseconds=1)
@@ -41,6 +41,8 @@ class Grant:
     def __post_init__(self) -> None:
         if self.amount_nano <= 0 or self.valid_until <= self.valid_from:
             raise ValueError("a grant needs a positive amount and a non-empty window")
+        if self.amount_nano > INT64_MAX:
+            raise ValueError(f"a grant must be at most {MAX_AMOUNT}")
 
     def active(self, now: int) -> bool:
         return self.valid_from <= now < self.valid_until
@@ -65,6 +67,8 @@ class Budget:
     def __post_init__(self) -> None:
         if self.cap_nano < 0:
             raise ValueError("cap_nano must not be negative")
+        if self.cap_nano > INT64_MAX:
+            raise ValueError(f"a cap must be at most {MAX_AMOUNT}")
         if not _SOFT_PCT_MIN <= self.soft_pct <= _SOFT_PCT_MAX:
             raise ValueError("soft_pct must be between 1 and 99")
 
@@ -149,8 +153,33 @@ def next_period_start(period: Period, now: int) -> int | None:
 
 
 def effective_cap(budget: Budget, now: int) -> int:
-    """`cap_nano` plus every grant active at `now`."""
-    return budget.cap_nano + sum(g.amount_nano for g in budget.grants if g.active(now))
+    """`cap_nano` plus every grant active at `now`, at most what the ledger can store.
+
+    New caps and grants cannot add up to more (`peak_cap`, M-21); grants stored before that rule
+    can, and the part that no column could hold is no room (M-22).
+    """
+    total = budget.cap_nano + sum(g.amount_nano for g in budget.grants if g.active(now))
+    return min(total, INT64_MAX)
+
+
+def peak_cap(budget: Budget, now: int) -> int:
+    """The largest `cap_nano` plus active grants at any instant from `now` on, not clamped."""
+    steps = [
+        step
+        for g in budget.grants
+        if g.valid_until > now
+        for step in ((max(g.valid_from, now), g.amount_nano), (g.valid_until, -g.amount_nano))
+    ]
+    level = peak = budget.cap_nano
+    for _, change in sorted(steps):  # at one instant the ends sort before the starts
+        level += change
+        peak = max(peak, level)
+    return peak
+
+
+def fits_int64(budget: Budget, now: int) -> bool:
+    """Whether the effective cap can be stored now and at every later instant (M-21)."""
+    return peak_cap(budget, now) <= INT64_MAX
 
 
 def normalise_excess(state: PeriodState, effective: int, *, allow_shrink: bool = False) -> int:
@@ -160,7 +189,7 @@ def normalise_excess(state: PeriodState, effective: int, *, allow_shrink: bool =
     overrun, so I1 (`S + H <= eff + ovr + exc`) holds once this has run.
     """
     needed = max(0, state.spent_nano + state.held_nano - effective - state.overrun_nano)
-    return needed if allow_shrink else max(state.excess_nano, needed)
+    return min(needed if allow_shrink else max(state.excess_nano, needed), INT64_MAX)
 
 
 def invariant_holds(state: PeriodState, effective: int) -> bool:
@@ -216,8 +245,9 @@ def check_admission(
 ) -> Admission:
     """May a hold of `worst_nano` enter this budget period? (admission step 4)
 
-    Refuses while an overrun review is pending, or when `S + H + worst > eff`. A soft-threshold
-    crossing comes back as a warning on an admitted call.
+    Refuses while an overrun review is pending, or when `S + H + worst > eff`, or when `S + H` is
+    all the ledger can store: what went above is not in the sum, so not even a hold of 0 fits
+    (M-22). A soft-threshold crossing comes back as a warning on an admitted call.
     """
     effective = effective_cap(budget, now)
     excess = normalise_excess(state, effective)
@@ -226,7 +256,7 @@ def check_admission(
     hold = Money(worst_nano, currency)
     if budget.review_required_at is not None:
         return Admission(_refusal(budget, remaining, hold, now, review=True), excess)
-    if used + worst_nano > effective:
+    if used + worst_nano > effective or used >= INT64_MAX:
         return Admission(_refusal(budget, remaining, hold, now, review=False), excess)
     warning = None
     if _crossed_soft(budget, state, used + worst_nano, effective):

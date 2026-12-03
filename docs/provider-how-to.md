@@ -16,11 +16,12 @@ out, no HTTP client.
 | `name` | The provider slug; equal to the module name |
 | `validate(req)` | Pure checks of endpoint, body, headers and files against an allowlist, once, before routing. Returns a refusal or `None` |
 | `prepare(deployment)` | Async, awaited just before each `translate`. Ready the credential without blocking the event loop: a token refresh (a blocking network call) runs in a worker thread, one at a time per credential (`providers.refresh.Refreshes`). A static-key adapter does nothing. Raises on a credential fault, like `translate` |
-| `translate(req, deployment)` | Build the upstream request: URL is the configured base plus a fixed path, never anything from the client; adds the credential. Raises `Untranslatable` for a request this provider cannot carry |
+| `render(req)` | The upstream body in full but for the model name, as `core.sent.Sent` (the body to count and how to encode it, `partial(wire_json, body)`): pure, after `validate` and before limits and hold. The hold is sized on it. A converting adapter names its free-form JSON keys (`json_fields`) and marks image payloads with `ImageData`; bound any field you copy. Raises `Untranslatable` for a request this provider cannot carry |
+| `translate(req, deployment)` | Send `req.wire` (render first when it is empty), adding only the model name (`with_field`) and fields fixed by the deployment, such as `service_tier` on OpenAI's own hosts (ADR-0053): the pipeline refuses a body larger than `max_sent_bytes`. URL is the configured base plus a fixed path, never anything from the client; adds the credential. Raises `Untranslatable` for a request this provider cannot carry |
 | `response(req, resp)` | A non-streamed answer in the client's shape (identity unless you convert) |
 | `relay(req, limits)` | A per-request `StreamRelay` that turns upstream bytes into client bytes and remembers usage, enforcing `SseLimits` |
 | `usage(req, resp)` | Normalised `Usage` of a non-streamed answer, or `None` if absent or unreadable |
-| `error(resp)` | Map an error answer to an `UpstreamError` (`sent`, `status`, `retry_after_seconds`); set `deployment_fault` only for a provider code that says our key, account or configured model is wrong, never for an answer to one caller's request (ADR-0033) |
+| `error(resp)` | Map an error answer to an `UpstreamError` (`sent`, `status`, `retry_after_seconds`); set `deployment_fault` only for a provider code that says our key, account or configured model is wrong, never for an answer to one caller's request (ADR-0033); set `by_code_only` when the provider also answers 401 for what a caller sent, so that its 401 counts by that code alone (ADR-0048) |
 
 Rules the pipeline relies on:
 
@@ -37,10 +38,22 @@ Rules the pipeline relies on:
   chunk, a terminal event, the totals sent with the finish reason), never a running total from
   mid-stream: a stream cut, cancelled or stopped before the final usage arrived must return
   `None`, so it is charged the full hold (M-13). Usage followed by more answer (odd order) is
-  not final either. For OpenAI and Azure OpenAI this means an OpenAI-compatible upstream must
+  not final either, nor is one that a later final usage lowers or that something unreadable follows:
+  such a usage is still returned, at the most each part was, and `least()` is the hold
+  (`providers.final_usage`, M-39), so the larger of the two is charged. For OpenAI and Azure OpenAI this means an OpenAI-compatible upstream must
   send the usage-only chunk (`stream_options.include_usage`, which the gateway forces upstream)
   or a terminal Responses event with usage; one that does not is charged the full hold on every
   streamed call.
+- **A price tier the answer names goes in `Usage.service_tier`** (M-46,
+  [ADR-0053](adr/0053-a-call-is-booked-at-the-tier-it-ran-at.md)): the string the answer gives
+  where the provider bills tiers apart, `UNNAMED` (`""`) where the answer names none, `UNKNOWN`
+  where what it names cannot be read (or two parts of a stream disagree), and `None` only where the
+  provider's answers never name one (`core/service_tiers.py`). Read it from where the provider says
+  what served the call, not from an echo of the request. The catalog's `service_tiers` prices it;
+  an unknown tier costs the dearest one, and what `UNNAMED` costs is decided by
+  `core.cost.unnamed_tier` alone. A stream relay's `tier()` says what a stream named before it
+  ended without usage. If your provider bills a tier the account can choose, the adapter must
+  either ask for the standard one or report it.
 - **Forward the held output ceiling, alone.** On chat, Responses and Messages the pipeline sets
   `req.output_ceiling` to the ceiling the hold was sized with. Send exactly that value in the
   provider's one ceiling field and drop every client ceiling field (`max_tokens`,
@@ -50,7 +63,13 @@ Rules the pipeline relies on:
   TLS). Those are free and fail over. Anything else is charged by the settlement rules
   ([how money is protected](how-money-is-protected.md), M-13).
 - **Throttling statuses** that mean "rejected before processing" are not decided here: they come
-  from `providers.<slug>.free_statuses` in the catalog, and may only be 429 or 529.
+  from `providers.<slug>.free_statuses` in the catalog, and may only be 429 (or 529, Anthropic).
+- **What an error costs** is decided by `least`, through `billing.rejected`: the input part of
+  the hold; the full hold where the adapter cannot show that no output was made (`output`) or the
+  answer is not from the provider's own host (`own`); nothing where the provider's own page says so
+  (`free`). Quote the page, its URL and date beside
+  the rule and in ADR-0044's table, and add the case to `tests/contract/providers/test_least.py`.
+  Memory, a forum post or a status code is not a source (M-28).
 - **Errors never echo user content or secrets.** Messages name the field, not the value. Reprs of
   deployments and requests must not show credentials.
 - **Hostile responses are expected.** A stream that is malformed or too large raises

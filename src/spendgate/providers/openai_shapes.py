@@ -11,13 +11,22 @@ import json
 import re
 import secrets
 from collections.abc import Collection, Mapping
+from functools import partial
 from typing import NoReturn
 
 from spendgate.core.audio import AudioError, measure
 from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
 from spendgate.core.media import IMAGE_URL_RULE, inline_image, is_remote
-from spendgate.providers.port import CleanRequest, Json, Untranslatable, held_ceiling
+from spendgate.core.sent import Sent
+from spendgate.providers.port import (
+    CleanRequest,
+    Json,
+    Untranslatable,
+    held_ceiling,
+    wire_json,
+    with_field,
+)
 
 type Body = Mapping[str, Json]
 
@@ -387,8 +396,8 @@ _CEILING_FIELD: Mapping[str, str] = {CHAT: "max_completion_tokens", RESPONSES: "
 _CEILING_SPELLINGS = frozenset({"max_tokens", "max_completion_tokens", "max_output_tokens"})
 
 
-def rebuild(req: CleanRequest, model: str) -> dict[str, Json]:
-    """A fresh body from validated fields only, with the provider's model and the forced fields.
+def rebuild(req: CleanRequest) -> dict[str, Json]:
+    """A fresh body from validated fields only, with the forced fields but not yet the model.
 
     The client's ceiling fields are dropped and `req.output_ceiling`, the one the hold was sized
     with, is sent alone as `max_completion_tokens` (chat): OpenAI honours it over `max_tokens`,
@@ -396,13 +405,11 @@ def rebuild(req: CleanRequest, model: str) -> dict[str, Json]:
     `max_tokens` outright.
     """
     endpoint = req.endpoint
-    allowed = _ALLOWED[endpoint]
-    out: dict[str, Json] = {
-        k: v for k, v in req.body.items() if k in allowed and k not in _CEILING_SPELLINGS
-    }
+    dropped = _CEILING_SPELLINGS | {"model"}  # the deployment's, added by `encode`
+    allowed = _ALLOWED[endpoint] - dropped
+    out: dict[str, Json] = {k: v for k, v in req.body.items() if k in allowed}
     if (name := _CEILING_FIELD.get(endpoint)) is not None:
         out[name] = held_ceiling(req, name)  # refuses a missing, boolean or non-positive one
-    out["model"] = model
     if endpoint in (CHAT, RESPONSES):
         out["store"] = False  # never provider-side storage
     if endpoint == CHAT and out.get("stream") is True:
@@ -410,12 +417,17 @@ def rebuild(req: CleanRequest, model: str) -> dict[str, Json]:
     return out
 
 
+def render(req: CleanRequest) -> Sent:
+    """The body of `rebuild`, measured: the values are the client's own, so the shape is too."""
+    fields = rebuild(req)
+    return Sent(fields, partial(wire_json, fields))
+
+
 def encode(req: CleanRequest, model: str) -> tuple[str, bytes]:
     """Content type and bytes of the upstream body, shared by OpenAI and Azure OpenAI."""
-    fields = rebuild(req, model)
     if req.endpoint == TRANSCRIPTIONS:
-        return multipart(fields, req.files["file"])
-    return "application/json", json.dumps(fields, separators=(",", ":")).encode()
+        return multipart({**rebuild(req), "model": model}, req.files["file"])
+    return "application/json", with_field(req.wire or render(req).wire, "model", model)
 
 
 def injected_include_usage(endpoint: str, body: Body) -> bool:

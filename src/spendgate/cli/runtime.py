@@ -17,6 +17,9 @@ if TYPE_CHECKING:  # the Postgres modules need the optional extra
     from spendgate.ledger import postgres
 
 
+LOCAL_ACTOR = "cli"  # who `admin_audit` names for a change made with `--local`
+
+
 def system_ms() -> int:
     return time.time_ns() // 1_000_000
 
@@ -71,7 +74,12 @@ async def open_runtime(
     if backend.kind == "sqlite" and settings.ledger_path is not None:
         from spendgate.ledger.sqlite import SqliteLedger  # noqa: PLC0415 - only the chosen backend
 
-        sqlite = SqliteLedger.open(settings.ledger_path, currency=currency, migrate=migrate)
+        sqlite = SqliteLedger.open(
+            settings.ledger_path,
+            currency=currency,
+            migrate=migrate,
+            report_wait_s=float(settings.config.ledger.pool_timeout_seconds),
+        )
         ledger = sqlite
         closer: Callable[[], Awaitable[None] | None] = sqlite.close
     elif settings.ledger_dsn is not None:

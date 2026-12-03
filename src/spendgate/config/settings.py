@@ -13,6 +13,7 @@ from spendgate.config.schema import Config
 from spendgate.config.secrets import AZURE_ENTRA, Secret
 from spendgate.core.catalog import Catalog, PriceEntry
 from spendgate.core.health import HealthConfig
+from spendgate.core.hosts import url_host
 from spendgate.core.money import FxSnapshot
 from spendgate.core.policy import model_filter_matches
 
@@ -38,13 +39,32 @@ def is_vertex(provider: str, auth: str) -> bool:
     return provider == "google" and auth == "bearer_token"
 
 
+_OPENAI_HOST = ".api.openai.com"
+
+
+def residency_region(provider: str, base_url: str) -> str | None:
+    """The region of an OpenAI data residency or FedRAMP host (`eu.api.openai.com` -> `eu`).
+
+    OpenAI bills those hosts at their own rates (ADR-0051), so the label is the deployment's
+    region whatever it is: one the catalog does not list leaves the route unpriced. The host is
+    read as the HTTP client that sends the call reads it (`url_host`), and as `billing.at_host`
+    reads it, so a host with the regional price is OpenAI's own on a rejected call too.
+    """
+    if provider != "openai":
+        return None
+    host = url_host(base_url)
+    label = host.removesuffix(_OPENAI_HOST)
+    return label if label != host and label else None
+
+
 @dataclass(frozen=True, slots=True)
 class Route:
     alias: str
     catalog_id: str
     deployments: tuple[ResolvedDeployment, ...]
     # Priced only by entries that list each deployment's Region, never by a region-less one: a
-    # route with a Vertex AI deployment, whose region-less entries are Gemini API prices (ADR-0034).
+    # route with a Vertex AI deployment, whose region-less entries are Gemini API prices
+    # (ADR-0034), or one on an OpenAI data residency or FedRAMP host (ADR-0051).
     listed_only: bool = False
 
     def price(self, catalog: Catalog, now: int) -> PriceEntry:
@@ -81,6 +101,7 @@ class Settings:
     ledger_path: Path | None  # sqlite only, resolved against the config file's directory
     routes: Mapping[str, Route]
     alert_webhook: WebhookTarget | None = None  # `spendgate serve` posts budget warnings here
+    override_warnings: tuple[str, ...] = ()  # own regional prices older than own global ones
 
     @property
     def ledger_currency(self) -> str:
@@ -135,6 +156,10 @@ class Settings:
             f"{len(ids)} unverified catalog {verb} a verified price of the same id: "
             f"{', '.join(ids[:_IDS_SHOWN])}{more}"
         )
+
+    def outdated_overrides_summary(self, now_ms: int | None) -> str | None:
+        """One warning line when a later-dated bundled entry supersedes an override, or None."""
+        return outdated_summary(self.catalog, now_ms)
 
     def unlisted_regions(self) -> list[str]:
         """A warning per routed deployment Region that no entry of its Region-scoped id lists.
@@ -218,6 +243,22 @@ def unverified_summary(catalog: Catalog) -> str | None:
     )
 
 
+def outdated_summary(catalog: Catalog, now_ms: int | None) -> str | None:
+    """Each override a bundled entry supersedes on `now_ms` or later, and by which: one warning."""
+    by: dict[str, list[str]] = {}
+    for ours, bundled in catalog.bundled_over_override(now_ms):
+        by.setdefault(ours, []).append(bundled)
+    if not by:
+        return None
+    shown = ", ".join(f"{o} by {' and '.join(b)}" for o, b in list(by.items())[:_IDS_SHOWN])
+    more = f" and {len(by) - _IDS_SHOWN} more" if len(by) > _IDS_SHOWN else ""
+    noun = "entry is" if len(by) == 1 else "entries are"
+    return (
+        f"{len(by)} catalog override {noun} superseded by a bundled entry of the same id dated "
+        f"after it, from that entry's date: {shown}{more}"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class CheckReport:
     """Result of `check_config`: nothing is started."""
@@ -229,6 +270,10 @@ class CheckReport:
     superseded: str | None = None  # warning line when unverified entries replace verified ones
     unlisted_regions: tuple[str, ...] = ()  # deployment Regions their Region-scoped id never lists
     entra: str | None = None  # warning line when Entra ID may sign in as any identity of the host
+    outdated_overrides: str | None = (
+        None  # warning line when a bundled entry supersedes an override
+    )
+    override_warnings: tuple[str, ...] = ()  # own regional prices older than own global ones
 
     @property
     def ok(self) -> bool:

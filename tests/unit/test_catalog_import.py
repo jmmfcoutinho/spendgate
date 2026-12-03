@@ -7,6 +7,7 @@ fetcher or an httpx MockTransport, and the clock is passed in.
 import json
 from collections.abc import Callable
 from datetime import date
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -450,3 +451,91 @@ def test_force_replaces_the_file_in_one_step_and_leaves_no_temp_file(
     assert run("--from-file", str(FIXTURE), "--out", str(out), "--force") == EXIT_OK
     assert sorted(p.name for p in tmp_path.iterdir()) == ["extra.yaml"]
     assert models(out)[0]["id"] == "openai/gpt-6-new"
+
+
+# --- Anthropic cache writes (M-27) -----------------------------------------------------------
+
+WRITE_5M, WRITE_1H = "cache_creation_input_token_cost", "cache_creation_input_token_cost_above_1hr"
+CHEAP_WRITE = "cache_write_per_mtok below twice input_per_mtok (cannot be the 1-hour price)"
+WIDE = "7" * 80  # its double has 81 digits
+
+
+def claude(provider: str = "anthropic", **costs: str) -> str:
+    """A LiteLLM spec as JSON text: the numbers are written out, never through a float."""
+    key = "claude-q9-test" if provider == "anthropic" else "anthropic.claude-q9-test"
+    numbers = {"output_cost_per_token": "1e-05", "max_output_tokens": "8192"} | costs
+    rest = ", ".join(f'"{name}": {value}' for name, value in numbers.items())
+    return f'"{key}": {{"litellm_provider": "{provider}", "mode": "chat", {rest}}}'
+
+
+@pytest.mark.parametrize(
+    ("costs", "skipped"),
+    [
+        pytest.param({WRITE_5M: "2.5e-06"}, True, id="only the 5-minute price (1.25x)"),
+        pytest.param({WRITE_5M: "2.5e-06", WRITE_1H: "3.9e-06"}, True, id="1-hour below"),
+        pytest.param({WRITE_1H: f"0.00000399{'9' * 20}"}, True, id="below in the last digit"),
+        pytest.param({WRITE_5M: "2.5e-06", WRITE_1H: "4e-06"}, False, id="1-hour equal"),
+        pytest.param({WRITE_1H: "0.000004000"}, False, id="equal, written otherwise"),
+        pytest.param({WRITE_1H: f"0.000004{'0' * 20}1"}, False, id="above in the last digit"),
+        pytest.param({WRITE_1H: "8e-06"}, False, id="above"),
+        pytest.param({WRITE_5M: "4e-06"}, False, id="only a 5-minute price, at twice"),
+    ],
+)
+def test_m27_an_anthropic_draft_with_a_write_price_below_twice_the_input_price_is_skipped(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], costs: dict[str, str], skipped: bool
+) -> None:
+    spec = claude(**{"input_cost_per_token": "2e-06"}, **costs)
+    rc, ids, err = import_text(tmp_path, spec + "," + GOOD, capsys)
+    assert rc == EXIT_OK  # the other model is still drafted
+    assert ("anthropic/claude-q9-test" not in ids) == skipped
+    assert "openai/ok-model" in ids
+    assert (f"skipped 'claude-q9-test': {CHEAP_WRITE}" in err) == skipped
+
+
+@pytest.mark.parametrize(("last", "skipped"), [("4", True), ("5", False), ("6", False)])
+def test_m27_the_write_price_is_compared_exactly(last: str, skipped: bool) -> None:
+    # Twice WIDE is 1555...554: rounded to the 80 digits of `_CTX` it would end in 0.
+    doubled = str(2 * int(WIDE))
+    write = {"4": str(2 * int(WIDE) - 1), "5": doubled, "6": str(2 * int(WIDE) + 1)}[last]
+    entry = {
+        "id": "anthropic/x", "mode": "messages", "currency": "USD",
+        "effective_from": "2026-11-18", "source_url": "https://example.com/p", "verified": False,
+        "meters": {
+            "input_per_mtok": WIDE, "cache_write_per_mtok": write, "output_per_mtok": "1",
+        },
+        "limits": {"max_output_tokens": 10},
+    }  # fmt: skip
+    assert len(doubled) == 81
+    assert (litellm.entry_problem(entry) == CHEAP_WRITE) == skipped
+
+
+@pytest.mark.parametrize(
+    ("costs", "why"),
+    [
+        ({"input_cost_per_token": "2e-06"}, "needs cache_write_per_mtok"),
+        ({WRITE_1H: "4e-06"}, "needs input_per_mtok"),
+        ({}, "needs input_per_mtok"),
+    ],
+)
+def test_m27_an_anthropic_draft_without_either_price_is_skipped_by_the_entry_rules(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], costs: dict[str, str], why: str
+) -> None:  # a regression guard
+    rc, ids, err = import_text(tmp_path, claude(**costs) + "," + GOOD, capsys)
+    assert rc == EXIT_OK and ids == ["openai/ok-model"]
+    assert "skipped 'claude-q9-test'" in err and why in err and CHEAP_WRITE not in err
+
+
+@pytest.mark.parametrize("provider", ["bedrock", "openai", "gemini"])
+def test_m27_another_providers_write_price_is_not_compared(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], provider: str
+) -> None:  # a regression guard: only the Anthropic adapter forwards a caller's cache marker
+    spec = claude(provider, **{"input_cost_per_token": "2e-06", WRITE_5M: "2.5e-06"})
+    rc, ids, err = import_text(tmp_path, spec, capsys)
+    assert rc == EXIT_OK and len(ids) == 1 and "skipped" not in err
+
+
+def test_m27_every_bundled_anthropic_entry_would_be_drafted() -> None:
+    bundled = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
+    found = [e for e in yaml.safe_load(bundled)["models"] if e["id"].startswith("anthropic/")]
+    assert len(found) >= 18
+    assert [e["id"] for e in found if litellm.entry_problem(e) is not None] == []

@@ -21,26 +21,27 @@ from urllib.parse import urlsplit
 import httpx
 
 from spendgate import package_version
-from spendgate.cli import catalog, serve
+from spendgate.cli import admin_keys, catalog, serve
 from spendgate.cli.client import (
     EXIT_AUTH,
     EXIT_CONFIG,
     EXIT_OK,
+    EXIT_REFUSED,
     EXIT_UNAVAILABLE,
     Client,
     CliError,
 )
 from spendgate.cli.commands import COMMANDS, Command
-from spendgate.cli.runtime import open_runtime
+from spendgate.cli.runtime import LOCAL_ACTOR, open_runtime
 from spendgate.config import ConfigError, read_config
 from spendgate.gateway.admin import create_admin_app
 from spendgate.gateway.admin_http import AdminContext
-from spendgate.ledger.port import LedgerUnavailable
+from spendgate.gateway.bootstrap import BootstrapError
+from spendgate.ledger.port import ConflictError, LedgerUnavailable
 
 FALLBACK_URL = "http://127.0.0.1:8080"  # no --url, $SPENDGATE_URL or config: the README's listen
 ENV_KEY, ENV_URL, ENV_CONFIG = "SPENDGATE_ADMIN_KEY", "SPENDGATE_URL", "SPENDGATE_CONFIG"
 DEFAULT_CONFIG = "spendgate.yaml"
-LOCAL_ACTOR = "cli"
 _WILDCARD = {"0.0.0.0": "127.0.0.1", "::": "::1"}  # noqa: S104 - a bind-all address, mapped away
 
 
@@ -98,6 +99,9 @@ def _keys(top: Sub, common: argparse.ArgumentParser) -> None:
     ls = _leaf(sub, "list", common, "list keys (never shows secrets)")
     ls.add_argument("--scope")
     ls.add_argument("--include-revoked", action="store_true")
+    ls.add_argument(
+        "--on-session", action="store_true", help="only keys on a session scope (they cannot spend)"
+    )
     _leaf(sub, "revoke", common, "revoke a key now").add_argument("key_id")
     r = _leaf(sub, "rotate", common, "issue a replacement; the old key lives on for a grace period")
     r.add_argument("key_id")
@@ -150,6 +154,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="write new bootstrap key secrets to PATH (a new 0600 file) instead of the terminal",
     )
     _keys(top, common)
+    admin_keys.add_parser(top, common)
     _budgets(top, common)
     kill = _group(top, "kill", "kill switches")
     on = _leaf(kill, "on", common, "engage a kill switch (global unless a target is given)")
@@ -271,6 +276,8 @@ def _dispatch(args: argparse.Namespace) -> int:
             return serve.run_migrate(
                 args.config, bootstrap=args.bootstrap, secrets_file=args.secrets_file
             )
+        case "admin-keys":  # the host only: no request, no admin key
+            return admin_keys.run(args)
         case _:
             return asyncio.run(_run_admin(args))
 
@@ -282,6 +289,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     except CliError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return exc.code
+    except BootstrapError as exc:  # what `check-config` says too
+        for problem in exc.problems:
+            print(f"error: {problem}", file=sys.stderr)
+        return EXIT_CONFIG
+    except ConflictError as exc:  # someone else changed the same thing at the same time
+        print(f"error: conflict: {exc}", file=sys.stderr)
+        return EXIT_REFUSED
     except LedgerUnavailable as exc:  # at open: a schema behind or ahead, or no database
         print(f"error: {exc}", file=sys.stderr)
         return EXIT_UNAVAILABLE

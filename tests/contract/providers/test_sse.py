@@ -1,8 +1,12 @@
 """The shared SSE codec: incremental parsing, limits, serialisation round trip."""
 
+import re
+
 import pytest
 
 from spendgate.core.cost import Usage
+from spendgate.core.outcomes import Least
+from spendgate.providers import sse
 from spendgate.providers.port import SseEvent, SseLimits, StreamBroken, StreamLimitExceeded
 from spendgate.providers.sse import SseParser, SseRelay, StreamMeter, asked_for_usage, serialise
 
@@ -83,6 +87,8 @@ def test_asked_for_usage_reads_only_an_explicit_true() -> None:
 class _Last:
     def __init__(self) -> None:
         self.seen: list[SseEvent] = []
+        self.failed = False
+        self.doubtful = False
 
     def feed(self, event: SseEvent) -> None:
         self.seen.append(event)
@@ -97,3 +103,100 @@ def test_the_relay_reads_every_event_but_hides_what_it_is_told_to() -> None:
     out = relay.feed(b"data: a\n\ndata: secret\n\n") + relay.close()
     assert out == b"data: a\n\n"
     assert len(reader.seen) == 2 and relay.usage() == Usage(input_tokens=2)
+    assert relay.least() is Least.NOTHING
+    reader.doubtful = True
+    assert relay.least() is Least.HOLD
+
+
+def test_an_unfinished_event_and_its_next_line_share_the_event_limit() -> None:
+    """Together they are what a stream holds: apart, they could be twice the event limit."""
+    parser = SseParser(SseLimits(max_line_bytes=20, max_event_bytes=20))
+    assert parser.feed(b"data: 12345\n") == []
+    with pytest.raises(StreamLimitExceeded):
+        parser.feed(b"data: 123456789")
+
+
+class _Searched:
+    """The parser's line-end pattern, counting the bytes it is asked to look at."""
+
+    def __init__(self) -> None:
+        self.real, self.looked_at = sse._LINE_END, 0
+
+    def search(self, buf: bytearray, pos: int = 0) -> re.Match[bytes] | None:
+        match = self.real.search(buf, pos)
+        self.looked_at += (match.end() if match else len(buf)) - pos
+        return match
+
+
+def test_a_long_line_in_many_chunks_is_searched_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Searching the whole buffer again at every chunk would make a long line quadratic."""
+    counted = _Searched()
+    monkeypatch.setattr(sse, "_LINE_END", counted)
+    parser = SseParser()
+    wire = b"data: " + b"x" * 5_000 + b"\r\n\r\n"  # split between CR and LF as well
+    events = [e for i in range(len(wire)) for e in parser.feed(wire[i : i + 1])]
+    assert events == [SseEvent(None, "x" * 5_000)]
+    assert counted.looked_at <= 2 * len(wire)
+
+
+def test_an_event_of_one_line_up_to_the_default_limit_parses_whatever_its_size() -> None:
+    data = "y" * (1024 * 1024 - 7)
+    assert parse(f"data: {data}\n\n".encode()) == [SseEvent(None, data)]
+    with pytest.raises(StreamLimitExceeded):
+        parse(f"data: {data}y\n\n".encode())
+
+
+def test_data_lines_keep_their_empty_values_and_their_order() -> None:
+    assert parse(b"data\ndata:\ndata: a\n\n") == [SseEvent(None, "\n\na")]
+    assert parse(b"event\ndata:\n\n") == [SseEvent("", "")]
+
+
+def test_only_one_leading_space_of_a_value_is_removed() -> None:
+    assert parse(b"event:  e\ndata:  two spaces\n\n") == [SseEvent(" e", " two spaces")]
+
+
+def test_a_stream_cut_between_its_data_line_and_the_blank_line_is_broken() -> None:
+    parser = SseParser()
+    assert parser.feed(b"data: whole\n") == []
+    with pytest.raises(StreamBroken):
+        parser.close()
+
+
+@pytest.mark.parametrize("size", [1, 2, 7, 1_000])
+def test_a_line_that_is_both_too_long_and_not_utf8_is_too_long_whatever_the_chunking(
+    size: int,
+) -> None:
+    """The limit is the caller's doing and the bytes the provider's: one must not become the other
+    with the way the bytes arrive."""
+    parser, wire = SseParser(SseLimits(max_event_bytes=20)), b"data: \xff" + b"x" * 40 + b"\n\n"
+    with pytest.raises(StreamLimitExceeded):
+        for i in range(0, len(wire), size):
+            parser.feed(wire[i : i + size])
+
+
+@pytest.mark.parametrize("size", [1, 3, 10, 1_000])
+def test_a_fault_before_the_stream_limit_is_that_fault_whatever_the_chunking(size: int) -> None:
+    parser, wire = SseParser(SseLimits(max_stream_bytes=40)), b"data: \xff\n\n" + b": x\n" * 40
+    with pytest.raises(StreamBroken) as raised:
+        for i in range(0, len(wire), size):
+            parser.feed(wire[i : i + size])
+    assert not isinstance(raised.value, StreamLimitExceeded)
+
+
+@pytest.mark.parametrize("size", [1, 3, 10, 1_000])
+def test_a_stream_may_fill_its_limit_and_not_pass_it(size: int) -> None:
+    wire = b"data: abcd\n\n" * 4
+    limits = SseLimits(max_stream_bytes=len(wire))
+    parser = SseParser(limits)
+    events = [e for i in range(0, len(wire), size) for e in parser.feed(wire[i : i + size])]
+    assert events == [SseEvent(None, "abcd")] * 4
+    with pytest.raises(StreamLimitExceeded):
+        parser.feed(b"\n")
+
+
+@pytest.mark.parametrize("size", [1, 3, 10, 1_000])
+def test_a_fault_after_the_stream_limit_is_never_reached_whatever_the_chunking(size: int) -> None:
+    parser, wire = SseParser(SseLimits(max_stream_bytes=40)), b": x\n" * 12 + b"data: \xff\n\n"
+    with pytest.raises(StreamLimitExceeded):
+        for i in range(0, len(wire), size):
+            parser.feed(wire[i : i + size])

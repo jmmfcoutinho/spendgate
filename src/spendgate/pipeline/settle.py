@@ -8,18 +8,19 @@ Charging comes only from `core.outcomes.charge` (M-13); nothing here prices a fa
 
 import logging
 from dataclasses import astuple, dataclass, field, replace
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 from spendgate.core.catalog import Catalog, PriceEntry
-from spendgate.core.cost import UnpricedUsage, Usage, actual_cost
+from spendgate.core.cost import UnpricedUsage, Usage, actual_cost, tier_factor, unnamed_tier
 from spendgate.core.failures import CallErrorCode
-from spendgate.core.money import Money
-from spendgate.core.outcomes import Outcome, charge
+from spendgate.core.money import INT64_MAX, Money
+from spendgate.core.outcomes import Least, Outcome, charge
+from spendgate.core.service_tiers import UNNAMED
 from spendgate.ledger.port import AttemptRecord
 from spendgate.ledger.port import Usage as LedgerUsage
+from spendgate.pipeline.departure import Departure
 
 _MS = 1000
-INT64_MAX = 2**63 - 1  # the ledger's integer column: nothing larger can be booked as reported
 _log = logging.getLogger("spendgate.pipeline")
 # C-22: reported usage worth more than this many holds is booked in full but flagged for review.
 # The hold already contains the full output ceiling, so an honest call stays far below it.
@@ -33,6 +34,17 @@ class Pricing:
     entry: PriceEntry
     fx_rate_nano: int
     worst: Money  # ledger currency: the hold
+    # The same hold without its output ceiling: what a rejected prompt may cost. None: not known
+    # apart, so the whole hold stands for it.
+    worst_input: Money | None = None
+
+    def at_least(self, least: Least | None) -> Money | None:
+        """`least` in ledger money; None when no answer was read (the outcome's rule decides)."""
+        if least is None:
+            return None
+        if least is Least.NOTHING:
+            return Money.zero(self.worst.currency)
+        return self.worst_input or self.worst if least is Least.INPUT else self.worst
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,24 +52,29 @@ class Reading:
     """What one attempt's reported usage is worth, priced once (CR-04, CR-08).
 
     `cost` None means "charge the full hold": no usage, a meter the entry cannot price, or
-    (`absurd`) usage the ledger cannot store. An absurd reading keeps no usage at all.
+    (`absurd`) usage the ledger cannot store. An absurd reading keeps no usage at all. `unsure`:
+    the answer names a service tier its entry cannot price, so the call costs at least the hold
+    (M-46).
     """
 
     usage: Usage | None = None
     native: Money | None = None
     cost: Money | None = None  # ledger currency
     absurd: bool = False
+    unsure: bool = False
 
 
 @dataclass(frozen=True, slots=True)
 class Flight:
-    """An attempt whose request is being sent: a cancel from here on counts as sent (M-13)."""
+    """An attempt under way: a cancel from here on counts as sent (M-13) unless `departure` knows
+    that nothing of it has left."""
 
     number: int
     provider: str
     deployment: str
     started_at: int
     region: str | None = None  # the deployment's: names a Region-scoped price on the row
+    departure: Departure = field(default_factory=Departure)
 
 
 @dataclass(slots=True)
@@ -71,11 +88,23 @@ class Book:
     flight: Flight | None = None
     actual: Money | None = None  # ledger-currency cost of the last attempt's usage, if known
     usage: Usage | None = None
+    least: Least | None = None  # the least the last attempt's answer may cost (M-28)
+    stop_code: CallErrorCode | None = None  # why the gateway cut the attempt in flight (ADR-0045)
     budget_ids: frozenset[str] | None = None  # what the hold took: the headers report only these
+    # What the tier a stream named multiplies its hold by when no usage was read (M-46).
+    unread: Decimal = Decimal(1)
 
-    def note(self, reading: Reading) -> None:
-        """Remember what the attempt that just ended is worth (what `decide` charges)."""
+    def note(self, reading: Reading, least: Least, tier: str | None = None) -> None:
+        """Remember what the attempt that just ended is worth (what `decide` charges). `tier`: the
+        service tier a stream named before it ended; charged on the hold if no usage was read."""
         self.usage, self.actual = reading.usage, reading.cost
+        self.least = Least.HOLD if reading.unsure else least
+        self.unread = max(Decimal(1), tier_factor(self.pricing.entry, tier)[0])
+
+    @property
+    def sent(self) -> bool:
+        """The attempt under way may have reached the provider."""
+        return self.flight is not None and self.flight.departure.sent
 
     @property
     def next_number(self) -> int:
@@ -91,6 +120,7 @@ class Decision:
     attempts: tuple[AttemptRecord, ...]
     outcome: Outcome
     deployment: str
+    over: bool = False  # the charge is above the hold: the sweeper's charge would not cover it
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,8 +161,13 @@ def _fits(usage: Usage) -> bool:
     return all(abs(v) <= INT64_MAX for v in astuple(ledger_usage(usage)))
 
 
-def read_usage(catalog: Catalog, entry: PriceEntry, usage: Usage | None) -> Reading:
+def read_usage(
+    catalog: Catalog, entry: PriceEntry, usage: Usage | None, *, openai_host: bool
+) -> Reading:
     """Price reported usage once. Anything unreadable or unstorable charges the full hold.
+
+    `openai_host`: the deployment is on OpenAI's own host, where an answer that names no service
+    tier is priced by `unnamed_tier` (M-46).
 
     A meter the entry cannot price keeps the usage for the record but no cost. Usage whose
     counters or price do not fit the ledger's int64 is `absurd` (C-22, M-03): the hold is charged
@@ -140,6 +175,8 @@ def read_usage(catalog: Catalog, entry: PriceEntry, usage: Usage | None) -> Read
     """
     if usage is None:
         return Reading()
+    if usage.service_tier == UNNAMED:
+        usage = replace(usage, service_tier=unnamed_tier(entry, openai_host))
     try:
         if not _fits(usage):
             return Reading(absurd=True)
@@ -151,7 +188,14 @@ def read_usage(catalog: Catalog, entry: PriceEntry, usage: Usage | None) -> Read
         return Reading(absurd=True)
     if max(native.nano, cost.nano) > INT64_MAX:
         return Reading(absurd=True)
-    return Reading(usage, native, cost)
+    _, sure = tier_factor(entry, usage.service_tier)
+    return Reading(usage, native, cost, unsure=not sure)
+
+
+def at_tier(hold: Money, factor: Decimal) -> Money:
+    """The hold at the tier a stream named, rounded up and storable (M-46)."""
+    nano = (Decimal(hold.nano) * factor).to_integral_value(rounding=ROUND_CEILING)
+    return Money(min(int(nano), INT64_MAX), hold.currency)
 
 
 def needs_review(request_id: str, reading: Reading, hold: Money) -> bool:
@@ -177,6 +221,11 @@ def flag_review(request_id: str, actual: Money | None, hold: Money) -> bool:
         hold.format(),
     )
     return True
+
+
+def log_full(request_id: str) -> None:
+    """C-22, M-22: the ledger booked a charge up to what a period can hold and flagged the call."""
+    _log.warning("charge filled a budget period, flagged for review request_id=%s", request_id)
 
 
 def fx_rate_nano(catalog: Catalog, currency: str) -> int:
@@ -228,12 +277,26 @@ def attempt_record(  # noqa: PLR0913 - one attempt's facts, built in exactly one
 def decide(book: Book, interrupted: Outcome | None, now: int) -> Decision:
     """Release or settle. `interrupted` is how the in-flight attempt ended without an answer
     (cancel, gateway error): it counts as sent, so it settles at the full hold unless usage was
-    seen (it cannot have been)."""
+    seen (it cannot have been), or its head was one of the `free_statuses`. One of which nothing
+    has left is no attempt."""
     hold = book.pricing.worst
     attempts = list(book.attempts)
-    if book.flight is not None:
+    if book.flight is not None and book.sent:
         outcome = interrupted or Outcome.INTERNAL_ERROR
-        attempts.append(attempt_record(book, book.flight, outcome, now, error_code=outcome))
+        left, code = book.flight.departure, book.stop_code or outcome
+        if left.free:  # the head said that nothing was done; only its body was still to come
+            outcome = Outcome.THROTTLED
+        attempts.append(
+            attempt_record(
+                book,
+                book.flight,
+                outcome,
+                now,
+                status=left.status,
+                not_processed=left.free,
+                error_code=code,
+            )
+        )
     if not attempts:  # nothing was ever sent: release with no `calls` row at all
         return Decision(
             True, Money.zero(hold.currency), (), interrupted or book.idle_outcome, book.label
@@ -243,7 +306,14 @@ def decide(book: Book, interrupted: Outcome | None, now: int) -> Decision:
         last = attempts[-1]
         return Decision(True, Money.zero(hold.currency), released, last.outcome, last.deployment)
     last = attempts[-1]
-    actual = book.actual if book.flight is None else None
-    amount = charge(last.outcome, actual, hold, not_processed=last.not_processed)
+    read = book.flight is None  # an attempt still in flight has no answer: nothing was read
+    amount = charge(
+        last.outcome,
+        book.actual if read else None,
+        at_tier(hold, book.unread) if read else hold,
+        not_processed=last.not_processed,
+        least=book.pricing.at_least(book.least if read else None),
+    )
     attempts[-1] = replace(last, charged_nano=amount.nano)
-    return Decision(False, amount, tuple(attempts), last.outcome, last.deployment)
+    over = amount.nano > hold.nano
+    return Decision(False, amount, tuple(attempts), last.outcome, last.deployment, over)

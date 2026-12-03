@@ -25,7 +25,8 @@ Issue #32 found three gaps in how `serve` behaves behind a load balancer or an o
   reported as the warning `kill_switch_engaged: ...` on `GET /admin/v1/readiness`, and a failed
   read of the switch as the warning `kill_switch_probe_failed`; the data-port `/readyz` still
   answers with the status alone (SR-06). Refusals stay in the pipeline:
-  `kill_switch` (503) with the JSON error body, and running streams end within one heartbeat.
+  `kill_switch` (503) with the JSON error body, and running streams end at a heartbeat that can read
+  the switches, the next one or the one after; what else ends, and when none can, is in [ADR-0045](0045-an-accepted-stop-is-applied.md).
 - Two new `server` keys, passed to uvicorn for the data listener and the admin listener:
   - `keep_alive_seconds` (default 75): uvicorn's `timeout_keep_alive`. 75 s is above the common
     60 s load balancer idle timeout, so the balancer closes an idle connection first.

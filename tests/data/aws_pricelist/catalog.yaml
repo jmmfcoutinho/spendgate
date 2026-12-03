@@ -11,7 +11,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://example.com/pricing
     verified: false
-    meters: { input_per_mtok: "1", output_per_mtok: "5" }
+    meters: { input_per_mtok: "1", cache_write_per_mtok: "2", output_per_mtok: "5" }
     limits: { max_output_tokens: 1000 }
 
   # Hand-written comments above the block stay.

@@ -354,6 +354,11 @@ def _warn_if_priced(catalog: Catalog, as_id: str, regions: tuple[str, ...], day:
         except ModelNotPriced:
             continue
         where = f" in region {region}" if region is not None else ""
+        if region is not None and current.regions is None:  # ADR-0034, ADR-0051
+            where += (
+                " only by its region-less entry, which a Vertex AI or OpenAI data residency "
+                "route never takes"
+            )
         print(
             f"warning: {as_id} is already priced{where} ({current.price_id_in(region)}); from "
             f"{day} the stand-in supersedes it, and check-config warns if that price was verified",

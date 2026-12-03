@@ -161,3 +161,22 @@ def test_a_route_within_one_price_group_resolves_to_one_entry() -> None:
         CATALOG.lookup_route(
             "azure_openai", "datazone.gpt-6-luna", ["westeurope", "eastus2"], NOW_MS
         )
+
+
+# "Token limits", ai.azure.com/catalog/models/<model>, read 2026-12-01.
+MICROSOFTS_TRANSCRIPT_LIMITS = {
+    "gpt-4o-transcribe": 2000,
+    "gpt-4o-mini-transcribe": 4096,
+    "gpt-4o-transcribe-diarize": 2000,
+}
+
+
+@pytest.mark.parametrize(("model", "limit"), MICROSOFTS_TRANSCRIPT_LIMITS.items())
+def test_m19_an_azure_transcript_is_held_at_the_limit_microsoft_documents(
+    model: str, limit: int
+) -> None:
+    """No request field bounds a transcript, so a limit below the real one is spent past the cap."""
+    names = {f"azure_openai/{prefix}{model}" for prefix in ("", *PREFIXES)}
+    rows = [m for m in DOC["models"] if m["id"] in names and "output_per_mtok" in m["meters"]]
+    assert len(rows) >= 2
+    assert {m["limits"]["max_output_tokens"] for m in rows} == {limit}

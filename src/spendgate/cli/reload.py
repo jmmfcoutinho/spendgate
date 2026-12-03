@@ -19,7 +19,7 @@ from asyncio import AbstractEventLoop
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 
-from spendgate.config import Reread, Settings, reread_file_secrets
+from spendgate.config import Reread, Secret, Settings, reread_file_secrets
 from spendgate.gateway.logs import log_event
 from spendgate.pipeline.pipeline import Pipeline
 
@@ -30,18 +30,19 @@ type Reader = Callable[[Settings], Reread]  # blocking file reads
 class SecretReload:
     """The SIGHUP handler: schedules one reload task; signals during a reload coalesce."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - what a reload reaches, then keyword-only options
         self,
         settings: Settings,
         pipeline: Pipeline,
         logger: logging.Logger,
         rotate_dsn: Callable[[str], bool] | None = None,
         *,
+        resign: Callable[[Secret], None] | None = None,
         read: Reader = reread_file_secrets,
     ) -> None:
         self._settings = settings
         self._pipeline, self._logger, self._rotate_dsn = pipeline, logger, rotate_dsn
-        self._read = read
+        self._read, self._resign = read, resign
         self._task: asyncio.Task[None] | None = None  # kept: the loop holds tasks only weakly
         self._again = False  # a SIGHUP arrived while a reload ran: read once more after it
         self._closed = False
@@ -95,6 +96,8 @@ class SecretReload:
             failed.append((DSN_PATH, problem))
             new = replace(new, ledger_dsn=self._settings.ledger_dsn)
         commit(new)
+        if self._resign is not None and new.alert_webhook is not None:
+            self._resign(new.alert_webhook.signing_secret)
         self._settings = new
         for where, reason in failed:
             log_event(

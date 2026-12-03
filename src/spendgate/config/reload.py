@@ -64,13 +64,19 @@ def _route(settings: Settings, alias: str, route: Route, run: _Pass) -> Route:
 
 
 def reread_file_secrets(settings: Settings) -> Reread:
-    """`settings` with every `file:` provider credential and the ledger DSN read again."""
+    """`settings` with every `file:` provider credential, the ledger DSN and the budget webhook's
+    signing secret read again. Not the webhook's URL: another address is a restart, as for a DSN."""
     run = _Pass()
     routes = {alias: _route(settings, alias, r, run) for alias, r in settings.routes.items()}
     backend = settings.config.ledger.backend
     dsn = settings.ledger_dsn
     if backend.kind == "postgres":
         dsn = run.fresh(backend.dsn, "ledger.backend.dsn", dsn)
+    spec, hook = settings.config.alerts.webhook, settings.alert_webhook
+    if spec is not None and hook is not None:
+        where = "alerts.webhook.signing_secret"
+        key = run.fresh(spec.signing_secret, where, hook.signing_secret)
+        hook = hook if key is None else replace(hook, signing_secret=key)
     reloaded = tuple(p for p, v in run.read.items() if v is not None)
-    new = replace(settings, routes=routes, ledger_dsn=dsn)
+    new = replace(settings, routes=routes, ledger_dsn=dsn, alert_webhook=hook)
     return Reread(new, reloaded, tuple(run.changed), tuple(run.failed))

@@ -22,7 +22,7 @@ connections keep their login.
 import asyncio
 import contextlib
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Final, Self
 
 import psycopg
@@ -247,6 +247,7 @@ class PostgresLedger(LedgerEngine):
         # Set by the gateway to feed the pool wait histogram; None: not measured.
         self.pool_wait: WaitHook | None = None
         self._use = PoolUse()
+        self._reports = asyncio.Semaphore(max(1, max_size // 2))  # binds to the pool's loop
 
     @classmethod
     async def open(  # noqa: PLR0913 - connection tuning knobs
@@ -348,6 +349,23 @@ class PostgresLedger(LedgerEngine):
     ) -> T:
         # `write` is moot here: READ COMMITTED for every flow; the flows take their own locks.
         pool = await self._ensure_pool()
-        return await run_with_retry(
-            pool, make_flow, self.stats, slow=slow, on_wait=self.pool_wait, use=self._use
-        )
+        async with self._place(report=slow and not write):
+            return await run_with_retry(
+                pool, make_flow, self.stats, slow=slow, on_wait=self.pool_wait, use=self._use
+            )
+
+    @contextlib.asynccontextmanager
+    async def _place(self, *, report: bool) -> AsyncIterator[None]:
+        """Reports, which may be long, have at most half of the connections at once: the rest is
+        the calls'. They wait for a place as long as for a connection."""
+        if not report:
+            yield
+            return
+        try:
+            await asyncio.wait_for(self._reports.acquire(), self._pool_timeout)
+        except TimeoutError:
+            raise LedgerUnavailable("ledger error: too many reports are running") from None
+        try:
+            yield
+        finally:
+            self._reports.release()

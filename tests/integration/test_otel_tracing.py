@@ -28,6 +28,7 @@ from spendgate.core.policy import SESSION_HEADER, TAGS_HEADER, USER_HEADER
 from spendgate.core.sessions import SessionDefaults
 from spendgate.gateway import otel
 from spendgate.pipeline import tracing
+from spendgate.pipeline.departure import ReportingSender
 from tests.fakes import FakeUpstream
 from tests.fakes.script import Script
 from tests.integration.harness import Stack, async_test, open_stack
@@ -287,10 +288,11 @@ async def test_tracing_is_on_only_when_enabled_and_installed(
 ) -> None:
     async with open_stack(tmp_path) as s:
         async with serve.upstream(otel_settings(s, enabled=False)) as (sender, tracer):
-            assert tracer is None and not isinstance(sender, otel.TracingSender)
+            assert tracer is None and isinstance(sender, ReportingSender)  # T-KIL-14
         async with serve.upstream(otel_settings(s, enabled=True)) as (sender, tracer):
             assert isinstance(tracer, otel.OtelTracer)
             assert isinstance(sender, otel.TracingSender)
+            assert isinstance(sender._inner, ReportingSender)  # T-KIL-14: traced or not
             assert tracer.trust_inbound is False
         async with serve.upstream(otel_settings(s, enabled=True, trust=True)) as (_, tracer):
             assert isinstance(tracer, otel.OtelTracer) and tracer.trust_inbound is True

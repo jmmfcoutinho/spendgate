@@ -106,6 +106,18 @@ def test_m10_the_stand_in_carries_every_meter_times_the_multiplier_exactly(
     assert "wrote a stand-in for anthropic/claude-q4-test" in capsys.readouterr().out
 
 
+def test_m46_the_stand_in_carries_the_service_tiers_of_its_source(tmp_path: Path) -> None:
+    """A tier the answer names costs what it costs the source; none listed stays none."""
+    out, plain = tmp_path / "stand-in.yaml", tmp_path / "plain.yaml"
+    source = "openai/gpt-6-luna"
+    assert run("--like", source, "--as", "openai/q4-tiered", "--out", str(out)) == EXIT_OK
+    assert models(out)[0]["service_tiers"] == {"fast": "2", "priority": "2", "flex": "0.5"}
+    drafted = loaded(out).lookup("openai", "q4-tiered", NOON)
+    assert drafted.service_tiers == bundled(source).service_tiers
+    assert run("--like", LIKE, "--as", NEW, "--out", str(plain)) == EXIT_OK
+    assert "service_tiers" not in models(plain)[0]
+
+
 def test_the_default_multiplier_is_1(tmp_path: Path) -> None:
     out = tmp_path / "stand-in.yaml"
     assert run("--like", LIKE, "--as", NEW, "--out", str(out)) == EXIT_OK

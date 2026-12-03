@@ -26,5 +26,6 @@
       "accepted_prediction_tokens": 0,
       "rejected_prediction_tokens": 0
     }
-  }
+  },
+  "service_tier": "default"
 }

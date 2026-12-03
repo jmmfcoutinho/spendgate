@@ -23,8 +23,9 @@ tests that prove it.
   Price data cannot switch this off.
 - **Hard holds.** The worst case is held before sending, in one transaction across the whole scope
   chain, so `spent + held` never exceeds the cap plus recorded overruns. A call is free only if it
-  never reached the provider or the provider rejected it; anything else after sending is charged
-  the full hold unless usage was seen.
+  never reached the provider, the provider throttled it, or we can show that its refusal is not
+  billed; another refusal costs the input part of the hold, and anything that may have produced
+  output costs the full hold unless usage was seen.
 - **Overruns are recorded, never clamped.** Usage above the hold is booked as reported. A breach of
   the cap blocks the budget until an operator acknowledges it (the default, `strict_overrun`).
 - **Session limits.** A call that sends `X-Spendgate-Session` gets that session's budget, step

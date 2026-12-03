@@ -2,7 +2,7 @@
 
 Rotation sets the old key's expiry to the end of its grace period, the documented answer to a
 leaked secret (threat model TH-01). Clearing or extending that expiry, or the expiry of a key that
-has already expired, would make the old secret spend again (SG-PT-10), so the ledger refuses it in
+has already expired, would make the old secret spend again, so the ledger refuses it in
 the same transaction that locks the key row: on both backends, and whoever calls it.
 """
 

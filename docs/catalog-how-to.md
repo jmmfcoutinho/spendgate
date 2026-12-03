@@ -40,10 +40,17 @@ The rules that trip people up:
   count as one mode here, and each adapter still refuses the ones it cannot carry ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)).
 - **`limits.max_output_tokens` is the last-resort output ceiling.** The worst-case hold uses it when
   neither the request nor the key sets one. Without it a chat entry is invalid, because the guard
-  refuses to guess the largest possible bill. A transcription entry with an output meter (a
-  transcript billed per token, such as gpt-4o-transcribe) needs it too, set to the model's
-  documented output limit: no transcription request field bounds the transcript, so the hold takes
-  this value whatever the key sets.
+  refuses to guess the largest possible bill. A transcription or speech entry with an output meter
+  (billed per token, such as gpt-4o-transcribe) needs it too, set to the model's documented output
+  limit: no request field bounds the transcript or the audio, so the hold takes this value whatever
+  the key sets.
+- **Only meters the hold counts.** A meter the mode does not hold is a load error, even at price
+  `"0"`: output meters on an embedding, characters outside speech, minutes on speech, `per_image`
+  anywhere, or speech priced per character and per token at once
+  ([catalog schema](catalog-schema.md#meters)).
+- **Anthropic entries price cache writes.** `cache_write_per_mtok` is required there. Only its
+  presence is checked: give the 1-hour price (twice the input price), because callers choose the
+  cache lifetime.
 - **The provider slug in `id` is an adapter name:** `openai`, `azure_openai`, `anthropic`,
   `bedrock`, `google`, `azure_speech` or `elevenlabs`.
 - **Currency.** If it differs from `ledger.currency`, the config needs an `fx:` rate or startup
@@ -77,7 +84,15 @@ catalog:
 ```
 
 An override is applied after the bundled catalog and replaces an entry with the same `id` and
-`effective_from` (and the same `regions`, section 8); anything else is added. Then route the model in `models:`:
+`effective_from` (and the same `regions`, section 8); anything else is added. The newest entry in force
+still wins whichever file it is in: when a spendgate release carries a bundled entry of your id dated
+after your override, even with an unchanged price, that entry prices calls from its date until your
+next entry, and yours does not. `check-config`, `serve` and library mode warn about it while that
+window is open today or later, naming both entries; to keep your price, add an override entry dated on
+or after the bundled one. This compares entries of the same Region tier (section 8) only: a bundled
+entry scoped to a Region prices deployments in that Region instead of a region-less override whatever
+the dates, and no warning names it; give your override the same `regions` to keep your price there.
+Then route the model in `models:`:
 
 ```yaml
 models:
@@ -140,6 +155,10 @@ spendgate catalog import --from-litellm <commit-sha> --out extra.yaml --provider
   in spendgate that downloads anything, and it runs only when you run it.
 - **Every entry is `verified: false`**, with `effective_from` and `checked_on` set to today and
   `source_url` set to the pinned file. The file header records the SHA-256 of the bytes read.
+- **Anthropic cache writes.** A model whose drafted cache-write price (LiteLLM's 1-hour price, else
+  its 5-minute one) is below twice the input price is skipped, with the reason: it cannot be the
+  1-hour price. A model that lists only one of the two prices, input or cache write, is skipped by
+  the catalog's own rules. Other providers are not compared, nor is an override file you write.
 - **Bundled ids are left alone, at draft time.** A model the installed bundled catalog prices is
   not drafted. A later spendgate release may bundle a model you drafted; your drafted entry is
   then dated later and wins. `check-config` warns about it (section 2). After upgrading, re-run
@@ -310,11 +329,31 @@ models:
   product. A Vertex Region no entry lists (in force today, or at all) is refused at start (exit 3, naming
   the route, the Region and the Regions the id does list), and a call is refused with `model_not_priced`
   until an entry lists it.
+- **An OpenAI data residency or FedRAMP host names its region** ([ADR-0051](adr/0051-openai-data-residency-hosts.md)).
+  An `openai` deployment whose `base_url` host is `<label>.api.openai.com` (`eu.api.openai.com`,
+  `gov.api.openai.com`) has the region `<label>`, and its route is priced only by entries that list it,
+  as for Vertex. OpenAI charges 10% more on those hosts for models released on or after 2026-03-05, and
+  on FedRAMP for every model; the bundled catalog has one entry per OpenAI model for the hosts `ae au ca
+  eu gb gov in jp kr sg us`, with `price_multiplier: "1.1"` where the uplift applies (a model with no
+  dated snapshot before the cut-off takes it). A host no entry lists is refused at start. Behind an
+  egress proxy, set `region:` on the deployment to price it as the host the proxy reaches.
+- **Overriding an OpenAI price for a deployment with a region.** An entry that lists a region always
+  wins over a region-less one, so a region-less override of an `openai/*` id prices only deployments
+  without a region. Keep it for those, and add a copy for each region you route to, at OpenAI's
+  multiplier for that model there (1.1 where the uplift applies, 1 for a model released before
+  2026-03-05 on a data residency host; the bundled regional entry's `price_multiplier` says which):
+  `spendgate catalog draft --config spendgate.yaml --like openai/<model> --as openai/<model> --regions eu --multiplier 1.1 --out <file>`, then list `<file>` in
+  `catalog.paths`. Without the copy, a region-less override at least as new as the bundled regional
+  entry stops `check-config` and `serve` (exit 3) for such a route, and the error prints this command
+  with the right multiplier. Any regional entry in your own files counts as your price for that
+  region, even one that restates the bundled entry word for word. When you later raise the
+  region-less price only, `check-config`, `serve` and library mode warn that your regional copy is
+  older and print the command that adds one at the new price.
 - `region` (singular) stays documentation only; `regions` is the one that is enforced. Region names are
   compared as written, so use the provider's own slug (`swedencentral`, `eu-west-1`) in both files.
   `check-config` and `serve` warn about a deployment Region that no entry of its Region-scoped id lists
   (it takes the region-less price), naming the Regions the catalog does list, so a typo shows at start.
-  For Vertex that is an error, not a warning (above).
+  For Vertex and the OpenAI hosts above that is an error, not a warning.
 - Entries of one `id` and `effective_from` must not list the same Region twice, and at most one of them
   may omit `regions`: either is a load error. An override replaces the entry with the same `id`,
   `effective_from` and set of `regions`; one whose Regions only overlap is refused.
@@ -333,6 +372,53 @@ models:
   example-eu: {catalog_id: azure_openai/example-model, deployments: [{provider: azure_openai, region: swedencentral}, {provider: azure_openai, region: westeurope}]}
   example-us: {catalog_id: azure_openai/example-model, deployments: [{provider: azure_openai, region: eastus}]}
 ```
+
+### Account defaults that change the price
+
+Some providers let an account choose a dearer way to run every call that does not say otherwise
+([ADR-0053](adr/0053-a-call-is-booked-at-the-tier-it-ran-at.md)).
+
+- **OpenAI project default (Fast).** On OpenAI's own hosts the gateway sends
+  `service_tier: "default"`, so calls run at Standard whatever the project's default is, and an
+  answer that names no tier is booked at the model's dearest tier. Through another host the
+  answer's `service_tier` prices the call (`service_tiers` in the
+  [schema](catalog-schema.md#servicetiers)), and an answer that names none is booked at the
+  standard price.
+- **Azure OpenAI deployment set to priority processing.** Microsoft documents that its answers say
+  `priority` (not measured by spendgate: no Azure answer was read), and the call is booked at the
+  entry's `service_tiers.priority` (the generated `global.` and `datazone.`
+  entries carry Azure's ratio). The hold stays at the standard price, so such a call is booked
+  above its hold. An Azure answer that names no tier is booked at the standard price.
+- **A dearer default whose answers do not name it** (an Azure deployment, or the account behind
+  LiteLLM, vLLM or another compatible server): declare the tier with a price override. Draft an
+  entry at the tier's multiplier under an id of its own, for the routes that run there:
+
+  ```bash
+  spendgate catalog draft --config spendgate.yaml --like azure_openai/global.gpt-5.5 \
+    --as azure_openai/global.gpt-5.5-priority --multiplier 2.5 --out priority.yaml
+  ```
+
+  In `priority.yaml` set `service_tiers: {}` (the meters already carry the tier, so an answer that
+  does say `priority` is not multiplied again), list the file in `catalog.paths`, and give those
+  routes `catalog_id: azure_openai/global.gpt-5.5-priority` (the deployment's `model:` keeps
+  naming the Azure deployment). The multiplier is the tier's: Azure's ratio is the entry's
+  `service_tiers.priority`, OpenAI's on its pricing page.
+- **Anthropic workspace whose default inference geography is `us`.** Anthropic bills US-only
+  inference at 1.1 times the standard rate on every token meter of Claude 4.6 and later models
+  (data residency page, read 2026-12-02); organisations that had opted out of global routing were
+  moved to `default_inference_geo: "us"`. spendgate neither sends `inference_geo` (a client may not
+  either) nor reads `usage.inference_geo`, so such a workspace is booked 10% low at the bundled
+  price. Price each model you route there with an override at 1.1:
+
+  ```bash
+  spendgate catalog draft --config spendgate.yaml --like anthropic/claude-sonnet-5-5 \
+    --as anthropic/claude-sonnet-5-5 --multiplier 1.1 --out us-geo.yaml
+  ```
+
+  then list `us-geo.yaml` in `catalog.paths`. The draft takes effect today and multiplies every
+  meter; it outranks the bundled entry until a newer bundled one is dated after it (`check-config`
+  names it then). Models before 4.6 have no geography price and need no override.
+  Bedrock, Vertex AI and Foundry price their own Regions (sections 7, 10 and 11).
 
 ## 9. When a model has no price
 
@@ -435,7 +521,13 @@ models:
   without `regions`, which prices any Region.
 - **The bare ids** (`azure_openai/gpt-6-luna` and the other hand-written ones) stay as they were:
   Global meters times the highest Data Zone uplift, a conservative upper bound for any deployment type.
-- **Not priced:** Batch, Priority processing, Flex, provisioned (PTU), fine-tuned, Realtime, image and
+- **Priority processing** is a service tier: a `global.` or `datazone.` entry of a model with priority
+  meters lists `service_tiers: {priority: R}`, R the largest ratio of a priority meter to its standard
+  one in any Region, rounded up, and a call whose answer says `priority` is booked at it
+  ([ADR-0053](adr/0053-a-call-is-booked-at-the-tier-it-ran-at.md)). An answer that names no tier is
+  booked at the standard price: a deployment set to priority processing whose answers do not say
+  so needs an override (section 8, "Account defaults that change the price").
+- **Not priced:** Batch, Flex, provisioned (PTU), fine-tuned, Realtime, image and
   audio chat models, the 12-hour cache write, models Microsoft has retired or does not list on its
   models page, and `gpt-5.6-sol` while OpenAI's own price for it is promotional. A Region that lacks a meter the model has elsewhere (a cache-write or long-context price)
   is left out. The script prints each one when it runs. Use an override file (section 1) for them.
@@ -520,9 +612,12 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
   cross-check summary of the regenerated catalog. When nothing changed, the run is green and
   pushes nothing. It never merges.
 - **A red run** means an importer refused its data (a meter it cannot classify, a new model without
-  reviewed limits, a source format change) or a download failed, and nothing was proposed: read the
-  failing step, then fix the importer or its reviewed table (sections 7, 10 and 11) in a normal pull
-  request.
+  reviewed limits, a source format change), a download failed, an importer changed an id of a
+  provider that is not its own, or the catalog would not load. Nothing was proposed, and
+  `price_watch.py` put the catalog back as it was: read the failing step, then fix the importer or its
+  reviewed table (sections 7, 10 and 11) in a normal pull request. A redirect to another host, and a
+  Region name or a version that does not look like one, is not a format change until the provider's
+  own site says so: do not widen the check to turn the run green.
 - **Reviewing its pull request.** Treat it like a contributor's price change: open each provider's
   page for the ids listed and compare the prices (a new id also needs its limits read from the model
   card). The diff is larger than the price change: a block that changed gets today's `checked_on` on

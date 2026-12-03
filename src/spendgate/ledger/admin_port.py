@@ -6,13 +6,21 @@ gateway's admin layer and the CLI's `--local` mode share one set of functions. C
 request path takes `MoneyLedger` only.
 """
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
 from spendgate.core.budgets import Budget, Period, ScopeKind
 from spendgate.core.policy import KeyPolicy, KillSwitch
-from spendgate.ledger.key_types import AdminScope, KeyKind, KeyRecord, KeySpec, NewKey, StoredKey
+from spendgate.ledger.key_types import (
+    AdminScope,
+    KeyChange,
+    KeyKind,
+    KeyRecord,
+    KeySpec,
+    NewKey,
+    StoredKey,
+)
 from spendgate.ledger.port import BudgetTotals, CallRow, MoneyLedger, ReservationRow, ScopeRow
 from spendgate.ledger.usage import RetentionResult, UsageQuery, UsageResult
 
@@ -50,6 +58,14 @@ class AuditRow:
     target_id: str
     before: str | None  # JSON text as stored
     after: str | None
+    request_id: str | None = None  # None: bootstrap, `admin-keys` or an old row
+
+
+@dataclass(frozen=True, slots=True)
+class KeyFilters:
+    scope_id: str | None = None
+    on_session: bool = False  # every key on a session scope instead (none can be created now)
+    include_revoked: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +91,14 @@ class CallCursor:
 
 class AdminLedger(MoneyLedger, Protocol):
     """The admin writes and reads on top of the money port. Names follow the admin operation ids."""
+
+    def acting(
+        self, actor_key: str | None, clock: Callable[[], int], request_id: str | None = None
+    ) -> "AdminLedger":
+        """This ledger for one admin request: each write checks `actor_key` (None: the host) in
+        its own transaction, is dated by `clock` when it runs, whatever `now` it is given, and is
+        audited under `request_id`."""
+        ...
 
     # Admin side: the smallest set that creates and changes the state the scenarios run on.
     async def create_scope(  # noqa: PLR0913 - mirrors the admin ScopeCreate body
@@ -146,6 +170,10 @@ class AdminLedger(MoneyLedger, Protocol):
     # Keys. `pepper` is passed in by the caller and never stored.
     async def create_key(self, spec: KeySpec, *, pepper: bytes, actor: str, now: int) -> NewKey: ...
 
+    async def create_key_once(
+        self, spec: KeySpec, *, pepper: bytes, actor: str, now: int
+    ) -> NewKey | None: ...
+
     async def create_admin_key(  # noqa: PLR0913 - an admin key's whole definition
         self,
         scope_id: str,
@@ -159,7 +187,10 @@ class AdminLedger(MoneyLedger, Protocol):
     ) -> NewKey: ...
 
     async def list_keys(
-        self, scope_id: str | None = None, *, kind: KeyKind = KeyKind.API
+        self,
+        scope_id: str | None = None,
+        *,
+        kind: KeyKind = KeyKind.API,
     ) -> tuple[KeyRecord, ...]: ...
 
     async def get_key(self, key_id: str) -> KeyRecord | None: ...
@@ -170,8 +201,15 @@ class AdminLedger(MoneyLedger, Protocol):
 
     async def revoke_key(self, key_id: str, *, actor: str, now: int) -> KeyRecord: ...
 
-    async def rotate_key(
-        self, key_id: str, *, grace_ms: int, pepper: bytes, actor: str, now: int
+    async def rotate_key(  # noqa: PLR0913 - the admin rotate body plus pepper and actor
+        self,
+        key_id: str,
+        *,
+        grace_ms: int,
+        pepper: bytes,
+        actor: str,
+        now: int,
+        revoke_old: bool = False,
     ) -> NewKey: ...
 
     async def set_key_policy(
@@ -224,12 +262,31 @@ class AdminLedger(MoneyLedger, Protocol):
 
     async def get_budget(self, budget_id: str, now: int) -> BudgetView | None: ...
 
-    async def list_budgets(self, scope_id: str | None, now: int) -> tuple[BudgetView, ...]:
-        """Active budgets of one scope, or of every scope when `scope_id` is None."""
+    async def list_budgets(self, scope_id: str, now: int) -> tuple[BudgetView, ...]:
+        """Active budgets of one scope."""
+        ...
+
+    async def budget_alert_candidates(self, now: int, limit: int) -> tuple[BudgetView, ...]:
+        """At most `limit` active budgets that may be due an alert (every one that is, if fewer),
+        those awaiting review first. Never a session's own budget."""
+        ...
+
+    async def list_keys_page(
+        self, filters: KeyFilters, *, offset: int, limit: int
+    ) -> tuple[KeyRecord, ...]:
+        """Virtual keys, oldest first."""
         ...
 
     async def list_kill_switches(self) -> tuple[KillSwitchRow, ...]:
         """Active switches only, oldest first."""
+        ...
+
+    async def update_key(
+        self, key_id: str, decide: Callable[[KeyRecord], KeyChange], *, actor: str, now: int
+    ) -> KeyRecord:
+        """Read an api key under its lock, let `decide` say what changes, and write it: one
+        transaction. `decide` is pure and may run again on a retry; if it raises, nothing changed.
+        """
         ...
 
     async def set_key_expiry(

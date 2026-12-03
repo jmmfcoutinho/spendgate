@@ -59,6 +59,16 @@ def test_renew_all_extends_only_that_instances_pending_holds(rig: Rig) -> None:
     assert theirs.lease_expires_at == T0 + LEASE_MS
 
 
+def test_a_hold_reports_the_lease_it_wrote(rig: Rig) -> None:
+    """The owner counts a stream's lease from this value alone, so it must be the stored one: the
+    admission time plus the lease, whenever the transaction commits."""
+    w = rig.world("20")
+    held = rig.hold_ok(w, "A", "1", T0 + 7, lease_ms=12_345)
+    row = rig.run(rig.ledger.get_reservation("A"))
+    assert row is not None
+    assert held.lease_expires_at == row.lease_expires_at == T0 + 7 + 12_345
+
+
 def test_cr_02_renew_all_leaves_a_hold_the_caller_did_not_name_to_the_sweeper(rig: Rig) -> None:
     """The owner failed to close "stuck": it is no longer named, so its lease runs out."""
     w = rig.world("20")

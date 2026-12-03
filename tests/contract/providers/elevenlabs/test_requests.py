@@ -6,9 +6,16 @@ import logging
 import pytest
 
 from spendgate.core.errors import ErrorCode
-from spendgate.providers.elevenlabs import ElevenLabs
 from spendgate.providers.port import AuthMode, CleanRequest, Deployment, Json, Untranslatable
-from tests.contract.providers.elevenlabs.helpers import KEY, MODEL, TEXT, VOICE, deployment, request
+from tests.contract.providers.elevenlabs.helpers import (
+    KEY,
+    MODEL,
+    TEXT,
+    VOICE,
+    adapter,
+    deployment,
+    request,
+)
 from tests.fakes import BASE_URL
 
 
@@ -18,7 +25,7 @@ def sent_body(body: bytes) -> dict[str, Json]:
 
 
 def test_translate_builds_the_text_to_speech_request() -> None:
-    out = ElevenLabs().translate(request(), deployment())
+    out = adapter().translate(request(), deployment())
     assert out.method == "POST"
     assert out.url == f"{BASE_URL}/v1/text-to-speech/{VOICE}?output_format=mp3_44100_128"
     assert out.headers["xi-api-key"] == KEY
@@ -29,18 +36,18 @@ def test_translate_builds_the_text_to_speech_request() -> None:
 
 
 def test_the_deployment_model_replaces_the_gateway_model_name() -> None:
-    out = ElevenLabs().translate(request(), deployment("eleven_v4"))
+    out = adapter().translate(request(), deployment("eleven_v4"))
     assert sent_body(out.body)["model_id"] == "eleven_v4"
 
 
 def test_a_base_url_ending_in_v1_is_not_doubled() -> None:
     dep = Deployment("elevenlabs", BASE_URL + "/v1/", MODEL, AuthMode.API_KEY, credential=KEY)
-    assert ElevenLabs().translate(request(), dep).url.startswith(f"{BASE_URL}/v1/text-to-speech/")
+    assert adapter().translate(request(), dep).url.startswith(f"{BASE_URL}/v1/text-to-speech/")
 
 
 def test_speed_goes_into_voice_settings_and_nothing_else_is_forwarded() -> None:
     body: dict[str, Json] = {"speed": 1.1, "stream_format": "audio", "model": "ignored"}
-    out = ElevenLabs().translate(request(body), deployment())
+    out = adapter().translate(request(body), deployment())
     assert sent_body(out.body) == {
         "model_id": MODEL,
         "text": TEXT,
@@ -51,8 +58,8 @@ def test_speed_goes_into_voice_settings_and_nothing_else_is_forwarded() -> None:
 @pytest.mark.parametrize("code", ["pt", "en", "ja", "zh"])
 def test_a_valid_language_code_is_forwarded_as_elevenlabs_language_code(code: str) -> None:
     body: dict[str, Json] = {"language_code": code, "speed": 0.9}
-    assert ElevenLabs().validate(request(body)) is None
-    out = ElevenLabs().translate(request(body), deployment())
+    assert adapter().validate(request(body)) is None
+    out = adapter().translate(request(body), deployment())
     assert sent_body(out.body) == {
         "model_id": MODEL,
         "text": TEXT,
@@ -64,8 +71,8 @@ def test_a_valid_language_code_is_forwarded_as_elevenlabs_language_code(code: st
 
 @pytest.mark.parametrize("body", [{}, {"language_code": None}])
 def test_an_absent_or_null_language_code_is_not_forwarded(body: dict[str, Json]) -> None:
-    assert ElevenLabs().validate(request(body)) is None
-    out = ElevenLabs().translate(request(body), deployment())
+    assert adapter().validate(request(body)) is None
+    out = adapter().translate(request(body), deployment())
     assert "language_code" not in sent_body(out.body)
 
 
@@ -90,12 +97,12 @@ def test_an_absent_or_null_language_code_is_not_forwarded(body: dict[str, Json])
     ],
 )
 def test_an_invalid_language_code_is_refused_never_forwarded(code: Json) -> None:
-    refusal = ElevenLabs().validate(request({"language_code": code}))
+    refusal = adapter().validate(request({"language_code": code}))
     assert refusal is not None
     assert refusal.code is ErrorCode.INVALID_REQUEST
     assert refusal.param == "language_code"
     with pytest.raises(Untranslatable) as caught:
-        ElevenLabs().translate(request({"language_code": code}), deployment())
+        adapter().translate(request({"language_code": code}), deployment())
     assert caught.value.refusal.param == "language_code"
 
 
@@ -111,25 +118,25 @@ def test_an_invalid_language_code_is_refused_never_forwarded(code: Json) -> None
 def test_response_format_maps_to_an_allowlisted_output_format(
     fmt: str, output: str, content_type: str
 ) -> None:
-    out = ElevenLabs().translate(request({"response_format": fmt}), deployment())
+    out = adapter().translate(request({"response_format": fmt}), deployment())
     assert out.url.endswith(f"?output_format={output}")
     assert out.headers["Accept"] == content_type
 
 
 def test_mp3_is_the_default_format() -> None:
-    assert ElevenLabs().translate(request(), deployment()).url.endswith("=mp3_44100_128")
+    assert adapter().translate(request(), deployment()).url.endswith("=mp3_44100_128")
 
 
 @pytest.mark.parametrize("fmt", ["aac", "flac"])
 def test_formats_elevenlabs_cannot_make_are_refused(fmt: str) -> None:
-    refusal = ElevenLabs().validate(request({"response_format": fmt}))
+    refusal = adapter().validate(request({"response_format": fmt}))
     assert refusal is not None
     assert refusal.param == "response_format"
 
 
 @pytest.mark.parametrize("voice", [VOICE, "A" * 10, "a1" * 20, "21m00Tcm4TlvDq8ikWAM"])
 def test_valid_voice_ids_pass(voice: str) -> None:
-    assert ElevenLabs().validate(request({"voice": voice})) is None
+    assert adapter().validate(request({"voice": voice})) is None
 
 
 @pytest.mark.parametrize(
@@ -149,11 +156,11 @@ def test_valid_voice_ids_pass(voice: str) -> None:
     ],
 )
 def test_anything_but_an_elevenlabs_voice_id_is_refused(voice: str) -> None:
-    refusal = ElevenLabs().validate(request({"voice": voice}))
+    refusal = adapter().validate(request({"voice": voice}))
     assert refusal is not None
     assert refusal.param == "voice"
     with pytest.raises(Untranslatable):
-        ElevenLabs().translate(request({"voice": voice}), deployment())
+        adapter().translate(request({"voice": voice}), deployment())
 
 
 @pytest.mark.parametrize(
@@ -177,33 +184,33 @@ def test_anything_but_an_elevenlabs_voice_id_is_refused(voice: str) -> None:
 def test_what_elevenlabs_cannot_carry_is_refused_not_dropped(
     body: dict[str, Json], param: str
 ) -> None:
-    refusal = ElevenLabs().validate(request(body))
+    refusal = adapter().validate(request(body))
     assert refusal is not None
     assert refusal.param == param
 
 
 def test_the_largest_input_is_accepted() -> None:
-    assert ElevenLabs().validate(request({"input": "é" * 4096})) is None
+    assert adapter().validate(request({"input": "é" * 4096})) is None
 
 
 def test_a_request_for_another_endpoint_or_a_stream_is_refused() -> None:
     chat = CleanRequest("/v1/chat/completions", "m", {})
-    assert ElevenLabs().validate(chat) is not None
+    assert adapter().validate(chat) is not None
     streamed = CleanRequest("/v1/audio/speech", "m", {"input": "x", "voice": VOICE}, stream=True)
-    assert ElevenLabs().validate(streamed) is not None
+    assert adapter().validate(streamed) is not None
     with pytest.raises(Untranslatable):
-        ElevenLabs().relay(request())
+        adapter().relay(request())
 
 
 def test_a_deployment_without_a_key_fails_closed() -> None:
     bare = Deployment("elevenlabs", BASE_URL, MODEL, AuthMode.API_KEY)
     with pytest.raises(ValueError, match="credential"):
-        ElevenLabs().translate(request(), bare)
+        adapter().translate(request(), bare)
 
 
 def test_secrets_stay_out_of_reprs_urls_and_logs(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
-    out = ElevenLabs().translate(request(), deployment())
+    out = adapter().translate(request(), deployment())
     assert KEY not in out.url
     assert KEY not in repr(out)
     assert KEY not in repr(deployment())

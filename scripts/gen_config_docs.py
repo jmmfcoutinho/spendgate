@@ -12,6 +12,7 @@ committed file with this output, so the reference cannot drift from the code.
 import sys
 import types
 from collections.abc import Callable
+from decimal import Decimal
 from pathlib import Path
 from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
@@ -54,6 +55,10 @@ D: dict[str, str] = {
         "terminal or writes it to `--secrets-file` (ADR-0032)."
     ),
     "Config.anthropic": "Request header allowlists for the Anthropic endpoint.",
+    "Config.elevenlabs": (
+        "The ElevenLabs voices callers may use and what each costs (ADR-0054). Every "
+        "ElevenLabs deployment shares the list."
+    ),
     "Config.routing": "Failover and cooldown behaviour across deployments of one model.",
     "Config.alerts": (
         "Where budget warnings are sent besides the log. Unset: the `spendgate.budget` log "
@@ -140,8 +145,8 @@ D: dict[str, str] = {
         "`max_connections` for this times the number of instances, plus migrations and admin."
     ),
     "Ledger.pool_timeout_seconds": (
-        "Postgres only: how long a call waits for a free pooled connection (default 10) before "
-        "it is refused with `ledger_unavailable`."
+        "How long a call waits for a free pooled connection (Postgres), and an admin report for "
+        "its turn (both), before it is refused with `ledger_unavailable` (default 10)."
     ),
     "SqliteLedger.kind": "Always `sqlite`.",
     "SqliteLedger.path": (
@@ -180,7 +185,7 @@ D: dict[str, str] = {
     # Fx
     "Fx.rates": (
         "Map from currency code to rate: 1 unit of that currency equals this many ledger units, "
-        'as a quoted decimal such as `"0.92"`.'
+        'as a quoted decimal such as `"0.92"`, at most `9223372036.854775807`.'
     ),
     "Fx.as_of": "Date of the rate, `YYYY-MM-DD`. Recorded with every call.",
     "Fx.source": "Where the rate came from, for the audit trail.",
@@ -212,7 +217,10 @@ D: dict[str, str] = {
         "Provider region, where the adapter needs one (Bedrock, Azure, Vertex AI). Also selects a "
         "catalog entry scoped to this Region (`regions`), if there is one. A Vertex AI deployment "
         "(`google` with `bearer_token`) must use a Region an entry of its id lists: it never "
-        "takes the region-less (Gemini API) price, and is refused at start otherwise."
+        "takes the region-less (Gemini API) price, and is refused at start otherwise. An "
+        "`openai` deployment on `<label>.api.openai.com` (a data residency or FedRAMP host) has "
+        "the region `<label>`: another value is an error, and it is priced only by an entry "
+        "that lists that region, never at the global price (ADR-0051)."
     ),
     "Provider.api_version": (
         "Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version "
@@ -237,7 +245,8 @@ D: dict[str, str] = {
         "Catalog id, `provider/model`. One price entry prices every deployment; no entry in "
         "force means `model_not_priced`. Deployments whose Regions resolve to different entries "
         "are refused at start: route them as separate models. A route with a Vertex AI deployment "
-        "is priced only by entries that list its Regions."
+        "or on an OpenAI data residency or FedRAMP host is priced only by entries that list its "
+        "Regions."
     ),
     "ModelRoute.deployments": (
         "Candidates in preference order. A throttled or unreachable one is skipped for the "
@@ -248,7 +257,8 @@ D: dict[str, str] = {
     "Limits.tpm": (
         "Estimated tokens per minute. Unset means the `defaults.limits.tpm` value applies. The "
         "estimate is the worst case: each image counts at the model's image ceiling, up to 61,000 "
-        "tokens on a model without a documented one."
+        "tokens on a model without a documented one. Once the call is answered, every token it "
+        "reports, text and audio, replaces the estimate; an answer that reports none keeps it."
     ),
     "Limits.concurrency": (
         "Calls in flight at once. Unset means the `defaults.limits.concurrency` value applies."
@@ -267,7 +277,9 @@ D: dict[str, str] = {
     "Defaults.limits": "Applied to a key for each limit the key does not set itself.",
     "Defaults.max_output_tokens": (
         "Output ceiling for keys with none of their own. If a request, the key and this all "
-        "leave it open, the catalog entry's `limits.max_output_tokens` applies."
+        "leave it open, the catalog entry's `limits.max_output_tokens` applies. Like a key's, it "
+        "has no effect on transcription and speech, which no ceiling can bound upstream (M-19, "
+        "M-26)."
     ),
     "Defaults.max_embedding_items": "Most inputs accepted in one embeddings request.",
     "Defaults.strict_overrun": (
@@ -322,6 +334,17 @@ D: dict[str, str] = {
     # Anthropic
     "Anthropic.allowed_versions": "`anthropic-version` header values the proxy accepts.",
     "Anthropic.allowed_betas": "`anthropic-beta` header values the proxy accepts. Empty: none.",
+    # ElevenLabs
+    "ElevenLabs.voices": (
+        "Voice id to credit multiplier: what the voice costs per character on your plan against "
+        "the standard rate (`1` for a voice at the standard rate; how to find it: "
+        "operations.md, ElevenLabs voices). The hold and the charge are the "
+        "characters times the catalog price times the multiplier; a voice that is not listed is "
+        "refused (`invalid_request`, param `voice`) before anything is held. Empty: every "
+        "ElevenLabs call is refused, and `check-config`, `serve` and library mode warn at start. "
+        "With several ElevenLabs accounts, list the highest multiplier any of them pays. Read at "
+        "start: a change needs a restart."
+    ),
     # Bootstrap
     "Bootstrap.scopes": "Scope paths to create, for example `org:acme/project:app`.",
     "Bootstrap.budgets": "Budgets to create. Each scope on the path must exist or be listed.",
@@ -342,7 +365,7 @@ D: dict[str, str] = {
     "BootstrapKey.admin_scopes": "Makes an admin key with these permissions. Give this or `scope`.",
     "BootstrapKey.models": ("Allow list of aliases or catalog ids. Unset: every routed model."),
     "BootstrapKey.limits": "Rate and concurrency limits of this key.",
-    "BootstrapKey.max_output_tokens": "Output ceiling of this key.",
+    "BootstrapKey.max_output_tokens": "Output ceiling of this key (chat, responses and messages).",
     "BootstrapKey.session_defaults": (
         "Limits for sessions on this key. A request that names a session needs them."
     ),
@@ -361,7 +384,9 @@ D: dict[str, str] = {
     "SessionDefaultsSpec.max_steps": "Most requests in one session.",
     "SessionDefaultsSpec.max_seconds": "Wall-clock limit from the first call of a session.",
     "SessionDefaultsSpec.idle_seconds": (
-        "A session idle this long is closed and the same id starts a fresh one."
+        "A session idle this long is closed and the same id starts a fresh one. Idle means no "
+        "call of the session started, was in flight or ended in that time, so set it to a pause, "
+        "not to the length of a call ([ADR-0050](adr/0050-a-working-session-is-not-idle.md))."
     ),
     "SessionDefaultsSpec.max_new_sessions_per_hour": (
         "Most new sessions this key may start in an hour, idle restarts included, so minting "
@@ -400,6 +425,7 @@ _PATTERNS = {
     "^[A-Za-z0-9][A-Za-z0-9._-]*$": "name",
     r"^\d{4}-\d{2}-\d{2}$": "date `YYYY-MM-DD`",
     "^[a-z0-9-]+$": "region name",
+    "^[A-Za-z0-9]{10,40}$": "ElevenLabs voice id",
 }
 
 
@@ -430,6 +456,9 @@ _VALIDATED_STR: dict[object, str] = {
     check_ref: "secret reference (`env:NAME` or `file:/path`)",
     check_credential_ref: "secret reference (`env:NAME` or `file:/path`), `adc` or `entra`",
     schema._decimal_text: "quoted decimal",
+    schema._voice_multiplier: (
+        f"integer or quoted decimal, 1 to {schema.MAX_VOICE_MULTIPLIER}, at most 4 decimals"
+    ),
 }
 
 
@@ -468,7 +497,7 @@ def _render(tp: Any, meta: list[Any], links: Callable[[str], str]) -> str:  # no
         return 'money string such as `"50 USD"`'
     if tp is bool:
         return "boolean"
-    if tp is str:
+    if tp is str or tp is Decimal:
         return _render_str(meta)
     if tp is int:
         _, bound = _constraints(meta)
