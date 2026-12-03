@@ -67,9 +67,11 @@ async def test_t_adm_08_revoke_twice_keeps_the_first_time_and_one_audit_row(lab:
 async def test_t_adm_08_list_shows_every_admin_key_its_status_and_no_secret(lab: Lab) -> None:
     await lab.admin("revoke", lab.leaked.record.id)
     listed = (await lab.admin("list"))["data"]
-    assert [(k["name"], k["status"]) for k in listed] == [("ops", "active"), ("leaked", "revoked")]
-    assert listed[0]["prefix"] == lab.ops.record.prefix
-    assert listed[0]["admin_scopes"] == ["budgets:write", "keys:write", "usage:read"]
+    # One bootstrap makes both keys: same created_at, so their list order is random.
+    by_name = {k["name"]: k for k in listed}
+    assert {n: k["status"] for n, k in by_name.items()} == {"ops": "active", "leaked": "revoked"}
+    assert by_name["ops"]["prefix"] == lab.ops.record.prefix
+    assert by_name["ops"]["admin_scopes"] == ["budgets:write", "keys:write", "usage:read"]
     code, out, _ = await lab.cli("admin-keys", "list")
     assert code == 0 and lab.leaked.record.id in out and "STATUS" in out
     lab.assert_no_secret_was_printed()
@@ -200,7 +202,7 @@ async def test_t_adm_08_expire_ends_an_admin_key_at_the_time_given(lab: Lab) -> 
     assert last.actor == "cli"
     assert json.loads(last.after or "") == {"expires_at": at}
     listed = (await lab.admin("list"))["data"]
-    assert [k["status"] for k in listed] == ["active", "expired"]
+    assert {k["name"]: k["status"] for k in listed} == {"ops": "active", "leaked": "expired"}
     code, out, _ = await lab.cli("admin-keys", "expire", lab.ops.record.id, "--at", rfc(at + HOUR))
     assert code == 0 and "each gateway's clock" in out and "admin-keys revoke" in out
 
