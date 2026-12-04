@@ -54,8 +54,9 @@ _THROTTLED = frozenset({429, 529})
 _UNAVAILABLE_4XX = frozenset(
     {401, 402, 403, 404}
 )  # our key, billing or model config, not the caller
-# `error.type` values that fail for every caller, so the breaker counts them (ADR-0033): a bad
-# key, and a missing model (the body names no other resource: only base64 images are accepted).
+# `error.type` values that fail for every caller, so the breaker counts them (ADR-0033, with the
+# sources; both seen live): a bad key, and a missing or retired model (the URL is ours and the body
+# names no other resource: only base64 images are accepted).
 # `permission_error` is left out: it can answer one request's feature, not our whole deployment.
 _DEPLOYMENT_FAULTS = frozenset({"authentication_error", "not_found_error"})
 

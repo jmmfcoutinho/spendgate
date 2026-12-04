@@ -48,7 +48,10 @@ for `gpt-6-luna`), so a small cap can refuse calls that would have cost a fracti
 
 `guard.openai(async_=True)` and `guard.anthropic(async_=True)` return the async SDK clients. Both
 SDKs are optional extras (`openai`, `anthropic`). Use `with guard:` or `guard.close()` to release
-the ledger connections (`await guard.aclose()` for async clients).
+the ledger connections (`await guard.aclose()` for async clients). Closing settles what is still in
+flight and returns within about 50 s whatever the ledger does: 20 s for the settles and one more try,
+then up to the ledger's busy timeout (30 s) for a try still running. A hold it cannot settle in that
+time stays pending, and the next sweep charges it in full after its lease.
 
 - **Routes.** With no config file, `guard` routes every model in the bundled catalog (plus a file
   passed as `catalog=`) of each provider whose credential is available: `OPENAI_API_KEY` for

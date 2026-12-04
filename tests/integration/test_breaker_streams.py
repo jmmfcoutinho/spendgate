@@ -91,10 +91,13 @@ def _responses(instructions: object) -> list[bytes]:
 
 
 @asynccontextmanager
-async def opened(tmp_path: Path, **kwargs: object) -> AsyncIterator[tuple[Stack, Upstream]]:
+async def opened(
+    tmp_path: Path, max_json_body: int | None = None, **kwargs: object
+) -> AsyncIterator[tuple[Stack, Upstream]]:
     up = Upstream()
     client = httpx.AsyncClient(transport=up)
-    async with open_stack(tmp_path, pipeline_kwargs={"sender": client, **kwargs}) as s:
+    sender = {"sender": client, **kwargs}
+    async with open_stack(tmp_path, max_json_body=max_json_body, pipeline_kwargs=sender) as s:
         yield s, up
     await client.aclose()
 
@@ -139,7 +142,9 @@ async def test_t_brk_02_an_event_below_the_event_limit_is_relayed_and_booked_fro
 async def test_t_brk_02_streams_over_the_event_limit_do_not_refuse_another_key(
     tmp_path: Path,
 ) -> None:
-    async with opened(tmp_path) as (s, up):
+    # An echo over the 1 MiB event limit needs a JSON body over 1 MiB: the cap is set to 4 MiB
+    # here so that this holds whatever the default.
+    async with opened(tmp_path, max_json_body=4 * 1024 * 1024) as (s, up):
         victim = await second_key(s)
         for _ in range(3):  # three used to open it: a success and a failure each
             assert '"error"' in (await instruct(s, 1_100_000)).text

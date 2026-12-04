@@ -64,6 +64,8 @@ def run_check_config(path: str) -> int:
         print(f"warning: {report.superseded}", file=sys.stderr)
     if report.outdated_overrides is not None:
         print(f"warning: {report.outdated_overrides}", file=sys.stderr)
+    if report.shadowed_overrides is not None:
+        print(f"warning: {report.shadowed_overrides}", file=sys.stderr)
     for line in (*report.unmatched_filters, *report.unlisted_regions, *report.override_warnings):
         print(f"warning: {line}", file=sys.stderr)
     if report.entra is not None:
@@ -211,6 +213,8 @@ def print_start_warnings(settings: Settings, now_ms: int | None = None) -> None:
         print(f"warning: {unverified}", file=sys.stderr)
     if (outdated := settings.outdated_overrides_summary(now_ms)) is not None:
         print(f"warning: {outdated}", file=sys.stderr)
+    if (shadowed := settings.shadowed_overrides_summary(now_ms)) is not None:
+        print(f"warning: {shadowed}", file=sys.stderr)
     lines = (
         *settings.unmatched_filters(),
         *settings.unlisted_regions(),
@@ -283,6 +287,9 @@ def uvicorn_config(
         timeout_graceful_shutdown=server.graceful_shutdown_seconds,
         log_config=None,  # uvicorn's dictConfig would close the handlers spendgate attached
         access_log=False,  # spendgate logs each call itself; uvicorn's line has the query string
+        # The client address comes from the connection, never from `X-Forwarded-For` (which
+        # uvicorn would otherwise believe from a loopback peer): any caller can write that header.
+        proxy_headers=False,
     )
 
 

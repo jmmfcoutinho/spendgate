@@ -302,7 +302,8 @@ class Catalog:
     _by_model: Mapping[tuple[str, str], tuple[PriceEntry, ...]]  # newest effective_from first
     _free: Mapping[str, frozenset[int]]
     _replaced_verified: frozenset[str] = frozenset()  # unverified price_ids that replaced one
-    _overrides: frozenset[tuple[str, date, frozenset[str] | None]] = frozenset()  # their keys
+    # The `key` of every entry an override file (not the bundled catalog) gave.
+    override_keys: frozenset[tuple[str, date, frozenset[str] | None]] = frozenset()
 
     def lookup(
         self,
@@ -395,8 +396,8 @@ class Catalog:
         dated after an override entry prices calls from its date (even when only its date
         changed) until a later entry. Windows ended by `now` are left out; None keeps them all.
         """
-        ours = [e for e in self.entries() if e.key in self._overrides]
-        theirs = [e for e in self.entries() if e.key not in self._overrides]
+        ours = [e for e in self.entries() if e.key in self.override_keys]
+        theirs = [e for e in self.entries() if e.key not in self.override_keys]
         pairs = outdated(ours, theirs, None if now is None else _day(now))
         return tuple(sorted({(a.described(), b.described()) for a, b in pairs}))
 

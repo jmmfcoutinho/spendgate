@@ -161,6 +161,7 @@ class SqliteLedger(LedgerEngine):
         super().__init__(currency, new_id)
         self._conn = conn
         self._lock = threading.Lock()
+        self._closing = False  # set first by `close`: a try still waiting for the lock gives up
         self.reports = Reports(str(file), wait_s=report_wait_s)
 
     @classmethod
@@ -215,6 +216,9 @@ class SqliteLedger(LedgerEngine):
         return time.time_ns() // 1_000_000
 
     def close(self) -> None:
+        """Waits for the try that holds the connection (up to the busy timeout), not for the ones
+        queued behind it: they give up without starting."""
+        self._closing = True
         self.reports.close()
         with self._lock:
             self._conn.close()
@@ -228,6 +232,8 @@ class SqliteLedger(LedgerEngine):
 
     def _drive[T](self, make_flow: Callable[[], Flow[T]], write: bool) -> T:
         with self._lock:
+            if self._closing:
+                raise LedgerUnavailable("the ledger is closing")
             return _drive(self._conn, make_flow, write=write)
 
 

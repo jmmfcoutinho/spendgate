@@ -29,6 +29,7 @@ from urllib.parse import urlsplit
 import httpx
 import yaml
 
+from spendgate.cli import inflate
 from spendgate.cli.client import EXIT_CONFIG, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE, CliError
 from spendgate.config import ConfigError, read_catalog
 from spendgate.config.yamlio import load_yaml_bytes
@@ -102,19 +103,22 @@ def _add_draft(actions: "argparse._SubParsersAction[argparse.ArgumentParser]") -
 
 
 def fetch(url: str, transport: httpx.BaseTransport | None = None) -> bytes:
-    """GET `url` with no redirects and a size cap; only https to raw.githubusercontent.com."""
+    """GET `url` with no redirects and a size cap; only https to raw.githubusercontent.com.
+
+    The cap counts the expanded bytes as they are expanded (`inflate.expanded`)."""
     parts = urlsplit(url)
     if parts.scheme != "https" or parts.hostname != litellm.RAW_HOST:
         raise CliError(EXIT_USAGE, f"refusing to download from {parts.hostname}")
+    asks = {"Accept-Encoding": inflate.ACCEPT_ENCODING}
     try:
         with (
             httpx.Client(transport=transport, timeout=TIMEOUT_SECONDS) as http,
-            http.stream("GET", url, follow_redirects=False) as resp,
+            http.stream("GET", url, headers=asks, follow_redirects=False) as resp,
         ):
             if resp.status_code != httpx.codes.OK:
                 raise CliError(EXIT_UNAVAILABLE, f"{url} answered HTTP {resp.status_code}")
             body = bytearray()
-            for chunk in resp.iter_bytes():
+            for chunk in inflate.expanded(resp):
                 body += chunk
                 if len(body) > litellm.MAX_BYTES:
                     raise CliError(EXIT_CONFIG, f"{url} is larger than {litellm.MAX_BYTES} bytes")

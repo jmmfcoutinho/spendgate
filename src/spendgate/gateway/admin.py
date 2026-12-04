@@ -28,6 +28,7 @@ from spendgate.gateway.admin_http import (
     error_response,
     guarded,
 )
+from spendgate.gateway.admin_refusals import RefusalLog
 from spendgate.gateway.line_breaks import LineBreaksUnrouted
 from spendgate.gateway.observability import either_way, metrics_endpoint, no_redirects
 from spendgate.ledger.key_types import AdminScope
@@ -35,6 +36,7 @@ from spendgate.ledger.key_types import AdminScope
 READ, KEYS, MONEY = AdminScope.USAGE_READ, AdminScope.KEYS_WRITE, AdminScope.BUDGETS_WRITE
 BASE = "/admin/v1"
 _METRICS = ("/metrics", "/metrics/")
+_METRICS_ID = "sg_adm_metrics"
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,23 +94,32 @@ def _unrouted(request: Request, exc: Exception) -> Response:
     )
 
 
-def _metrics_guard(ctx: AdminContext) -> Callable[[Request], Awaitable[Response | None]]:
+def _metrics_guard(
+    ctx: AdminContext, refusals: RefusalLog
+) -> Callable[[Request], Awaitable[Response | None]]:
     async def guard(request: Request) -> Response | None:
         found = await authenticate(ctx, request, READ)
-        return error_response(found, "sg_adm_metrics") if isinstance(found, Refusal) else None
+        if not isinstance(found, Refusal):
+            return None
+        await refusals.at_the_door(ctx.keys, request, (_METRICS[0], _METRICS_ID, READ), found)
+        return error_response(found, _METRICS_ID)
 
     return guard
 
 
 def create_admin_app(ctx: AdminContext, *, shared_port: bool) -> Starlette:
     """Admin routes plus `/metrics` (when `ctx.metrics` is set); see the module docstring."""
-    places = Places()
+    places, refusals = Places(), RefusalLog(ctx.now)
     routes = [
-        Route(BASE + op.path, guarded(ctx, op.scope, op.handler, places), methods=[op.method])
+        Route(
+            BASE + op.path,
+            guarded(ctx, op.scope, op.handler, places, route=BASE + op.path, refusals=refusals),
+            methods=[op.method],
+        )
         for op in OPERATIONS
     ]
     if ctx.metrics is not None:
-        guard = _metrics_guard(ctx) if shared_port else None
+        guard = _metrics_guard(ctx, refusals) if shared_port else None
         routes += either_way("/metrics", metrics_endpoint(ctx.metrics, guard))
     routes.append(
         Route(

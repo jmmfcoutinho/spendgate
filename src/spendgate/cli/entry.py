@@ -15,13 +15,16 @@ import os
 import shlex
 import sys
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Final
 from urllib.parse import urlsplit
 
 import httpx
 
 from spendgate import package_version
 from spendgate.cli import admin_keys, catalog, serve
+from spendgate.cli.bootstrap import Signals
 from spendgate.cli.client import (
     EXIT_AUTH,
     EXIT_CONFIG,
@@ -212,8 +215,43 @@ def _loopback(host: str) -> bool:
         return False  # any other name
 
 
-async def _run_admin(args: argparse.Namespace) -> int:
-    command = COMMANDS[f"{args.command} {args.action}" if "action" in args else args.command]
+# Commands whose answer holds a new secret, shown once: no signal may lose it (#170).
+SECRET_COMMANDS: Final = frozenset({"keys create", "keys rotate"})
+
+
+@dataclass
+class _Handover:
+    """A command whose answer is a new secret: signals are only noted from its request on."""
+
+    signals: Signals = field(default_factory=Signals)
+    asked: bool = False
+    made: str | None = None
+
+
+def _command_name(args: argparse.Namespace) -> str:
+    return f"{args.command} {args.action}" if "action" in args else str(args.command)
+
+
+def _run_with_secret(args: argparse.Namespace) -> int:
+    """SIGTERM as SIGINT, and neither a quiet success: before the request nothing is changed."""
+    run = _Handover()
+    try:
+        with run.signals.handled():
+            return asyncio.run(_run_admin(args, run))
+    except KeyboardInterrupt:
+        if not run.asked:
+            message = "interrupted before the key was asked for; nothing was changed"
+        elif run.made is None:
+            message = (
+                "interrupted: the key may or may not have been made; see `spendgate keys list`"
+            )
+        else:
+            message = f"interrupted once the new key {run.made} and its secret were printed"
+        raise CliError(EXIT_UNAVAILABLE, message) from None
+
+
+async def _run_admin(args: argparse.Namespace, run: _Handover | None = None) -> int:
+    command = COMMANDS[_command_name(args)]
     if args.local:
         settings = serve.load_settings(args.config)
         if isinstance(settings, int):
@@ -224,7 +262,7 @@ async def _run_admin(args: argparse.Namespace) -> int:
             )
             transport = httpx.ASGITransport(app=create_admin_app(ctx, shared_port=False))
             async with httpx.AsyncClient(transport=transport, base_url="http://local") as http:
-                return await _emit(command, Client(http), args)
+                return await _emit(command, Client(http), args, run)
     key = os.environ.get(ENV_KEY, "")
     if not key:
         raise CliError(EXIT_AUTH, f"set {ENV_KEY} to an admin key (sga-...), or use --local")
@@ -234,12 +272,27 @@ async def _run_admin(args: argparse.Namespace) -> int:
     async with httpx.AsyncClient(
         base_url=url.rstrip("/"), headers={"Authorization": f"Bearer {key}"}, timeout=30.0
     ) as http:
-        return await _emit(command, Client(http), args)
+        return await _emit(command, Client(http), args, run)
 
 
-async def _emit(command: Command, client: Client, args: argparse.Namespace) -> int:
-    data, text = await command(client, args)
-    print(json.dumps(data, indent=2) if args.json else text)
+async def _emit(
+    command: Command, client: Client, args: argparse.Namespace, run: _Handover | None = None
+) -> int:
+    if run is None:
+        data, text = await command(client, args)
+        print(json.dumps(data, indent=2) if args.json else text)
+        return EXIT_OK
+    with run.signals.noted() as stopped:  # the request may make a key: its secret goes out first
+        run.asked = True
+        data, text = await command(client, args)
+        print(json.dumps(data, indent=2) if args.json else text, flush=True)
+        run.made = str(data.get("id"))
+    if stopped():
+        raise CliError(
+            EXIT_UNAVAILABLE,
+            f"interrupted once the new key {run.made} was made; its secret is printed above, "
+            "shown once: store it now",
+        )
     return EXIT_OK
 
 
@@ -279,7 +332,11 @@ def _dispatch(args: argparse.Namespace) -> int:
         case "admin-keys":  # the host only: no request, no admin key
             return admin_keys.run(args)
         case _:
-            return asyncio.run(_run_admin(args))
+            return (
+                _run_with_secret(args)
+                if _command_name(args) in SECRET_COMMANDS
+                else asyncio.run(_run_admin(args))
+            )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

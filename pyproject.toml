@@ -1,6 +1,6 @@
 [project]
 name = "spendgate"
-version = "0.7.0"
+version = "0.7.1"
 description = "A small, auditable LLM spend guard: SDK and proxy with hard budgets"
 readme = "README.md"
 authors = [{ name = "jmmfcoutinho" }]
@@ -122,7 +122,7 @@ markers = [
     "docker: needs Docker; loopback allowed",
     "live: calls a real provider; never run in CI",
     "tokenizer: needs the tiktoken extra and a locally cached encoding (skips otherwise)",
-    "load: multi-process load and overhead runs (make load); excluded from make test",
+    "load: multi-process load, overhead and wall-clock runs (make load); excluded from make test",
     "fuzz: Hypothesis fuzz targets (make fuzz); short by default, long with SPENDGATE_FUZZ_SECONDS; excluded from make test",
 ]
 # A leaked connection or file is a bug, not noise.

@@ -436,4 +436,5 @@ def check_config(
         settings.entra_summary(env),
         settings.outdated_overrides_summary(now_ms),
         settings.override_warnings,
+        settings.shadowed_overrides_summary(now_ms),
     )

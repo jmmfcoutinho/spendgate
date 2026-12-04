@@ -372,6 +372,103 @@ def test_prices_aws_redates_unchanged_keep_their_bundled_dates(tmp_path: Path) -
     assert all("deepseek" in i for i, _ in changed)  # the new price only
 
 
+NOV_1, DEC_2 = 1_793_491_200_000, 1_796_169_600_000  # ms, 2026-11-01 and 2026-12-02
+
+
+@pytest.mark.parametrize(
+    ("aws_day", "new_day"),
+    [("2026-12-01", "2026-12-01"), ("2026-11-01", "2026-11-02")],  # dated as the old one: next day
+)
+def test_a_price_change_keeps_the_old_entry_and_adds_a_dated_one(
+    tmp_path: Path, aws_day: str, new_day: str
+) -> None:
+    catalog = tmp_path / "prices.yaml"
+    shutil.copy(DATA / "catalog.yaml", catalog)
+    assert run("--write", "--today", TODAY, catalog=catalog) == 0
+    _, bundled, _ = bp.split_catalog(catalog.read_text(encoding="utf-8"))
+    pl = copy_data(tmp_path)
+    for path in pl.glob("*/*-*-*.json"):
+        text = path.read_text(encoding="utf-8").replace("2026-11-01T", f"{aws_day}T")
+        path.write_text(text.replace('"0.0009610000"', '"0.00099"'), "utf-8")
+    again = [
+        "--from-dir",
+        str(pl),
+        "--models",
+        str(DATA / "models.yaml"),
+        "--catalog",
+        str(catalog),
+    ]
+    assert bp.main([*again, "--write", "--today", "2026-12-02"]) == 0
+    written = catalog.read_text(encoding="utf-8")
+    _, block, _ = bp.split_catalog(written)
+    old = [e for e in bundled.split("  - id: ") if "eu-west-2" in e and "0.961" in e]
+    assert len(old) == 1 and old[0] in block  # the old entry, unchanged (checked_on too)
+    deepseek = [e for e in yaml.safe_load("models:\n" + block)["models"] if "deepseek" in e["id"]]
+    assert sorted((e["effective_from"], e["meters"]["input_per_mtok"]) for e in deepseek) == [
+        ("2026-11-01", "0.62"),
+        ("2026-11-01", "0.961"),
+        (new_day, "0.99"),
+    ]
+    prices = parse([yaml.safe_load(written)], "0" * 64, ledger_currency="USD")
+    in_eu = [prices.lookup("bedrock", "deepseek.v3.2", t, "eu-west-2") for t in (NOV_1, DEC_2)]
+    assert [e.meters.input_per_mtok for e in in_eu] == [Decimal("0.961"), Decimal("0.99")]
+    assert in_eu[0].price_id == "bedrock/deepseek.v3.2@2026-11-01"
+    assert prices.lookup(
+        "bedrock", "deepseek.v3.2", DEC_2, "us-east-1"
+    ).effective_from.isoformat() == (
+        "2026-11-01"  # an unchanged price keeps its date
+    )
+    assert bp.main([*again, "--check"]) == 0  # a second run proposes nothing
+    assert bp.main([*again, "--write", "--today", "2026-12-02"]) == 0
+    assert catalog.read_text(encoding="utf-8") == written
+
+
+@pytest.mark.parametrize("change", ["made equal", "split"])
+def test_a_price_moving_between_one_and_several_entries_keeps_each_region_its_history(
+    tmp_path: Path, change: str
+) -> None:
+    """One entry without `regions` while every Region has one price, one per price otherwise."""
+    pl, models, catalog = copy_data(tmp_path), tmp_path / "models.yaml", tmp_path / "prices.yaml"
+    shutil.copy(DATA / "catalog.yaml", catalog)
+    table = (DATA / "models.yaml").read_text(encoding="utf-8")
+    models.write_text(table.replace("[eu-west-1, eu-west-2, us-east-1]", "[eu-west-2, us-east-1]"))
+    args = ["--from-dir", str(pl), "--models", str(models), "--catalog", str(catalog)]
+    london = pl / AB / "eu-west-2.json"
+    own = london.read_text("utf-8")
+    equal = own.replace('"0.0009610000"', '"0.0006200000"')
+    equal = equal.replace('"0.0028675000"', '"0.0018500000"')  # us-east-1's prices
+    first, then = (equal, own) if change == "split" else (own, equal)
+    london.write_text(first, "utf-8")
+    assert bp.main([*args, "--write", "--today", TODAY]) == 0
+    block = yaml.safe_load("models:\n" + bp.split_catalog(catalog.read_text("utf-8"))[1])
+    shapes = [e.get("regions") for e in block["models"] if e["id"] == "bedrock/deepseek.v3.2"]
+    assert shapes == ([None] if change == "split" else [["eu-west-2"], ["us-east-1"]])
+    london.write_text(then, "utf-8")
+    for path in pl.glob("*/*-*-*.json"):
+        text = path.read_text(encoding="utf-8").replace("2026-11-01T", "2026-12-01T")
+        path.write_text(text, "utf-8")
+    assert bp.main([*args, "--write", "--today", "2026-12-02"]) == 0
+    written = catalog.read_text(encoding="utf-8")
+    prices = parse([yaml.safe_load(written)], "0" * 64, ledger_currency="USD")
+
+    def deepseek(when: int, region: str) -> Decimal | None:
+        return prices.lookup("bedrock", "deepseek.v3.2", when, region).meters.input_per_mtok
+
+    before = "0.62" if change == "split" else "0.961"
+    after = "0.961" if change == "split" else "0.62"
+    assert [deepseek(NOV_1, r) for r in ("us-east-1", "eu-west-2")] == [
+        Decimal("0.62"),
+        Decimal(before),
+    ]
+    assert [deepseek(DEC_2, r) for r in ("us-east-1", "eu-west-2")] == [
+        Decimal("0.62"),
+        Decimal(after),
+    ]
+    assert bp.main([*args, "--check"]) == 0  # a second run proposes nothing
+    assert bp.main([*args, "--write", "--today", "2026-12-02"]) == 0
+    assert catalog.read_text(encoding="utf-8") == written
+
+
 def test_a_catalog_without_exactly_one_block_is_refused(tmp_path: Path) -> None:
     catalog = tmp_path / "prices.yaml"
     catalog.write_text("models: []\n", encoding="utf-8")

@@ -121,6 +121,7 @@ class Decision:
     outcome: Outcome
     deployment: str
     over: bool = False  # the charge is above the hold: the sweeper's charge would not cover it
+    above_nano: int = 0  # by how much; what is lost if the sweeper charges the hold instead
 
 
 @dataclass(frozen=True, slots=True)
@@ -315,5 +316,5 @@ def decide(book: Book, interrupted: Outcome | None, now: int) -> Decision:
         least=book.pricing.at_least(book.least if read else None),
     )
     attempts[-1] = replace(last, charged_nano=amount.nano)
-    over = amount.nano > hold.nano
-    return Decision(False, amount, tuple(attempts), last.outcome, last.deployment, over)
+    above = max(amount.nano - hold.nano, 0)
+    return Decision(False, amount, tuple(attempts), last.outcome, last.deployment, above > 0, above)

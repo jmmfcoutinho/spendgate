@@ -1,8 +1,9 @@
 """Ledger contract: usage reports and retention. Runs on every adapter."""
 
+import itertools
 import sqlite3
-import time
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,6 +15,7 @@ from spendgate.core.outcomes import Outcome
 from spendgate.core.policy import KeyPolicy
 from spendgate.core.sessions import SessionDefaults
 from spendgate.ledger.port import NotFoundError
+from spendgate.ledger.sql import SQLITE, render
 from spendgate.ledger.usage import (
     DAY_MS,
     Basis,
@@ -22,9 +24,11 @@ from spendgate.ledger.usage import (
     UsageQueryError,
     UsageRangeError,
     UsageResult,
+    build,
     retention_boundary,
 )
 from tests.contract.rig import T0, E, Rig, World, attempt
+from tests.timing import best_of
 
 D0 = T0 // DAY_MS * DAY_MS  # a UTC midnight
 D1 = D0 + DAY_MS
@@ -395,11 +399,15 @@ _INSERT = """INSERT INTO calls (request_id, attempt, key_id, scope_id, session_i
   'EUR', ?, 1000000000, ?, ?, 'ok', ?, ?)"""
 
 
-@pytest.mark.slow
-def test_a_seven_day_service_and_model_report_over_100k_calls_is_fast(
-    tmp_path: Path, new_id: object
-) -> None:
-    rig = Rig("sqlite", str(tmp_path / "ledger.db"), new_id)  # type: ignore[arg-type]
+SINCE = D0 + 7 * DAY_MS
+SEVEN_DAYS = UsageQuery(group_by=("service", "model"), since=SINCE, until=SINCE + 7 * DAY_MS)
+
+
+@contextmanager
+def seeded_100k(tmp_path: Path) -> Iterator[Rig]:
+    """A SQLite ledger with `ROWS` calls on two services and 8 models, over 14 days."""
+    ids = itertools.count(1)
+    rig = Rig("sqlite", str(tmp_path / "ledger.db"), lambda: f"id-{next(ids):06d}")
     try:
         api, web = make_tree(rig)
         models = [f"model-{n}" for n in range(8)]
@@ -423,16 +431,46 @@ def test_a_seven_day_service_and_model_report_over_100k_calls_is_fast(
         ]
         with closing(sqlite3.connect(tmp_path / "ledger.db")) as conn, conn:
             conn.executemany(_INSERT, rows)
-        since = D0 + 7 * DAY_MS
-        query = UsageQuery(group_by=("service", "model"), since=since, until=since + 7 * DAY_MS)
-        now = since + 7 * DAY_MS
-        rig.run(rig.ledger.usage(query, now=now))  # warm the page cache like a long-lived server
-        started = time.perf_counter()
-        result = rig.run(rig.ledger.usage(query, now=now))
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        print(f"usage 7d service+model over {ROWS} calls: {elapsed_ms:.1f} ms")
-        assert result.total.calls == sum(1 for n in range(ROWS) if n % 14 >= 7)
-        assert len(result.rows) == 16
-        assert elapsed_ms < 200
+        yield rig
     finally:
         rig.close()
+
+
+def timed_reports(rig: Rig) -> tuple[UsageResult, float]:
+    """The seven-day report, and the best of 5 timings of it in ms. A first run warms the page
+    cache like a long-lived server; the report only reads, so running it again is safe."""
+    now = SINCE + 7 * DAY_MS
+    result = rig.run(rig.ledger.usage(SEVEN_DAYS, now=now))
+    best = best_of(5, lambda: rig.run(rig.ledger.usage(SEVEN_DAYS, now=now)))
+    return result, best * 1000
+
+
+def calls_plan(path: Path) -> list[str]:
+    """How SQLite reads `calls` (alias `c`) for the grouped report: its EXPLAIN QUERY PLAN steps."""
+    stmt = build(SEVEN_DAYS, None, grouped=True)
+    with closing(sqlite3.connect(path)) as conn:
+        steps = conn.execute(f"EXPLAIN QUERY PLAN {render(stmt.sql, SQLITE)}", stmt.params)
+        # Before 3.36 SQLite wrote "SEARCH TABLE calls AS c"; since then "SEARCH c".
+        details = [str(step[-1]).replace("TABLE calls AS ", "") for step in steps]
+    return [d for d in details if d.split()[1:2] == ["c"]]
+
+
+# Idle, the report takes about 90 ms; beside other test runs on the same machine, 200 to 320 ms.
+# The default suite leaves room for that; 200 ms is checked only by hand (`make load`; #173).
+REPORT_MS = 500
+
+
+@pytest.mark.slow
+def test_a_seven_day_service_and_model_report_over_100k_calls_searches_by_finish_and_is_fast(
+    tmp_path: Path,
+) -> None:
+    with seeded_100k(tmp_path) as rig:
+        result, best_ms = timed_reports(rig)
+    print(f"usage 7d service+model over {ROWS} calls: best of 5 {best_ms:.1f} ms")
+    assert result.total.calls == sum(1 for n in range(ROWS) if n % 14 >= 7)
+    assert len(result.rows) == 16
+    # Without a clock: the window is a range of the finished_at index, never a scan of every call.
+    # SQLite words its plan differently across versions: only the index name and the step matter.
+    (step,) = calls_plan(tmp_path / "ledger.db")
+    assert "calls_finished" in step and not step.startswith("SCAN")
+    assert best_ms < REPORT_MS

@@ -27,6 +27,7 @@ from spendgate.core.errors import ERROR_SPECS, DetailValue, ErrorCode, LimitName
 from spendgate.core.money import INT64_MAX, MAX_AMOUNT, Money, storable
 from spendgate.core.policy import KeyPolicy
 from spendgate.gateway.admin_models import MoneyIn
+from spendgate.gateway.admin_refusals import RefusalLog, bearer_token
 from spendgate.gateway.logs import LOGGER_NAME, log_internal
 from spendgate.gateway.metrics import Metrics
 from spendgate.gateway.observability import ReadinessChecks
@@ -49,7 +50,6 @@ from spendgate.pipeline.replies import REQUEST_ID_HEADER, error_body
 MAX_BODY = 1_048_576  # admin bodies are small JSON documents
 DEFAULT_LIMIT: Final = 50
 MAX_LIMIT: Final = 500
-_BEARER = "bearer "
 _RELATIVE = re.compile(r"(\d{1,6})([smhdw])")
 _UNIT_MS = {"s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000, "w": 604_800_000}
 _LEDGER_RETRY_SECONDS = 5
@@ -270,8 +270,7 @@ def refusal_for(exc: Exception) -> Refusal | None:
 async def authenticate(
     ctx: AdminContext, request: Request, scope: AdminScope
 ) -> Principal | Refusal:
-    header = request.headers.get("authorization", "")
-    raw = header[len(_BEARER) :].strip() if header.lower().startswith(_BEARER) else ""
+    raw = bearer_token(request)
     if not raw:
         return _UNAUTHORIZED
     try:
@@ -308,32 +307,47 @@ class Places:
                 del self._taken[key_id]
 
 
-def guarded(
-    ctx: AdminContext, scope: AdminScope, handler: Handler, places: Places | None = None
+def _failure(exc: Exception, request_id: str) -> Refusal:
+    refusal = refusal_for(exc)
+    if refusal is None:  # a bug: leave a redacted trace on the JSON log (same logger)
+        fault = fault_of("admin.handler", exc)
+        log_internal(logging.getLogger(LOGGER_NAME), InternalEvent(request_id, fault))
+        refusal = Refusal(ErrorCode.INTERNAL_ERROR, "Internal error.")
+    return refusal
+
+
+def guarded(  # noqa: PLR0913 - the route template and the shared logs are keyword-only
+    ctx: AdminContext,
+    scope: AdminScope,
+    handler: Handler,
+    places: Places | None = None,
+    *,
+    route: str = "",
+    refusals: RefusalLog | None = None,
 ) -> Callable[[Request], Awaitable[Response]]:
-    """A Starlette view: authenticate with `scope`, run the handler, map every failure."""
-    room = places or Places()
+    """A Starlette view: authenticate with `scope`, run the handler, map every failure. A 401
+    or 403 also writes a bounded `admin_refused` line naming `route` (the path template)."""
+    room, seen = places or Places(), refusals or RefusalLog(ctx.now)
 
     async def view(request: Request) -> Response:
         request_id = f"sg_adm_{uuid.uuid4().hex}"
         found = _trusted(ctx) if ctx.trusted_actor else await authenticate(ctx, request, scope)
         if isinstance(found, Refusal):
+            await seen.at_the_door(ctx.keys, request, (route, request_id, scope), found)
             return error_response(found, request_id)
         try:
             call = await _open_call(ctx, request, found, request_id)
             with room.one(found.key_id):
                 response = await handler(call)
         except (ApiError, RefusedRequest) as exc:
-            return error_response(exc.refusal, request_id)
+            refusal = exc.refusal
         except Exception as exc:
-            refusal = refusal_for(exc)
-            if refusal is None:  # a bug: leave a redacted trace on the JSON log (same logger)
-                fault = fault_of("admin.handler", exc)
-                log_internal(logging.getLogger(LOGGER_NAME), InternalEvent(request_id, fault))
-                refusal = Refusal(ErrorCode.INTERNAL_ERROR, "Internal error.")
-            return error_response(refusal, request_id)
-        response.headers[REQUEST_ID_HEADER] = request_id
-        return response
+            refusal = _failure(exc, request_id)
+        else:
+            response.headers[REQUEST_ID_HEADER] = request_id
+            return response
+        seen.inside(request, route, request_id, refusal, found.key_id)
+        return error_response(refusal, request_id)
 
     return view
 

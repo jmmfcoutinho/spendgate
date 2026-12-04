@@ -91,7 +91,11 @@ next entry, and yours does not. `check-config`, `serve` and library mode warn ab
 window is open today or later, naming both entries; to keep your price, add an override entry dated on
 or after the bundled one. This compares entries of the same Region tier (section 8) only: a bundled
 entry scoped to a Region prices deployments in that Region instead of a region-less override whatever
-the dates, and no warning names it; give your override the same `regions` to keep your price there.
+the dates. The same commands warn about that too, for Regions your deployments use, while it applies
+today or later, naming your override, the bundled entry and those Regions (leaving out Regions your own
+files list, and Vertex AI deployments, which a region-less `google` entry never prices, section 11);
+give your override the same `regions` to keep your price there. For an `openai/*` id the warning prints
+the `spendgate catalog draft` command that makes that copy at OpenAI's multiplier (section 8).
 Then route the model in `models:`:
 
 ```yaml
@@ -151,8 +155,9 @@ spendgate catalog import --from-litellm <commit-sha> --out extra.yaml --provider
 
 - **Pinned, never live.** `--from-litellm` takes a full commit SHA, never a branch, and fetches
   only `https://raw.githubusercontent.com/BerriAI/litellm/<sha>/model_prices_and_context_window.json`
-  (no redirects, at most 32 MiB). Nothing is fetched at serve time; the command is the only code
-  in spendgate that downloads anything, and it runs only when you run it.
+  (no redirects, at most 32 MiB, counted as gzip is expanded). Nothing is fetched at serve time;
+  the command is the only code in spendgate that downloads anything, and it runs only when you run
+  it.
 - **Every entry is `verified: false`**, with `effective_from` and `checked_on` set to today and
   `source_url` set to the pinned file. The file header records the SHA-256 of the bytes read.
 - **Anthropic cache writes.** A model whose drafted cache-write price (LiteLLM's 1-hour price, else
@@ -608,9 +613,10 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
   `--write` only where a generated block is out of date. When the catalog then differs from `main`'s,
   it force-pushes one bot branch, `prices/daily-watch`, rebuilt from `main` with one commit, and opens
   or updates the one pull request from it, titled `prices: daily price watch YYYY-MM-DD`. Its
-  description lists, per importer, the ids added, changed or removed, the diff stat and the LiteLLM
-  cross-check summary of the regenerated catalog. When nothing changed, the run is green and
-  pushes nothing. It never merges.
+  description lists, per importer, the ids added, given a new price (their older entries kept),
+  changed or removed, the price ids of older prices it could not keep, the diff stat and the
+  LiteLLM cross-check summary of the regenerated catalog. When nothing changed, the run is green
+  and pushes nothing. It never merges.
 - **A red run** means an importer refused its data (a meter it cannot classify, a new model without
   reviewed limits, a source format change), a download failed, an importer changed an id of a
   provider that is not its own, or the catalog would not load. Nothing was proposed, and
@@ -621,11 +627,23 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
 - **Reviewing its pull request.** Treat it like a contributor's price change: open each provider's
   page for the ids listed and compare the prices (a new id also needs its limits read from the model
   card). The diff is larger than the price change: a block that changed gets today's `checked_on` on
-  every entry. An entry's `effective_from` moves only when its price changes: a provider that
-  re-dates a price without changing it leaves the date as it was, and a Region newly listed at an
-  unchanged price joins its entry under that older date. Read the LiteLLM summary, and the full report in the run's `price-watch` artifact, as
-  a second opinion, not a verdict (section 6). CI is started on the branch by the workflow, so the
-  pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
+  every entry but the older ones it keeps. An entry's `effective_from` moves only when its price
+  changes: a provider that re-dates a price without changing it leaves the date as it was, and a
+  Region newly listed at an unchanged price joins its entry under that older date. A changed price
+  is a new entry, dated by the provider, and the entry with the old price stays (section 4), so
+  the `price_id` of past calls still names an entry and a lookup before the new date still finds
+  the old price, Region by Region. A provider that dates a new price on or before the bundled
+  entry's date gets it from the day after: a bundled price is never rewritten. A kept entry lists
+  only the Regions it is still needed for. When an id moves between one entry without `regions`
+  (every Region at one price) and one entry per Region, a Region-scoped copy of an entry, with the
+  same `<id>@<date>`, carries its price for a Region: an entry without `regions` never wins over a
+  Region-scoped one, whatever the dates. The price of a Region no entry prices any more (no longer
+  sold, or any Region not listed once the id has only Region-scoped entries) cannot be kept, since
+  an entry has no end date and keeping it would go on charging the old price there: the pull
+  request lists those price ids under "older prices dropped". The rule is in
+  [`scripts/price_dates.py`](../scripts/price_dates.py). Read the LiteLLM summary, and the full
+  report in the run's `price-watch` artifact, as a second opinion, not a verdict (section 6). CI is
+  started on the branch by the workflow, so the pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
   price change ships in a patch release ([releasing.md](releasing.md)). The next run rebuilds the
   branch from the new `main`, so leave edits to the branch to a separate pull request.
 - **The Pricing API key** is the `GOOGLE_PRICING_API_KEY` secret of the `price-watch` environment

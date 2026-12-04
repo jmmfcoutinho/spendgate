@@ -40,12 +40,16 @@ from spendgate.providers.port import (
 from spendgate.providers.sse import says_nothing
 
 _CONTEXT_CODES = frozenset({"context_length_exceeded", "string_above_max_length"})
-# `error.code` values that say our key, account or configured model is wrong whatever was sent,
-# so the breaker counts them (ADR-0033). A 403 or 404 without one answered one request: OpenAI's
-# "not allowed to generate embeddings from this model" 403 carries `code: null`.
-DEPLOYMENT_FAULTS = frozenset(
-    {"invalid_api_key", "model_not_found", "unsupported_country_region_territory"}
-)
+# `error.code` values that say our key or configured model is wrong whatever was sent, so the
+# breaker counts them (ADR-0033, with the sources). Both were seen live: a wrong key, and a model
+# name that does not exist or was retired; the model name is the deployment's, never the caller's.
+# A 403 or 404 without one answered one request: a model sent to an endpoint it is not served on
+# ("You are not allowed to generate embeddings from this model", "This model is only supported in
+# v1/responses") carries `code: null`.
+DEPLOYMENT_FAULTS = frozenset({"invalid_api_key", "model_not_found"})
+# Free by our reading (ADR-0044), as before, but not counted by the breaker: no OpenAI page or
+# recorded answer shows the code (the guide documents the 403 without one).
+FREE_CODES = DEPLOYMENT_FAULTS | {"unsupported_country_region_territory"}
 _MAX_MESSAGE = 500
 
 
@@ -376,3 +380,9 @@ def error_object(response: UpstreamResponse) -> Mapping[str, Json]:
     body = load_json(response.body)
     error = body.get("error") if isinstance(body, Mapping) else None
     return error if isinstance(error, Mapping) else {}
+
+
+def error_code(response: UpstreamResponse) -> str:
+    """The answer's `error.code`; empty when there is none or it is not text."""
+    code = error_object(response).get("code")
+    return code if isinstance(code, str) else ""

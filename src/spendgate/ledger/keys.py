@@ -21,7 +21,9 @@ revocation bound (T-AUTH-03). Malformed keys never reach the ledger. A well-form
 ledger does not know (or that is revoked) is remembered for `min(ttl_ms, 1 s)`, so a client
 retrying one bad key in a loop costs one read a second, not one per request (SR-11); a flood of
 distinct random prefixes still costs a read each, and only that (accepted risk R-06 in the threat
-model, pinned by T-AUTH-06). A key created through this service clears the negative entries.
+model, pinned by T-AUTH-06). A key created or rotated through this service counts as a change, like
+a revoke: once the ledger call returns, the negative entries are cleared and a lookup that read the
+ledger before that is not kept, so no "not found" read before the key existed survives it (#171).
 Single event loop only: the caches have no lock.
 """
 
@@ -134,10 +136,15 @@ class KeyService:
 
     async def verify_admin(self, raw: str, now: int, required: AdminScope) -> Principal | Refusal:
         """An admin key holding `required`: else `unauthorized` (bad key) or `forbidden` (scope)."""
-        found = await self._verify(raw, now, KeyKind.ADMIN)
+        found = await self.identify_admin(raw, now)
         if isinstance(found, Refusal) or required in found.admin_scopes:
             return found
         return _FORBIDDEN
+
+    async def identify_admin(self, raw: str, now: int) -> Principal | Refusal:
+        """The admin key behind `raw` whatever its scopes, or `unauthorized`. It admits nothing:
+        `verify_admin` does; this names the key of a `forbidden` refusal in its log line."""
+        return await self._verify(raw, now, KeyKind.ADMIN)
 
     async def _verify(self, raw: str, now: int, kind: KeyKind) -> Principal | Refusal:
         parsed = parse_key(raw)
@@ -206,16 +213,28 @@ class KeyService:
         for prefix in [p for p, (s, _) in self._cache.items() if s.record.id == key_id]:
             del self._cache[prefix]
 
+    def _key_made(self) -> None:
+        """After a key was (or may have been) made: a prefix that was unknown a moment ago may be
+        the new key's. A lookup that read before now is not kept, and none that ended is."""
+        self._changes["made"] += 1
+        self._misses.clear()
+
     # --- admin operations: the ledger does the transaction, this drops stale cache entries ---
 
     async def create_key(self, spec: KeySpec, *, actor: str, now: int) -> NewKey:
-        self._misses.clear()  # a prefix that was unknown a moment ago may be this new key
-        return await self._ledger.create_key(spec, pepper=self._pepper, actor=actor, now=now)
+        try:
+            return await self._ledger.create_key(spec, pepper=self._pepper, actor=actor, now=now)
+        finally:
+            self._key_made()
 
     async def create_key_once(self, spec: KeySpec, *, actor: str, now: int) -> NewKey | None:
         """None when a key of that name, kind and scope exists; two callers never both create it."""
-        self._misses.clear()
-        return await self._ledger.create_key_once(spec, pepper=self._pepper, actor=actor, now=now)
+        try:
+            return await self._ledger.create_key_once(
+                spec, pepper=self._pepper, actor=actor, now=now
+            )
+        finally:
+            self._key_made()
 
     async def revoke_key(self, key_id: str, *, actor: str, now: int) -> KeyRecord:
         try:
@@ -232,7 +251,6 @@ class KeyService:
     async def rotate_key(
         self, key_id: str, *, grace_ms: int, actor: str, now: int, revoke_old: bool = False
     ) -> NewKey:
-        self._misses.clear()
         try:
             return await self._ledger.rotate_key(
                 key_id,
@@ -244,6 +262,7 @@ class KeyService:
             )
         finally:
             self.invalidate(key_id)
+            self._key_made()
 
     async def update_key(
         self, key_id: str, decide: Callable[[KeyRecord], KeyChange], *, actor: str, now: int

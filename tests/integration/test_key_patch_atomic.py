@@ -158,7 +158,9 @@ async def test_t_adm_14_a_stale_read_never_writes_back_what_budgets_write_lowere
     go.set()
     seen.cancel()
     assert await task == 200
-    defaults = (await lab.gateways[1].ledger.list_keys())[-1].policy.session_defaults
+    found = await lab.gateways[1].ledger.get_key(key)
+    assert found is not None
+    defaults = found.policy.session_defaults
     assert defaults is not None and defaults.budget_nano == 1
 
 

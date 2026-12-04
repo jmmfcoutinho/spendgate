@@ -48,6 +48,7 @@ from spendgate.core.money import Money
 from spendgate.core.outcomes import Least, Outcome
 from spendgate.core.verdicts import Verdict, of_stream
 from spendgate.pipeline import replies
+from spendgate.pipeline.encoding import decoded
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
 from spendgate.pipeline.leases import Leases
 from spendgate.pipeline.model import AttemptEvent, Clock, Endpoint, Observer, report_internal
@@ -119,6 +120,7 @@ class StreamEnv:
     leases: Leases
     close: Callable[[Book, int | None], Awaitable[Closed]]  # the one ledger transition
     spawn: Callable[[Awaitable[Closed]], "asyncio.Future[Closed]"]
+    keep: Callable[[Book], None]  # the transition of a stream cut short: for the last round
     ping_seconds: float = PING_SECONDS
     max_ms: int | None = None  # longest a stream may run from its hold (SR-13)
 
@@ -150,7 +152,7 @@ class StreamBody:
     ) -> None:
         self._env, self._id, self._endpoint = env, request_id, endpoint
         self._book, self._live, self._held_at = book, live, held_at
-        self._source = live.response.aiter_bytes()
+        self._source = decoded(live.response)  # expanded a bounded piece at a time
         self._out: list[bytes] = []
         self._wake = asyncio.Event()  # set by `abort`
         self._reason: StopReason | None = None  # why the gateway stops the stream
@@ -338,9 +340,15 @@ class StreamBody:
 
     async def _close(self, outcome: Outcome | None, code: CallErrorCode | None) -> Closed:
         pending = [t for t in (self._pending, self._waiter) if t is not None]
-        await asyncio.gather(*pending, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            await self._live.response.aclose()  # drops the upstream connection: the call is aborted
+        try:
+            await asyncio.gather(*pending, return_exceptions=True)
+            with contextlib.suppress(Exception):
+                await self._live.response.aclose()  # drops the upstream connection: aborted
+        except asyncio.CancelledError:  # a pipeline that closes cut it (`Closer.stop`): kept
+            with contextlib.suppress(Exception):
+                self._record(outcome, code)
+            self._env.keep(self._book)
+            raise
         try:
             self._record(outcome, code)
         finally:  # NF-04: the one transition always runs; a flight left open means the full hold

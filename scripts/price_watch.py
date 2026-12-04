@@ -63,11 +63,13 @@ IMPORTERS = (
 @dataclass
 class Change:
     added: list[str] = field(default_factory=list)
+    repriced: list[str] = field(default_factory=list)  # new entries, every old one kept (#172)
     changed: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
+    dropped: list[str] = field(default_factory=list)  # `<id>@<date>[~<regions>]` priced no more
 
     def __bool__(self) -> bool:
-        return bool(self.added or self.changed or self.removed)
+        return bool(self.added or self.repriced or self.changed or self.removed)
 
 
 @dataclass(frozen=True)
@@ -102,12 +104,41 @@ def entries_by_id(text: str) -> dict[str, list[str]]:
     return {k: sorted(v) for k, v in found.items()}
 
 
+def priced(text: str) -> dict[str, set[tuple[str, str]]]:
+    """Each id's (effective_from, Region) pairs; "" for an entry without `regions`."""
+    loader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+    doc = yaml.load(text, Loader=loader)  # noqa: S506 - a safe loader
+    found: dict[str, set[tuple[str, str]]] = {}
+    for entry in doc.get("models") or []:
+        day = str(entry.get("effective_from"))
+        pairs = {(day, str(r)) for r in entry.get("regions") or [""]}
+        found.setdefault(str(entry["id"]), set()).update(pairs)
+    return found
+
+
+def dropped(before: str, after: str) -> list[str]:
+    """The price ids a call row records (`<id>@<date>`, `~<Region>` for a Region-scoped entry) of
+    bundled prices no entry gives any more, for ids still in the catalog: the importers keep a
+    replaced price (#172) except where nothing prices its Region now (`scripts/price_dates.py`).
+    """
+    old, new = priced(before), priced(after)
+    return [
+        f"{id_}@{day}" + (f"~{region}" if region else "")
+        for id_ in sorted(old.keys() & new.keys())
+        for day, region in sorted(old[id_] - new[id_])
+    ]
+
+
 def compare(before: str, after: str) -> Change:
+    """Ids added, given a new price with their old entries kept, otherwise changed, or removed."""
     old, new = entries_by_id(before), entries_by_id(after)
+    differ = [i for i in sorted(old.keys() & new.keys()) if old[i] != new[i]]
     return Change(
         added=sorted(new.keys() - old.keys()),
-        changed=sorted(i for i in old.keys() & new.keys() if old[i] != new[i]),
+        repriced=[i for i in differ if set(old[i]) <= set(new[i])],
+        changed=[i for i in differ if not set(old[i]) <= set(new[i])],
         removed=sorted(old.keys() - new.keys()),
+        dropped=dropped(before, after),
     )
 
 
@@ -134,7 +165,7 @@ def regenerate(snapshot: Path, catalog: Path, run: Run) -> dict[str, Change]:
 
 def _only_its_own(imp: Importer, change: Change) -> None:
     """One provider's price list must never move another provider's price."""
-    touched = change.added + change.changed + change.removed
+    touched = change.added + change.repriced + change.changed + change.removed
     if stray := [i for i in touched if not i.startswith(imp.owns)]:
         raise WatchError(f"{imp.script} changed ids outside {imp.owns}: {stray[:5]!r}")
 
@@ -177,8 +208,10 @@ def _ids(label: str, ids: Sequence[str]) -> list[str]:
 def _count(change: Change) -> str:
     if not change:
         return "unchanged"
-    parts = [(len(change.added), "added"), (len(change.changed), "changed")]
+    parts = [(len(change.added), "added"), (len(change.repriced), "new price")]
+    parts.append((len(change.changed), "changed"))
     parts.append((len(change.removed), "removed"))
+    parts.append((len(change.dropped), "older prices dropped"))
     return ", ".join(f"{n} {what}" for n, what in parts if n)
 
 
@@ -216,8 +249,13 @@ def render_body(changes: Mapping[str, Change], stat: str, litellm: LiteLLM | Non
     for script, change in changes.items():
         if change:
             lines += ["", f"### `scripts/{script}`", ""]
-            lines += _ids("added", change.added) + _ids("changed", change.changed)
+            lines += _ids("added", change.added)
+            lines += _ids("new price, older entries kept", change.repriced)
+            lines += _ids("changed", change.changed)
             lines += _ids("removed", change.removed)
+            lines += _ids(
+                "older prices dropped, no entry prices their Region now (#172)", change.dropped
+            )
     lines += ["", "### Diff stat", "", "```text", stat.rstrip() or "(no diff)", "```"]
     lines += ["", "### LiteLLM cross-check (informational)", "", *_litellm_lines(litellm)]
     lines += [

@@ -69,9 +69,9 @@ async def test_t_dos_05_404_answers_without_a_provider_code_do_not_open_the_brea
         openai_error(401, "invalid_api_key", "Incorrect API key provided"),
         openai_error(401, None, "You didn't provide an API key."),  # a 401 counts whatever its code
         openai_error(404, "model_not_found", "The model does not exist."),
-        openai_error(403, "unsupported_country_region_territory", "Country not supported"),
+        openai_error(404, "model_not_found", "The model `o1-pro` has been deprecated"),
     ],
-    ids=["invalid_api_key", "401_without_code", "model_not_found", "unsupported_region"],
+    ids=["invalid_api_key", "401_without_code", "model_not_found", "retired_model"],
 )
 @async_test
 async def test_an_invalid_provider_key_still_opens_the_breaker(

@@ -99,6 +99,21 @@ async def test_t_prv_01_an_elevenlabs_credential_that_is_wrong_still_opens_the_b
         assert await after_refusals(s, refused(401, {field: code})) == 503
 
 
+@async_test
+async def test_t_prv_01_a_wrong_elevenlabs_key_as_the_live_api_answers_it_opens_the_breaker(
+    tmp_path: Path,
+) -> None:
+    """Seen 2026-12-04 (request id left out): the generic code, the reason in the legacy status."""
+    detail = {
+        "type": "authentication_error",
+        "code": "unauthorized",
+        "message": "Invalid API key",
+        "status": "invalid_api_key",
+    }
+    async with stack(tmp_path) as s:
+        assert await after_refusals(s, refused(401, detail)) == 503
+
+
 @pytest.mark.parametrize("status", [408, 500, 503])
 @async_test
 async def test_t_prv_01_an_elevenlabs_failure_still_opens_the_breaker(

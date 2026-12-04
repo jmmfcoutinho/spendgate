@@ -144,6 +144,8 @@ class Runtime:
             _log.warning("%s", unverified)
         if (outdated := settings.outdated_overrides_summary(self._now())) is not None:
             _log.warning("%s", outdated)
+        if (shadowed := settings.shadowed_overrides_summary(self._now())) is not None:
+            _log.warning("%s", shadowed)
         for line in (*settings.unlisted_regions(), *settings.override_warnings):
             _log.warning("%s", line)
         if (entra := settings.entra_summary(os.environ, ledger=False)) is not None:

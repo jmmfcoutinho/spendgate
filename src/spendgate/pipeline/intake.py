@@ -10,8 +10,8 @@ the read reserves `buffered * copies` as each chunk arrives (`Slot.grow`), refus
 the gate cannot take more (NF-01). One key may hold at most `KEY_SHARE` of the budget, except that
 it can always have one request in flight, so a single key cannot starve the others. The budget is
 `max(DEFAULT_MEMORY_BYTES, max_body_bytes * COPIES, max_json_body_bytes * JSON_AMPLIFICATION)`;
-raising `max_json_body_bytes` above about 12 MiB pushes it past the 512 MiB reference container
-and needs a bigger one.
+raising `max_json_body_bytes` above about 6.8 MiB pushes it past the 384 MiB default, and so past
+what the 512 MiB reference container leaves for bodies; it needs a bigger one.
 """
 
 import asyncio
@@ -27,9 +27,11 @@ from spendgate.providers.port import Json
 # Copies of one upload alive at once: the read buffer, the extracted file part, and the body the
 # adapter rebuilds for the provider. Measured in tests/integration (see its docstring).
 COPIES = 3
-# A JSON body becomes Python objects: `[{},{},...]` measured 24x its size (SR-01), plus the raw
-# bytes. This is what the gate charges per JSON byte, so a burst of them stays under the budget.
-JSON_AMPLIFICATION = 32
+# A JSON body becomes Python objects: the deeply nested bodies of the peak-memory table
+# (`test_sent_within_hold.py`) took up to about 50 times their size before the send (ADR-0055),
+# plus the raw bytes. This is what the gate charges per JSON byte, so a burst of them stays under
+# the budget.
+JSON_AMPLIFICATION = 56
 # The in-flight body memory the gate allows by default: under the reference container's 512 MiB
 # limit with room for the interpreter and the ledger (never below one maximal upload).
 DEFAULT_MEMORY_BYTES = 384 * 1024 * 1024

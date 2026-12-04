@@ -90,6 +90,16 @@ async def test_a_buffered_answer_over_the_cap_is_response_too_large() -> None:
         raise AssertionError("an answer over the cap must fail")
 
 
+@async_test
+async def test_a_read_answer_keeps_the_path_it_answers() -> None:
+    """Azure's `DeploymentNotFound` counts only on a path that names the deployment (ADR-0033)."""
+    url = "https://res.openai.azure.com/openai/deployments/d/chat/completions?api-version=v"
+    sent = httpx.Response(404, content=b"{}", request=httpx.Request("POST", url))
+    assert (await read_body(sent, max_bytes=100)).path == "/openai/deployments/d/chat/completions"
+    unknown = httpx.Response(404, content=b"{}")  # no request: the path stays unknown
+    assert (await read_body(unknown, max_bytes=100)).path == ""
+
+
 def test_a_crossed_stream_limit_is_told_apart_from_bad_framing() -> None:
     assert cut_code(StreamLimitExceeded("x")) is AttemptError.STREAM_LIMIT_EXCEEDED
     assert cut_code(FrameTooLarge("x")) is AttemptError.STREAM_LIMIT_EXCEEDED  # both: the limit

@@ -427,6 +427,62 @@ def test_meters_azure_redates_at_the_same_price_keep_their_bundled_dates(tmp_pat
     assert {i for i, _ in changed} == {"azure_openai/regional.gpt-4.1-nano"}  # the new price only
 
 
+DEC_2 = NOW_MS + 6 * 86_400_000
+
+
+def test_a_price_change_keeps_the_old_entries_and_adds_dated_ones(tmp_path: Path) -> None:
+    prices = catalog_copy(tmp_path)
+    run("--from-file", DATA, "--write", "--catalog", prices, "--checked-on", CHECKED)
+    before = ap.current_block(prices.read_text())
+    data = items()
+    for i in data:
+        i["effectiveStartDate"] = "2026-12-01T00:00:00Z"
+        if i["meterName"] == "gpt 4.1 nano Inp glbl Tokens":  # every Region: a Region-less entry
+            i["retailPrice"] = Decimal("0.00012")
+    item(data, "gpt 4.1 nano Inp regnl Tokens", "eastus2")["retailPrice"] = Decimal("0.000115")
+    changed = tmp_path / "changed.json"
+    changed.write_bytes(ap.dump_items(data))
+    assert (
+        run("--from-file", changed, "--write", "--catalog", prices, "--checked-on", "2026-12-02")
+        == 0
+    )
+    text = prices.read_text()
+    after = ap.current_block(text)
+    old = yaml.safe_load("models:\n" + before)["models"]
+    new = yaml.safe_load("models:\n" + after)["models"]
+    dated = [(e["id"], e.get("regions")) for e in new if e["effective_from"] == "2026-12-01"]
+    assert dated == [
+        ("azure_openai/global.gpt-4.1-nano", None),
+        ("azure_openai/regional.gpt-4.1-nano", ["eastus2"]),
+    ]
+    kept = [e for e in new if e["effective_from"] != "2026-12-01"]
+    assert [e | {"checked_on": ""} for e in kept] == [e | {"checked_on": ""} for e in old]
+    by_check = {(e["id"], e["checked_on"]) for e in kept if "4.1-nano" in e["id"]}
+    assert ("azure_openai/global.gpt-4.1-nano", CHECKED.isoformat()) in by_check  # kept as it was
+    assert ("azure_openai/regional.gpt-4.1-nano", CHECKED.isoformat()) in by_check
+    assert ap.current_block(text).count("  - id: ") == len(old) + 2
+    catalog = parse([yaml.safe_load(text)], "0" * 64, ledger_currency="USD")
+
+    def nano(kind: str, when: int) -> PriceEntry:
+        return catalog.lookup("azure_openai", f"{kind}.gpt-4.1-nano", when, "eastus2")
+
+    for kind, old_price, new_price in [("regional", "0.11", "0.115"), ("global", "0.1", "0.12")]:
+        was, now = nano(kind, NOW_MS), nano(kind, DEC_2)
+        assert (was.meters.input_per_mtok, now.meters.input_per_mtok) == (
+            Decimal(old_price),
+            Decimal(new_price),
+        )
+        assert was.price_id in {f"{e['id']}@{e['effective_from']}" for e in old}
+        assert now.price_id == f"azure_openai/{kind}.gpt-4.1-nano@2026-12-01"
+    sweden = catalog.lookup("azure_openai", "regional.gpt-4.1-nano", DEC_2, "swedencentral")
+    assert sweden.meters.input_per_mtok == Decimal("0.121")
+    assert sweden.effective_from.isoformat() != "2026-12-01"  # an unchanged price keeps its date
+    assert run("--from-file", changed, "--check", "--catalog", prices) == 0  # nothing more
+    again = ("--from-file", changed, "--write", "--catalog", prices, "--checked-on", "2026-12-02")
+    assert run(*again) == 0
+    assert prices.read_text() == text
+
+
 # --- priority processing (ADR-0053) ---------------------------------------------------------------
 
 PRIORITY_NAMES = [

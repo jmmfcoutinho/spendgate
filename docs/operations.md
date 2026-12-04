@@ -1,7 +1,7 @@
 # Operations
 
 Day-two tasks for a running proxy: backups, upgrades and rollbacks, keys, the kill switch, usage,
-retention, Postgres connections, the sweeper, draining on restart, ElevenLabs voices, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
+retention, Postgres connections, the sweeper, draining on restart, request size and memory, ElevenLabs voices, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
 the [configuration reference](configuration.md).
 
 Commands talk to the admin API, so they need an admin key in `SPENDGATE_ADMIN_KEY`. The API's
@@ -16,7 +16,8 @@ three flags belong to the admin commands; `serve`, `migrate` and `check-config` 
 `--config` (plus `serve --migrate`, `serve --no-bootstrap`, `migrate --bootstrap` and `migrate --bootstrap --secrets-file PATH`), and `catalog import` (drafting an override file from LiteLLM's price file,
 [catalog how-to section 6](catalog-how-to.md#6-starting-from-litellms-price-file-and-cross-checking-against-it)) takes neither; `catalog draft` (a `verified: false` stand-in priced like another model, [section 9](catalog-how-to.md#9-when-a-model-has-no-price)) takes only an optional `--config`, to read its override files. `spendgate --version` prints the installed version.
 Exit codes: 0 ok, 1 refused by the server, 2 bad command line, 3 bad configuration, 4 no or wrong
-admin key, 5 cannot reach the API or the ledger.
+admin key, 5 cannot reach the API or the ledger, or interrupted (Ctrl-C or SIGTERM) where that
+must not pass for success.
 
 ## Backups
 
@@ -128,7 +129,9 @@ rollback-safe ships at most one migration, and marks it compatible.
   `docker compose run --rm spendgate …` (with `--rm` the container and its log are deleted when it
   exits). Never put them in a service's command or entrypoint, where the output stays in the
   container log. If your Docker log driver ships output elsewhere (journald, a cloud log service),
-  that copy holds the secret too: delete it there, or rotate the key.
+  that copy holds the secret too: delete it there, or rotate the key. Ctrl-C and SIGTERM to
+  `keys create` or `keys rotate` act alike and exit 5: before the request they change nothing; once
+  it is sent they wait until the answer, secret included, is printed, then name the new key.
 - **Bootstrap keys without a terminal** (a Kubernetes Job, CI, a Compose service): `migrate
   --bootstrap` prints a secret only when stderr is a terminal. Unattended, pass
   `--secrets-file PATH`: it writes each new key as one line of JSON to a new file created 0600,
@@ -201,15 +204,20 @@ spendgate admin-keys expire KEY --local --at 7d      # or an RFC 3339 time
 ```
 
 `KEY` is the key's id or its prefix, the middle part of `sga-PREFIX-...`: never paste the whole
-secret. Once `revoke` has answered, nothing more is written with the key, also by a request opened or
-queued before. Its requests are refused by every gateway process within 5 seconds (the key cache
-TTL); until then one that has the key cached still answers its reads. `revoke` tries again by itself while the
-ledger cannot take the revoke; if it cannot open the ledger or find the key it stops at once. Whenever it
-exits 5, or you interrupt it, the key is not known to be revoked: run it again until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first. `rotate` keeps the name, scopes and expiry; unlike `keys rotate` it
-leaves no grace period unless you ask for one. The new secret is printed only to a terminal (stderr),
-else written to `--secrets-file`, a new 0600 file; with neither it refuses before changing anything.
-An expiry is judged by each gateway's clock, so use `revoke` to stop a key now. On a key that expired
-or was replaced, the expiry can only be moved earlier.
+secret. Once `revoke` has answered, nothing more is written with the key, also by a request opened
+or queued before. Its requests are refused by every gateway process within 5 seconds (the key cache
+TTL); until then one that has the key cached still answers its reads. `revoke` tries again by itself
+while the ledger cannot take the revoke; if it cannot open the ledger or find the key it stops at
+once. Whenever it exits 5, or you interrupt it, the key is not known to be revoked: run it again
+until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first.
+`rotate` keeps the name, scopes and expiry; unlike `keys rotate` it leaves no grace period unless
+you ask for one. The new secret is printed only to a terminal (stderr), else written to
+`--secrets-file`, a new 0600 file; with neither it refuses before changing anything. Ctrl-C and
+SIGTERM to `rotate` act alike and exit 5. Before the new key is being made they end it, remove the
+empty file and change nothing; from then on they wait until the secret is written or printed and the
+result shown, and the command then names the new key and where its secret went. An expiry is judged
+by each gateway's clock, so use `revoke` to stop a key now. On a key that expired or was replaced,
+the expiry can only be moved earlier.
 
 When one has leaked:
 
@@ -542,7 +550,9 @@ The Azure adapters handle Entra tokens alike:
   minutes of life is reused for half of it instead, so a short-lived token is not fetched again
   on every call. The request itself never fetches a token: with none ready it fails closed
   (`500 internal_error`, nothing sent).
-- A provider 401 has the token replaced in the background; a 403 does nothing to it. See
+- A provider 401 has the token replaced in the background. An Azure OpenAI 403 does nothing to it;
+  an Azure Speech 403 has it replaced too, since the Speech service answers a token it does not
+  accept with 403 or 401 (a 403 for a missing role then asks Entra once every 30 seconds). See
   [rejected cloud credentials](#rejected-cloud-credentials) for which identities that helps.
 - A token whose expiry is not in the future (host clock skew, a broken identity endpoint) is
   refused and not cached: the call is answered `500 internal_error`, nothing is sent, and the
@@ -555,7 +565,8 @@ The Azure adapters handle Entra tokens alike:
 ### Rejected cloud credentials
 
 When a provider rejects a cloud credential (a 401; for Bedrock also a 403, which is how AWS answers
-an expired or revoked session), spendgate asks the host's identity for a new one in the background,
+an expired or revoked session, and for Azure Speech, which answers a token it does not accept with
+403 or 401), spendgate asks the host's identity for a new one in the background,
 through a new SDK object, because the SDKs cache what they have handed out. No call waits for it or
 fails with it, and it happens at most once per credential in 30 seconds, whoever caused the answer
 ([ADR-0038](adr/0038-rejected-credentials-are-replaced.md)). Calls sent before the new one arrives
@@ -698,9 +709,17 @@ stream already under way, a connection closed mid-stream. uvicorn logs one `Canc
 task(s)` line and one `Exception in ASGI application` error per stopped call; these are expected
 during a drain, not bugs. Then it shuts down. A separate admin listener (`server.admin`) gets the
 signal at the same moment and drains in parallel with the same deadline, so the stop takes one
-deadline, not two. Last, each close the ledger had not taken is tried once more. That round ends
-after 10 s, whatever the ledger does: on Postgres a silent try is then cancelled, up to about 10 s
-later; on SQLite a try cannot be cancelled and goes on in its thread.
+deadline, not two. The settles of the stopped calls, and of streams still open, are waited for up
+to 10 s (the hold's deadline). A settle the ledger has not answered by then is cut off and kept with
+the closes the ledger did not take. Last, each of those is tried once more. That round also ends
+after 10 s. Both bounds hold whatever the ledger does: on Postgres a silent try is then cancelled,
+up to about 10 s later; on SQLite a try cannot be cancelled and goes on in its thread. A cut-off
+settle is never booked twice: every close is state-guarded, so a try that did reach the ledger makes
+the last round's try a no-op. If the last round cannot make it either (the ledger stayed silent),
+its hold stays pending and is swept after its lease at the full hold, as after a kill: more than
+the call's usage when that was below the hold. Usage above the hold is then not booked, and the
+stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it` on `spendgate.pipeline`, with `request_id` and the amount
+not booked (`above_nano`, in nano-units of the ledger currency).
 
 What comes after is the same for both signals. uvicorn (0.54) raises the signal again once that
 shutdown is over; `serve` ignores that second `SIGTERM`, so after a `SIGTERM`, as after a `SIGINT`,
@@ -710,7 +729,7 @@ that comes before `serve` starts serving ends the process at once (exit code 143
 the `SIGTERM` forces an exit only while uvicorn still waits for calls in flight: the settles of
 stopped calls and the last round are skipped, then the ledger is closed and the exit code is 0.
 Once the calls have ended or been stopped at the deadline,
-the shutdown runs to its end whatever signal comes. A hold that a forced exit or a kill leaves
+the shutdown runs to its end whatever signal comes, within the bound below. A hold that a forced exit or a kill leaves
 pending expires after `ledger.lease_seconds`, and the next sweep (any instance, or this one after
 restart) charges it **in full**. Size the stop so the deadline, not the kill, ends the drain:
 
@@ -719,15 +738,19 @@ restart) charges it **in full**. Size the stop so the deadline, not the kill, en
   unready before that. That gap is why the load balancer needs time before the signal: in
   Kubernetes a `preStop` hook that waits 5 to 10 seconds, with the `sleep` lifecycle action
   (Kubernetes 1.30 and later) or `exec: {command: ["sleep", "10"]}`.
-- **Grace period above the drain deadline.** Set `terminationGracePeriodSeconds` (Compose:
-  `stop_grace_period`, default 10 s) to at least the `preStop` wait plus
-  `server.graceful_shutdown_seconds` plus about 15 s for the settles and the shutdown, and 20 s more
-  for the last round to end by itself when Postgres is silent. In Kubernetes the `preStop` wait counts
-  against the grace period. With the defaults that is 75 s for a 10 s `preStop` (55 s without the
-  last round): the Kubernetes default of 30 s is too short, so raise it or lower the deadline. The
-  bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s` (no `preStop` in Compose),
-  which leaves 20 s after the drain: enough when the ledger answers or refuses. A last round that is
-  cut off loses only those retries: their holds are swept.
+- **Grace period above the whole stop.** From `SIGTERM` to exit, `serve` takes at most
+  `server.graceful_shutdown_seconds` **plus 60 s**, whatever the ledger does (90 s with the
+  defaults). The 60 s: 10 s for the settles still running and 10 s for the last round, on Postgres
+  up to about 10 s more for each to cancel a try the database does not answer, as long to stop the
+  heartbeat and the sweeper there, and the closing of the ledger (on Postgres up to 5 s; on SQLite
+  up to its busy timeout, 30 s, for the one try still running: the tries queued behind it give up
+  without starting). When the ledger answers or refuses, it is a few seconds. Set `terminationGracePeriodSeconds` (Compose: `stop_grace_period`, default
+  10 s) to at least the `preStop` wait plus that: 100 s with the defaults and a 10 s `preStop`, which
+  counts against the grace period in Kubernetes. The Kubernetes default of 30 s is too short, so raise
+  it or lower the deadline. The bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s`
+  (no `preStop` in Compose), which leaves 20 s after the drain: enough when the ledger answers or
+  refuses. A kill that cuts the stop short loses only the settles and retries it cut: their holds are
+  swept.
 - **Drain deadline against the longest call.** One call or stream runs at most
   `server.max_request_seconds` (default 900). A drain deadline below it is a choice to stop the
   longest calls on every restart and charge them as cancelled; to let every call finish, set
@@ -740,6 +763,43 @@ restart) charges it **in full**. Size the stop so the deadline, not the kill, en
 connection stays open. Keep it above the load balancer's idle timeout (60 s on many): if the proxy
 closes first, the balancer can send a request on a connection that is being closed and answer it
 with a 502. Raise it when your balancer keeps idle connections longer.
+
+## Request size and memory
+
+**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 4 MiB);
+transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger body is
+refused with 413 `request_too_large`, whose `details.max_body_bytes` is the cap, before it is read
+when its `Content-Length` says so, and as soon as the read passes the cap otherwise.
+
+0.8.0 lowers the default to 1 MiB (ADR-0055). From then on these are refused unless you raise the
+cap: an inline image over about 750 KB (base64 is a third larger than the image), an agent or chat
+client's request once its history is long (200,000 tokens is about 0.8 to 1 MB of JSON), a long
+document in one request, a large embedding batch. To keep today's cap, set it:
+
+```yaml
+server:
+  max_json_body_bytes: 4194304   # 4 MiB
+```
+
+What a cap costs:
+
+- **Event-loop time.** A JSON body is parsed, counted and rendered on the one event loop before it
+  is sent, and nothing else on the process moves meanwhile. For the worst shapes measured that is
+  about half a second per MiB on a laptop (ADR-0055), so up to about 2 seconds at 4 MiB; most
+  bodies take far less. Run more replicas rather than one with a large cap if latency matters to
+  the other clients.
+- **Memory.** The gate charges a JSON body 56 times its bytes as they arrive, and refuses what it
+  cannot take with 429 `rate_limited`. Its memory is
+  `max(384 MiB, max_body_bytes x 3, max_json_body_bytes x 56)`: 384 MiB, under the reference
+  container's 512 MiB, up to a cap of about 6.8 MiB. Above that the gate grows with the cap; give
+  the container about the gate's memory plus 128 MiB. The factor is measured on the shapes the
+  tests name, not proven for every body, so keep headroom.
+- **Requests at once.** One key may hold a quarter of the gate (96 MiB by default), and can always
+  have one request in flight. At the 4 MiB cap a maximum-size body takes 224 of the 384 MiB, so one
+  fits in the process at a time, where three did before 0.7.1; requests that do not fit meanwhile
+  get 429. A body over about 1.7 MiB (96 MiB / 56; it was about 3 MiB) is admitted only when its
+  key has nothing else in flight. A 1 MiB body weighs 56 MiB: one per key at a time, where three
+  fitted. Smaller bodies weigh in proportion: a 20 KiB chat request about 1.1 MiB.
 
 ## ElevenLabs voices
 
@@ -816,17 +876,18 @@ the other deployment throttles or fails meanwhile.
 What counts as a failure is what would fail for every caller ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)):
 a connection failure, a timeout, a 5xx or 408, any 401 (from ElevenLabs only one whose code is about
 the key, [ADR-0048](adr/0048-provider-answers-read-on-the-safe-side.md)), and an answer whose provider code says
-our key, account, grants or configured model is wrong: OpenAI `invalid_api_key` or
-`model_not_found`, Azure `DeploymentNotFound` or `PermissionDenied`, Anthropic
-`authentication_error` or `not_found_error`, Google `API_KEY_*` or a `PERMISSION_DENIED` with a
-reason, Bedrock `AccessDeniedException`, `ResourceNotFoundException` or a signature error,
-ElevenLabs `invalid_api_key` (the ADR has each adapter's full list). Any other 4xx, a 403 or 404
+our key, account or configured model is wrong: OpenAI `invalid_api_key` or `model_not_found`,
+Azure `DeploymentNotFound` (on a path that names the deployment), Anthropic `authentication_error` or `not_found_error`, Google
+`API_KEY_INVALID`, `SERVICE_DISABLED` or a 402, Bedrock `ResourceNotFoundException` or a credential
+or signature error, ElevenLabs `invalid_api_key` (the ADR has each adapter's full list and where each
+code is documented). Any other 4xx, a 403 or 404
 included, answered one caller's request and never opens the breaker. A model sent to an endpoint of
 another mode (a chat alias on `/v1/embeddings`) is refused `invalid_request` before anything is sent.
 
 So a bad or revoked provider key still opens the breaker and moves traffic to the next
 deployment. A misconfiguration the provider reports with a 403 or 404 and no code spendgate
-reads (an Anthropic workspace without access to the model, an Azure Speech 403) does not: every
+reads (an Anthropic workspace without access to the model, a Bedrock `AccessDeniedException`, an
+Azure Speech 403) does not: every
 call to that deployment fails at once with `502 upstream_unavailable`. It is charged 0 where, on the
 provider's own host, the provider documents that (Anthropic, Google) or the answer says our
 credential or deployment is wrong and nothing in it speaks of an output; the input part of the hold
@@ -1034,15 +1095,52 @@ call and for events such as `sweep_failed`. Only an allowlist of fields can appe
 `currency`, `latency_ms`, `ttft_ms`, `status`, `reason`, `level`, `ts`, for internal errors
 `where`, `error_class`, `frames`, `charged`, `job` (a background job that failed), the
 budget-warning fields below (`budget_id`, `scope_kind`, `period`, `period_start`, `spent`, `cap`),
-and `reloaded` and `changed` for [secret reloads](#rotating-secrets). Prompts, response bodies,
+`reloaded` and `changed` for [secret reloads](#rotating-secrets), and the refused-admin-request
+fields below (`http_status`, `method`, `route`, `client`, `presented_prefix`, `key_id`,
+`required_scope`, `suppressed`). Prompts, response bodies,
 headers and secrets are never logged: a field not on the list is dropped, and strings shaped like
 keys are dropped too. `spendgate serve` writes no HTTP access log: the call line replaces it, and an
 access log would record each request target with its query string, where some clients put a key.
 uvicorn's own start, stop and error lines stay, as plain text on stderr.
 A refused request writes neither a log line nor a call row: it is counted in
 `spendgate_requests_total{outcome,model}` (refusals before a model is known under
-`model="unknown"`), and an admin request that was refused is not recorded at all. `fail_open`
-opt-outs are logged as warnings at start.
+`model="unknown"`). An admin request refused with 401 or 403 writes a bounded `admin_refused`
+line (below), and no metric. `fail_open` opt-outs are logged as warnings at start.
+
+**Refused admin requests.** An admin API request (or `/metrics` on a shared port) refused with
+`401 unauthorized` or `403 forbidden` writes one `admin_refused` line at level `WARNING`:
+
+| Field | Meaning |
+|---|---|
+| `request_id` | The `X-Spendgate-Request-Id` the client got (`sg_adm_...`; `sg_adm_metrics` for `/metrics`) |
+| `http_status` | `401` or `403` |
+| `reason` | Below |
+| `method`, `route` | The HTTP method and the route template, such as `/admin/v1/keys/{key_id}/revoke`: never the path as sent, so no id or query string from the request |
+| `client` | The TCP peer address: `serve` reads the client address from the connection, never from proxy headers (`X-Forwarded-For` is not read; any caller can write it), so behind a reverse proxy this is the proxy's address: match it with the proxy's own log by time and `request_id` |
+| `presented_prefix` | 401 only, when the token has the shape of a key (`sga-` or `sg-`, 12 hex, 48 hex): its 12-hex public prefix, as `prefix` in the admin API's key records. Never the token or its secret |
+| `key_id` | The id of the key that was let in: `no_longer_active`, `not_permitted`, and `missing_scope` when the key can be read again at that moment (the line is written without it when the ledger does not answer) |
+| `required_scope` | `missing_scope` only: the scope the operation needs |
+
+| `reason` | Status | When |
+|---|---|---|
+| `missing` | 401 | No `Authorization: Bearer` token |
+| `malformed` | 401 | A token that is not shaped like a spendgate key |
+| `not_admin_key` | 401 | A data-plane (`sg-`) key |
+| `rejected` | 401 | An admin key's shape, refused: unknown prefix, wrong secret, revoked or expired |
+| `no_longer_active` | 401 | The key was let in, then revoked or expired before its request ran ([ADR-0040](adr/0040-admin-key-lifecycle.md)) |
+| `missing_scope` | 403 | The key lacks the operation's scope |
+| `not_permitted` | 403 | The operation's own rule refused the key, such as `keys:write` alone setting a session budget ([ADR-0030](adr/0030-session-budgets-only-narrow.md)) |
+
+Anyone who can reach the admin port can send these, so they are bounded: at most 10 lines in each
+fixed minute for each status and reason. The refusals past that are counted, and the first
+refused admin request after the minute writes one `admin_refused_suppressed` line with
+`http_status`, `reason` and `suppressed` (how many lines were left out), before its own line. With
+no later refusal the count is not written; the bound is per process. A steady trickle of
+`missing_scope` or `not_permitted` usually means a tool holds a key with the wrong scopes;
+`rejected` with the same `presented_prefix` is a revoked or rotated key still configured somewhere;
+many `rejected` or `malformed` lines and a `suppressed` count point at a guesser, best stopped at
+the network ([Admin API on its own network](../deploy/compose/README.md#admin-api-on-its-own-network)).
+A data-plane refusal writes no such line.
 
 An unexpected exception (a bug in an adapter, the pipeline or an admin handler) that a catch-all
 turns away writes one `spendgate.internal` event at level `ERROR`:
