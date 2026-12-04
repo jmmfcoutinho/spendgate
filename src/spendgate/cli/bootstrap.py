@@ -131,10 +131,11 @@ def _or_say_so(sink: KeySink, where: str) -> KeySink:
 class Signals:
     """SIGINT and SIGTERM end the command as an interrupt, until keys are being made (`note`): from
     then on they are only noted, as a key that is being created must get its secret out and an
-    empty secrets file must go."""
+    empty secrets file must go. `began`: keys were being made, so an interrupt that ends the
+    command after that cannot say that nothing was changed."""
 
     def __init__(self) -> None:
-        self.seen, self._noting = False, False
+        self.seen, self._noting, self.began = False, False, False
 
     @contextlib.contextmanager
     def handled(self) -> Iterator["Signals"]:
@@ -149,7 +150,7 @@ class Signals:
 
     @contextlib.contextmanager
     def noted(self) -> Iterator[Callable[[], bool]]:
-        self._noting = True
+        self._noting = self.began = True
         try:
             yield lambda: self.seen
         finally:

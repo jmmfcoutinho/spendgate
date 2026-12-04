@@ -27,7 +27,7 @@ Pyramid, from most to fewest:
 | Unit | `tests/unit/` | Pure `core/`: money, catalog, cost, estimation, policy, limits, settlement; plus `test_threat_model.py` (threat-model.md rows have control and test ids) and `test_dependencies.py` (base install has at most 6 runtime dependencies, 5 used) |
 | Contract | `tests/contract/` | Every `Ledger` implementation (SQLite, Postgres) and every `Provider` adapter passes the same suite against recorded fixtures |
 | Integration | `tests/integration/` | Gateway + fake provider + SQLite (and Postgres in CI) end to end |
-| Load | `tests/load/` | No overshoot (8 processes x 50 calls), overhead p50/p99, wall-clock limits a busy runner with coverage cannot keep (catalog start, 100k-call report) |
+| Load | `tests/load/` | No overshoot (8 processes x 50 calls), overhead p50/p99; by hand only (`make load`, no workflow runs them), wall-clock limits a busy runner with coverage cannot keep (catalog start, 100k-call report) |
 | Perimeter | `tests/perimeter/` | Compose perimeter: no key outside the gateway, apps have no internet, apps reach the gateway |
 
 Rules:

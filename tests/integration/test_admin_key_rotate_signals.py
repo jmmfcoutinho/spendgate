@@ -43,11 +43,18 @@ def signalled(*args, **kwargs):
 m.SecretsFile = signalled
 sys.exit(main(sys.argv[1:]))
 """
-# Wraps the ledger call: the signal comes while the key is being made, or once it is made.
+# Wraps the ledger call and the command's own output: the signal comes while the key is being
+# made, once it is made, or while the result is printed to stdout.
 DURING = """\
-import signal, sys
+import builtins, signal, sys
+import spendgate.cli.admin_keys as m
 from spendgate.ledger.keys import KeyService
 from spendgate.cli import main
+def shown(*args, **kwargs):
+    if "{when}" == "shown" and kwargs.get("file") is None:
+        signal.raise_signal(signal.{name})
+    return builtins.print(*args, **kwargs)
+m.print = shown
 real = KeyService.rotate_key
 async def signalled(*args, **kwargs):
     if "{when}" == "before":
@@ -83,7 +90,8 @@ def test_t_adm_08_a_signal_before_the_rotation_changes_nothing_and_leaves_no_fil
     async def body(lab: Lab) -> None:
         done = await rotate_in_a_process(lab, script.format(name=name))
         assert done.returncode == EXIT_UNAVAILABLE, done.stderr
-        assert "interrupted" in done.stderr and "Traceback" not in done.stderr
+        assert "interrupted; no key was changed" in done.stderr
+        assert "Traceback" not in done.stderr
         assert not (lab.tmp_path / "new.jsonl").exists()  # the next run may use the same path
         keys = {k.id: k.revoked_at for k in await lab.admin_keys()}
         assert keys == {lab.ops.record.id: None, lab.leaked.record.id: None}
@@ -92,16 +100,18 @@ def test_t_adm_08_a_signal_before_the_rotation_changes_nothing_and_leaves_no_fil
 
 
 @SIGNALS
-@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("when", ["before", "after", "shown"])
 def test_t_adm_08_a_signal_while_the_key_is_made_waits_for_its_secret_and_names_it(
     in_lab: Callable[[Body], None], when: str, name: str
 ) -> None:
-    """`when`: as the ledger call starts, or as it returns, before the secret is written."""
+    """`when`: as the ledger call starts, as it returns (before the secret is written), or while
+    the result is printed."""
 
     async def body(lab: Lab) -> None:
         done = await rotate_in_a_process(lab, DURING.format(when=when, name=name))
         assert done.returncode == EXIT_UNAVAILABLE, done.stderr
-        assert "interrupted" in done.stderr and "Traceback" not in done.stderr
+        assert "interrupted once the rotation was done" in done.stderr
+        assert "Traceback" not in done.stderr
         (new,) = [k for k in await lab.admin_keys() if k.replaces_key_id == lab.leaked.record.id]
         assert new.id in done.stderr and "new.jsonl" in done.stderr
         (line,) = (lab.tmp_path / "new.jsonl").read_text().splitlines()

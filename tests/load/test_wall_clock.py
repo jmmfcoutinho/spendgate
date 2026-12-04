@@ -1,4 +1,6 @@
-"""Wall-clock limits that hold on a quiet machine without coverage: run with `make load`.
+"""Wall-clock limits that hold on a quiet machine without coverage: checked only by hand.
+
+No workflow runs these (`make load`; CI runs only the Postgres load cases).
 
 The default suite keeps the parts that do not depend on the machine: our own catalog parse within
 50 ms, the YAML load bounded per KiB of the file, and the usage report's query plan using the

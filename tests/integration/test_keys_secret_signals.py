@@ -12,6 +12,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable
+from subprocess import CompletedProcess
 
 import pytest
 
@@ -52,13 +53,12 @@ SIGNALS = pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
 COMMANDS = pytest.mark.parametrize("command", ["create", "rotate"])
 
 
-async def keys_in_a_process(
-    lab: Lab, command: str, script: str
-) -> subprocess.CompletedProcess[str]:
-    if command == "create":
+async def keys_in_a_process(lab: Lab, script: str, rotated: str | None) -> CompletedProcess[str]:
+    """`keys rotate` of the key `rotated`, or `keys create` when it is None."""
+    if rotated is None:
         argv = ["keys", "create", "--scope", "org:acme", "--name", "new"]
     else:
-        argv = ["keys", "rotate", (await lab.virtual_key()).record.id]
+        argv = ["keys", "rotate", rotated]
     argv += ["--local", "--config", str(lab.config)]
     return await asyncio.to_thread(
         subprocess.run,
@@ -76,14 +76,17 @@ def test_t_log_04_a_signal_before_the_request_changes_nothing_and_is_no_success(
     in_lab: Callable[[Body], None], command: str, name: str
 ) -> None:
     async def body(lab: Lab) -> None:
-        before = {k.id for k in await lab.ledger.list_keys(None)}
-        done = await keys_in_a_process(lab, command, OPENING.format(name=name))
-        if command == "rotate":
-            before = {k.id for k in await lab.ledger.list_keys(None)}  # the key it would rotate
+        await lab.virtual_key()  # a key either way: `create` must not add one, nor `rotate` end it
+        before = await lab.ledger.list_keys(None)
+        rotated = before[0].id if command == "rotate" else None
+        done = await keys_in_a_process(lab, OPENING.format(name=name), rotated)
         assert done.returncode == EXIT_UNAVAILABLE, done.stderr
         assert "interrupted" in done.stderr and "nothing was changed" in done.stderr
         assert "Traceback" not in done.stderr and not SECRET.search(done.stdout)
-        assert {k.id for k in await lab.ledger.list_keys(None)} == before
+        after = await lab.ledger.list_keys(None)
+        assert [(k.id, k.revoked_at, k.expires_at, k.replaces_key_id) for k in after] == [
+            (k.id, k.revoked_at, k.expires_at, k.replaces_key_id) for k in before
+        ]
 
     in_lab(body)
 
@@ -97,7 +100,8 @@ def test_t_log_04_a_signal_during_the_request_waits_for_the_secret_and_names_the
     """`when`: as the request is sent, or once its answer is in, before the secret is printed."""
 
     async def body(lab: Lab) -> None:
-        done = await keys_in_a_process(lab, command, REQUEST.format(when=when, name=name))
+        rotated = (await lab.virtual_key()).record.id if command == "rotate" else None
+        done = await keys_in_a_process(lab, REQUEST.format(when=when, name=name), rotated)
         assert done.returncode == EXIT_UNAVAILABLE, done.stderr
         assert "interrupted" in done.stderr and "Traceback" not in done.stderr
         found = SECRET.search(done.stdout)

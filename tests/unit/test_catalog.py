@@ -90,7 +90,8 @@ def test_bundled_prices_parse_in_under_50_ms() -> None:
 # Reading the YAML is libyaml's work, not ours, and it grows with the catalog (the price watch adds
 # entries every week), so its bound grows with the file. Best of 5 measured about 0.1 ms per KiB
 # on an idle machine, 0.2 with coverage on and 0.4 on a CI runner with coverage on (#173). The
-# whole start, load and parse, keeps its 200 ms limit in tests/load (`make load`, no coverage).
+# 200 ms limit on the whole start, load and parse, is in tests/load and checked only by hand
+# (`make load`, no coverage): no workflow runs it.
 YAML_MS_PER_KIB = 1.0
 
 
