@@ -93,7 +93,9 @@ or after the bundled one. This compares entries of the same Region tier (section
 entry scoped to a Region prices deployments in that Region instead of a region-less override whatever
 the dates. The same commands warn about that too, for Regions your deployments use, while it applies
 today or later, naming your override, the bundled entry and those Regions (leaving out Regions your own
-files list); give your override the same `regions` to keep your price there.
+files list, and Vertex AI deployments, which a region-less `google` entry never prices, section 11);
+give your override the same `regions` to keep your price there. For an `openai/*` id the warning prints
+the `spendgate catalog draft` command that makes that copy at OpenAI's multiplier (section 8).
 Then route the model in `models:`:
 
 ```yaml

@@ -4,8 +4,10 @@
 holders, hidden from reprs and messages.
 """
 
+import shlex
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 from spendgate.config.azure import broad_chain
@@ -16,6 +18,7 @@ from spendgate.core.health import HealthConfig
 from spendgate.core.hosts import url_host
 from spendgate.core.money import FxSnapshot
 from spendgate.core.policy import model_filter_matches
+from spendgate.core.price_regions import shadowing
 
 _MS = 1000
 
@@ -163,12 +166,20 @@ class Settings:
 
     def shadowed_overrides_summary(self, now_ms: int | None) -> str | None:
         """One warning line when a bundled Region-scoped entry prices a Region a routed deployment
-        uses instead of a region-less override, or None."""
+        uses instead of a region-less override, or None.
+
+        A Vertex AI deployment is left out: a region-less `google` entry is the Gemini API's price
+        and never prices it (ADR-0034), so no regional copy of one belongs there.
+        """
         routed: dict[str, set[str]] = {}
         for route in self.routes.values():
             regions = routed.setdefault(route.catalog_id, set())
-            regions.update(d.region for d in route.deployments if d.region is not None)
-        return shadowed_summary(self.catalog, now_ms, routed)
+            regions.update(
+                d.region
+                for d in route.deployments
+                if d.region is not None and not is_vertex(d.provider, d.auth)
+            )
+        return shadowed_summary(self.catalog, now_ms, routed, str(self.source))
 
     def unlisted_regions(self) -> list[str]:
         """A warning per routed deployment Region that no entry of its Region-scoped id lists.
@@ -268,37 +279,74 @@ def outdated_summary(catalog: Catalog, now_ms: int | None) -> str | None:
     )
 
 
+type _Shadowed = dict[str, dict[str, tuple[PriceEntry, PriceEntry, list[str]]]]
+
+
 def shadowed_summary(
-    catalog: Catalog, now_ms: int | None, routed: Mapping[str, Collection[str]]
+    catalog: Catalog,
+    now_ms: int | None,
+    routed: Mapping[str, Collection[str]],
+    config: str = "spendgate.yaml",
 ) -> str | None:
     """Each region-less override a bundled Region-scoped entry replaces on `now_ms` or later in a
     Region a deployment uses, by which entry and in which Regions: one warning.
 
     `routed`: catalog id -> the Regions its routes' deployments have. A Region no deployment
     uses is not named, so an override kept for deployments without a Region warns about nothing.
+    An `openai/*` copy needs OpenAI's regional multiplier: its `catalog draft` command is shown.
     """
-    by: dict[str, dict[str, list[str]]] = {}
-    for ours, bundled, region in catalog.bundled_regions_over_override(now_ms):
-        if region in routed.get(ours.partition("@")[0], ()):
-            by.setdefault(ours, {}).setdefault(bundled, []).append(region)
+    by = _shadowed(catalog, now_ms, routed)
     if not by:
         return None
-
-    def named(bundled: str, regions: list[str]) -> str:
-        more = f" and {len(regions) - _REGIONS_SHOWN} more" if len(regions) > _REGIONS_SHOWN else ""
-        return f"{bundled} in {', '.join(regions[:_REGIONS_SHOWN])}{more}"
-
-    shown = ", ".join(
-        f"{o} by {' and '.join(named(b, r) for b, r in theirs.items())}"
-        for o, theirs in list(by.items())[:_IDS_SHOWN]
-    )
-    more = f" and {len(by) - _IDS_SHOWN} more" if len(by) > _IDS_SHOWN else ""
+    items = [
+        _shadowed_item(ours, bundled, regions, config)
+        for theirs in list(by.values())[:_IDS_SHOWN]
+        for ours, bundled, regions in theirs.values()
+    ]
+    more = f"; and {len(by) - _IDS_SHOWN} more" if len(by) > _IDS_SHOWN else ""
     noun = "override is" if len(by) == 1 else "overrides are"
+    openai = any(o.provider == "openai" for t in by.values() for o, _, _ in t.values())
+    remedy = (
+        "; for an `openai/*` id, with the command shown, at OpenAI's multiplier" if openai else ""
+    )
     return (
         f"{len(by)} region-less catalog {noun} not used in Regions your deployments use: a "
-        "bundled entry of the "
-        f"same id scoped to them prices them instead, whatever the dates: {shown}{more}; to keep "
-        "an override's price in those Regions, add a copy of it with the same `regions`"
+        "bundled entry of the same id scoped to them prices them instead, whatever the dates: "
+        f"{'; '.join(items)}{more}. To keep an override's price in those Regions, add a copy of "
+        f"it with the same `regions`{remedy}"
+    )
+
+
+def _shadowed(
+    catalog: Catalog, now_ms: int | None, routed: Mapping[str, Collection[str]]
+) -> _Shadowed:
+    """Override price id -> bundled entry -> (override, bundled, its routed Regions), sorted."""
+    entries = catalog.entries()
+    ours = [e for e in entries if e.key in catalog.override_keys]
+    theirs = [e for e in entries if e.key not in catalog.override_keys]
+    today = None if now_ms is None else datetime.fromtimestamp(now_ms // 1000, tz=UTC).date()
+    found = sorted(
+        shadowing(ours, theirs, today), key=lambda f: (f[0].price_id, f[1].described(), f[2])
+    )
+    by: _Shadowed = {}
+    for o, b, region in found:
+        if region in routed.get(o.id, ()):
+            row = by.setdefault(o.price_id, {}).setdefault(b.described(), (o, b, []))
+            row[2].append(region)
+    return by
+
+
+def _shadowed_item(ours: PriceEntry, bundled: PriceEntry, regions: list[str], config: str) -> str:
+    """`<override> by <bundled> in <Regions>`, with the `catalog draft` command for OpenAI."""
+    more = f" and {len(regions) - _REGIONS_SHOWN} more" if len(regions) > _REGIONS_SHOWN else ""
+    item = f"{ours.price_id} by {bundled.price_id} in {', '.join(regions[:_REGIONS_SHOWN])}{more}"
+    if ours.provider != "openai":
+        return item
+    times = format(bundled.price_multiplier, "f")
+    return (
+        f"{item} (`spendgate catalog draft --config {shlex.quote(config)} --like {ours.id} --as "
+        f"{ours.id} --regions {','.join(regions)} --multiplier {times} --out <file>`, then list "
+        "<file> in catalog.paths)"
     )
 
 

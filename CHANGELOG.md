@@ -13,8 +13,9 @@ All notable changes to this project are documented here. The format follows
   override of the same id, whatever the dates. `check-config`, `serve` and library mode now print one
   warning line, for Regions your deployments use, naming each such override, the bundled entry and
   those Regions while that applies today or later, and how to keep your price there (an override
-  entry with the same `regions`). Regions your own files already list, and deployments without a
-  Region, are not named.
+  entry with the same `regions`; for an `openai/*` id, the `spendgate catalog draft` command with
+  OpenAI's multiplier). Regions your own files already list, deployments without a Region and Vertex
+  AI deployments are not named.
 
 ## [0.7.0] - 2026-12-03
 
