@@ -129,8 +129,38 @@ class Compose:
 
     def down(self) -> None:
         # Always runs, even when `up` failed part-way; -v drops the ledger volume.
+        try:  # best effort: never stop `down` itself from running
+            anonymous = self._anonymous_volumes()
+        except (subprocess.SubprocessError, OSError, ValueError, KeyError, AssertionError):
+            anonymous = []
         self.run("down", "-v", "--remove-orphans", check=False, timeout=180)
+        if anonymous:  # see _anonymous_volumes: `down -v` keeps the ones a recreated box inherited
+            subprocess.run(
+                ["docker", "volume", "rm", *anonymous],
+                capture_output=True, check=False, timeout=60,
+            )  # fmt: skip
         self.started = False
+
+    def _anonymous_volumes(self) -> list[str]:
+        """Anonymous volumes (the image's `VOLUME /data`) mounted by this project's containers.
+
+        A container that Compose recreates (`up --force-recreate`, or a second stack on the same
+        project) inherits its predecessor's anonymous volume as an explicit mount, and `down -v`
+        then leaves it behind. Only volumes Docker labelled anonymous and that our containers
+        mount are listed, so nothing else on the host is touched.
+        """
+        mounted: set[str] = set()
+        for box in self.inspect_all():
+            mounts = box.get("Mounts")
+            if isinstance(mounts, list):
+                mounted |= {str(m["Name"]) for m in mounts if m.get("Type") == "volume"}
+        if not mounted:
+            return []
+        labelled = subprocess.run(
+            ["docker", "volume", "ls", "-q", "--filter", "label=com.docker.volume.anonymous"],
+            capture_output=True, text=True, check=False, timeout=60,
+        ).stdout.split()  # fmt: skip
+        return sorted(mounted.intersection(labelled))
 
     # --- inside the stack ------------------------------------------------------------------
 
@@ -187,7 +217,7 @@ class Compose:
         """`docker inspect` of every container of the project, one-off runs included."""
         ids = subprocess.run(
             ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"],
-            capture_output=True, text=True, check=True,
+            capture_output=True, text=True, check=True, timeout=60,
         ).stdout.split()  # fmt: skip
         if not ids:
             return []
@@ -196,6 +226,7 @@ class Compose:
             capture_output=True,
             text=True,
             check=True,
+            timeout=60,
         ).stdout
         found = json.loads(out)
         assert isinstance(found, list)
