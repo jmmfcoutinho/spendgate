@@ -20,6 +20,7 @@ import httpx
 from starlette.applications import Starlette
 
 from spendgate.config import Settings, load
+from spendgate.config.schema import DEFAULT_MAX_JSON_BODY_BYTES
 from spendgate.core.budgets import Budget, Period, ScopeKind
 from spendgate.core.money import Money
 from spendgate.core.sessions import SessionDefaults
@@ -250,7 +251,8 @@ class Stack:
 async def open_stack(  # noqa: PLR0913 - a rig with named knobs
     tmp_path: Path, *, fake: FakeUpstream | None = None, budget: str = "10", attempts: int = 2,
     cooldown: int = 5,
-    models: str = MODELS, max_body: int = 26_214_400, concurrent: int = 128,
+    models: str = MODELS, max_body: int = 26_214_400, max_json_body: int | None = None,
+    concurrent: int = 128,
     session_defaults: SessionDefaults | None = None, rpm: int | None = None,
     tpm: int | None = None, max_concurrent: int | None = None,
     allowed_models: tuple[str, ...] | None = None, per_call: int | None = None,
@@ -262,14 +264,17 @@ async def open_stack(  # noqa: PLR0913 - a rig with named knobs
     fake = fake or FakeUpstream()
     clock = FakeClock(NOW_MS)
     path = tmp_path / "spendgate.yaml"
+    json_cap = max_json_body or min(max_body, DEFAULT_MAX_JSON_BODY_BYTES)  # its own cap (SR-01)
     text = CONFIG.format(
         max_body=max_body,
-        max_json_body=min(max_body, 4_194_304),  # JSON has its own cap (SR-01)
+        max_json_body=json_cap,
         concurrent=concurrent,
         attempts=attempts,
         models=models,
         cooldown=cooldown,
     ).replace(f"elevenlabs: {{voices: {VOICES}}}", f"elevenlabs: {{voices: {voices}}}", 1)
+    if max_json_body is None and json_cap == DEFAULT_MAX_JSON_BODY_BYTES:  # the schema's default
+        text = text.replace(f"\n  max_json_body_bytes: {json_cap},", "", 1)
     if admin_listen is not None:  # a separate admin listener (`server.admin`)
         main = 'server: {listen: "127.0.0.1:8080",'
         text = text.replace(main, f'{main} admin: {{listen: "{admin_listen}"}},', 1)

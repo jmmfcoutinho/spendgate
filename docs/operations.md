@@ -1,7 +1,7 @@
 # Operations
 
 Day-two tasks for a running proxy: backups, upgrades and rollbacks, keys, the kill switch, usage,
-retention, Postgres connections, the sweeper, draining on restart, ElevenLabs voices, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
+retention, Postgres connections, the sweeper, draining on restart, request size and memory, ElevenLabs voices, provider failures and the circuit breaker, a ledger outage or failover, and reading metrics and logs. Setup is in [Running locally](deploy/local.md); every setting is in
 the [configuration reference](configuration.md).
 
 Commands talk to the admin API, so they need an admin key in `SPENDGATE_ADMIN_KEY`. The API's
@@ -740,6 +740,33 @@ restart) charges it **in full**. Size the stop so the deadline, not the kill, en
 connection stays open. Keep it above the load balancer's idle timeout (60 s on many): if the proxy
 closes first, the balancer can send a request on a connection that is being closed and answer it
 with a 502. Raise it when your balancer keeps idle connections longer.
+
+## Request size and memory
+
+**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 1 MiB,
+ADR-0055); transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger
+body is refused with 413 `request_too_large`, whose `details.max_body_bytes` is the cap, before it
+is read when its `Content-Length` says so, and as soon as the read passes the cap otherwise. Bodies
+that reach 1 MiB are mostly inline images (base64, a third larger than the image), long documents
+in one request and large embedding batches. If your clients send them, raise the cap:
+
+```yaml
+server:
+  max_json_body_bytes: 4194304   # 4 MiB
+```
+
+What a larger cap costs:
+
+- **Event-loop time.** A JSON body is parsed, counted and rendered on the one event loop before it
+  is sent, and nothing else on the process moves meanwhile. For the worst shapes measured that is
+  about half a second per MiB on a laptop (ADR-0055), most bodies far less. Run more replicas
+  rather than one with a large cap if latency matters to the other clients.
+- **Memory.** The gate charges a JSON body 56 times its bytes as they arrive, and refuses what it
+  cannot take with 429 `rate_limited` (one key at most a quarter of the gate, always one request).
+  Its memory is `max(384 MiB, max_body_bytes x 3, max_json_body_bytes x 56)`: 384 MiB, under the
+  reference container's 512 MiB, up to a cap of about 6.8 MiB. Above that the gate grows with the
+  cap; give the container about the gate's memory plus 128 MiB. The factor is measured on the
+  shapes the tests name, not proven for every body, so keep headroom.
 
 ## ElevenLabs voices
 

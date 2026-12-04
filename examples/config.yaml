@@ -8,7 +8,7 @@ server:
   listen: 0.0.0.0:8080
   admin: { listen: 127.0.0.1:8081 }     # optional; without it /admin/v1 shares the data port
   max_body_bytes: 26214400          # audio uploads
-  max_json_body_bytes: 4194304      # JSON requests
+  max_json_body_bytes: 1048576      # JSON requests (the default; raise for larger requests)
   key_pepper: env:SPENDGATE_KEY_PEPPER
 
 ledger:

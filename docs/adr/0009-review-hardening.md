@@ -1,6 +1,6 @@
 # ADR-0009: Behaviour changes from the v0.1 code and security reviews
 
-**Status:** Accepted
+**Status:** Accepted; the default of `server.max_json_body_bytes` is 1 MiB since [ADR-0055](0055-json-body-cap-and-gate-charge.md)
 **Date:** 2026-11-17
 
 ## Context

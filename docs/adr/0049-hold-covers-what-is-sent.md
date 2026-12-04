@@ -1,6 +1,6 @@
 # ADR-0049: The hold is sized on the body that is sent
 
-**Status:** Accepted (amends [ADR-0025](0025-hold-and-usage-hardening.md))
+**Status:** Accepted (amends [ADR-0025](0025-hold-and-usage-hardening.md)); amended by [ADR-0055](0055-json-body-cap-and-gate-charge.md) (the gate charges a JSON byte at least the peak its memory table asserts)
 **Date:** 2026-11-30
 
 ## Context
@@ -87,7 +87,9 @@ Where the two differ, the hold covered something that was never sent:
   was above 0.6.0's by at most 181 KB: small windows, and what is remembered of repeats, which grows
   with the text up to a few MiB a request. That holds for those bodies and no others. A body that is
   one long word took at most 6.5 times its size from 256 KiB to 4 MiB, against 4.3 to 28 on 0.6.0.
-  No ceiling is proven, so size the container with headroom above the gate's memory.
+  No ceiling is proven, so size the container with headroom above the gate's memory. The shapes
+  the tests name peak at up to about 50 times their size (52 is asserted), and the gate charges a
+  JSON byte 56 times so that it covers them ([ADR-0055](0055-json-body-cap-and-gate-charge.md)).
 - What is found is counted and not kept, and the sent bytes are built after the body was counted, so
   the two do not need their working memory at once.
 - A Gemini or Bedrock conversation whose history already holds tool arguments deeper than that is

@@ -5,6 +5,7 @@ copies; a body is charged as its bytes arrive, and one key cannot take more than
 """
 
 import asyncio
+import json
 import tracemalloc
 from pathlib import Path
 
@@ -36,11 +37,49 @@ async def test_sr_01_json_has_its_own_small_cap_checked_before_the_read(tmp_path
     """SR-01: the JSON cap is checked on Content-Length before any read, and again while reading."""
     async with open_stack(tmp_path) as s:
         body = Body([b"x"])
-        headers = bearer(s) | {"content-length": str(5 * MIB)}  # over 4 MiB, under 25 MiB
+        headers = bearer(s) | {"content-length": str(2 * MIB)}  # over 1 MiB, under 25 MiB
         reply = await s.pipeline.serve(CHAT, headers, body)
         assert reply.status == 413 and body.pulled == 0
-        chunked = Body([b" " * (4 * MIB), b" "])  # no Content-Length: the read cap stops it
+        chunked = Body([b" " * MIB, b" "])  # no Content-Length: the read cap stops it
         assert (await s.pipeline.serve(CHAT, bearer(s), chunked)).status == 413
+
+
+def _padded(size: int) -> bytes:
+    """A small chat request padded with JSON whitespace to exactly `size` bytes."""
+    head = b'{"model":"alpha","max_tokens":10,"messages":[{"role":"user","content":"hi"}]'
+    return head + b" " * (size - len(head) - 1) + b"}"
+
+
+# T-DOS-03
+@async_test
+async def test_a_json_body_over_the_1_mib_default_is_refused_before_it_is_read(
+    tmp_path: Path,
+) -> None:
+    """With no `server.max_json_body_bytes` set, JSON bodies are capped at 1 MiB (ADR-0055)."""
+    async with open_stack(tmp_path) as s:
+        assert s.settings.config.server.max_json_body_bytes == MIB
+        body = Body([b"x"])
+        reply = await s.pipeline.serve(CHAT, bearer(s) | {"content-length": str(MIB + 1)}, body)
+        assert reply.status == 413 and body.pulled == 0
+        error = json.loads(reply.body)["error"]
+        assert (error["code"], error["details"]) == ("request_too_large", {"max_body_bytes": MIB})
+        at_cap = await s.client.post(CHAT.path, content=_padded(MIB), headers=bearer(s))
+        assert at_cap.status_code == 200
+        over = await s.client.post(CHAT.path, content=_padded(MIB + 1), headers=bearer(s))
+        assert over.status_code == 413
+
+
+# T-DOS-03
+@async_test
+async def test_max_json_body_bytes_raises_the_json_cap_and_the_gate_with_it(
+    tmp_path: Path,
+) -> None:
+    """An operator can raise the JSON cap; the gate's memory grows to one such body's charge."""
+    async with open_stack(tmp_path, max_json_body=8 * MIB) as s:
+        reply = await s.client.post(CHAT.path, content=_padded(2 * MIB), headers=bearer(s))
+        assert reply.status_code == 200
+        assert s.pipeline.gate.memory_bytes == 8 * MIB * intake.JSON_AMPLIFICATION
+        assert s.pipeline.gate.buffered_bytes == 0
 
 
 def test_sr_01_default_gate_memory_stays_under_the_reference_container_limit() -> None:
@@ -55,8 +94,8 @@ async def test_sr_01_parallel_amplifying_json_bodies_stay_under_the_gate_budget(
 ) -> None:
     """SR-01: eight near-cap JSON bodies parsed at once stay under the gate's memory budget."""
     head = b'{"model":"alpha","max_tokens":10,"messages":[{"role":"user","content":"hi"}],"x":['
-    body = head + b"{}," * (4 * MIB // 3 - 100) + b"{}]}"
-    assert len(body) < 4 * MIB
+    body = head + b"{}," * (MIB // 3 - 100) + b"{}]}"
+    assert len(body) < MIB
     async with open_stack(tmp_path) as s:
         budget = s.pipeline.gate.memory_bytes
         headers = {"Authorization": f"Bearer {s.secret}", "Content-Type": "application/json"}

@@ -17,7 +17,9 @@ from spendgate.core.money import INT64_MAX, AmountTooLarge, Money, MoneyError, p
 # Must match providers.anthropic: older SDKs send 2023-06-01; 2026-10-21 is the current version.
 ANTHROPIC_VERSIONS = ("2023-06-01", "2026-10-21")
 DEFAULT_MAX_BODY_BYTES = 26_214_400  # 25 MiB: protocol.md "25 MB" body and 25 MB transcription file
-DEFAULT_MAX_JSON_BODY_BYTES = 4_194_304  # 4 MiB: JSON parses into ~25x its size (SR-01)
+# 1 MiB: a JSON body takes up to about 50 times its size and half a second of the event loop
+# before it is sent; at 4 MiB that was seconds (ADR-0055). `max_json_body_bytes` raises it.
+DEFAULT_MAX_JSON_BODY_BYTES = 1_048_576
 # Azure Database for PostgreSQL: the token audience Microsoft documents for Entra sign-in.
 ENTRA_DB_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 _SCOPE = r"(org|project|service|user):[A-Za-z0-9._-]+"
