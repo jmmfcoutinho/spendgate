@@ -161,6 +161,11 @@ class Settings:
         """One warning line when a later-dated bundled entry supersedes an override, or None."""
         return outdated_summary(self.catalog, now_ms)
 
+    def shadowed_overrides_summary(self, now_ms: int | None) -> str | None:
+        """One warning line when a bundled Region-scoped entry prices its Regions instead of a
+        region-less override, or None."""
+        return shadowed_summary(self.catalog, now_ms)
+
     def unlisted_regions(self) -> list[str]:
         """A warning per routed deployment Region that no entry of its Region-scoped id lists.
 
@@ -259,6 +264,32 @@ def outdated_summary(catalog: Catalog, now_ms: int | None) -> str | None:
     )
 
 
+def shadowed_summary(catalog: Catalog, now_ms: int | None) -> str | None:
+    """Each region-less override a bundled Region-scoped entry replaces in its Regions on `now_ms`
+    or later, by which entry and in which Regions: one warning."""
+    by: dict[str, dict[str, list[str]]] = {}
+    for ours, bundled, region in catalog.bundled_regions_over_override(now_ms):
+        by.setdefault(ours, {}).setdefault(bundled, []).append(region)
+    if not by:
+        return None
+
+    def named(bundled: str, regions: list[str]) -> str:
+        more = f" and {len(regions) - _REGIONS_SHOWN} more" if len(regions) > _REGIONS_SHOWN else ""
+        return f"{bundled} in {', '.join(regions[:_REGIONS_SHOWN])}{more}"
+
+    shown = ", ".join(
+        f"{o} by {' and '.join(named(b, r) for b, r in theirs.items())}"
+        for o, theirs in list(by.items())[:_IDS_SHOWN]
+    )
+    more = f" and {len(by) - _IDS_SHOWN} more" if len(by) > _IDS_SHOWN else ""
+    noun = "override is" if len(by) == 1 else "overrides are"
+    return (
+        f"{len(by)} region-less catalog {noun} not used in some Regions: a bundled entry of the "
+        f"same id scoped to them prices them instead, whatever the dates: {shown}{more}; to keep "
+        "an override's price in those Regions, add a copy of it with the same `regions`"
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class CheckReport:
     """Result of `check_config`: nothing is started."""
@@ -274,6 +305,8 @@ class CheckReport:
         None  # warning line when a bundled entry supersedes an override
     )
     override_warnings: tuple[str, ...] = ()  # own regional prices older than own global ones
+    # warning line when a bundled Region-scoped entry prices its Regions instead of an override
+    shadowed_overrides: str | None = None
 
     @property
     def ok(self) -> bool:

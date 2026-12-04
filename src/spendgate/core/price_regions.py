@@ -126,6 +126,46 @@ def outdated[E: Scoped](
     return found
 
 
+def shadowing[E: Scoped](
+    ours: Iterable[E], theirs: Iterable[E], today: date | None
+) -> set[tuple[E, E, str]]:
+    """(our region-less entry, their Region-scoped entry, Region) where theirs prices the Region.
+
+    A listed Region takes its Region tier whatever the dates, so our region-less entry never
+    prices it while their entry's window there meets ours (each from its date to the next entry
+    of its tier) on `today` or later; with `today` None, every window counts. A Region an entry
+    of ours lists is left out: `outdated` compares our entries of that tier.
+    """
+    mine: dict[str, list[E]] = {}
+    for e in ours:
+        mine.setdefault(e.id, []).append(e)
+    rivals: dict[str, list[E]] = {}
+    for e in theirs:
+        if e.id in mine:
+            rivals.setdefault(e.id, []).append(e)
+    found: set[tuple[E, E, str]] = set()
+    for id_, group in rivals.items():
+        listed = {r for e in mine[id_] for r in e.regions or ()}
+        everyone = (*mine[id_], *group)
+        plain = [(e, _window(everyone, e, None)) for e in mine[id_] if e.regions is None]
+        for scoped in group:
+            for region in (r for r in scoped.regions or () if r not in listed):
+                start, ends = _window(everyone, scoped, region)
+                for entry, (since, until) in plain:
+                    first = max(start, since, today or start)
+                    last = min((d for d in (ends, until) if d is not None), default=None)
+                    if last is None or first < last:
+                        found.add((entry, scoped, region))
+    return found
+
+
+def _window(entries: Iterable[Scoped], entry: Scoped, region: Region) -> tuple[date, date | None]:
+    """From `entry`'s date to the next entry of `region`'s tier (None: open-ended)."""
+    start = entry.effective_from
+    later = (e.effective_from for e in entries if _in_tier(e, region) and e.effective_from > start)
+    return start, min(later, default=None)
+
+
 def _displaced[E: Scoped](
     mine: Sequence[E], group: Sequence[E], later: E, region: Region, today: date | None
 ) -> E | None:

@@ -24,7 +24,15 @@ from spendgate.core.outcomes import (
     provider_free_statuses,
     validate_free_statuses,
 )
-from spendgate.core.price_regions import Region, can_price, outdated, overlap, pick, split
+from spendgate.core.price_regions import (
+    Region,
+    can_price,
+    outdated,
+    overlap,
+    pick,
+    shadowing,
+    split,
+)
 from spendgate.core.service_tiers import FROZEN, TierName
 
 PROVIDERS = (
@@ -399,6 +407,18 @@ class Catalog:
         theirs = [e for e in self.entries() if e.key not in self._overrides]
         pairs = outdated(ours, theirs, None if now is None else _day(now))
         return tuple(sorted({(a.described(), b.described()) for a, b in pairs}))
+
+    def bundled_regions_over_override(self, now: int | None) -> tuple[tuple[str, str, str], ...]:
+        """(region-less override, bundled entry, Region) price ids where the bundled entry,
+        scoped to that Region, prices it instead of the override, whatever the dates.
+
+        Regions an override entry of the id lists are left out (`bundled_over_override` compares
+        those). Windows ended by `now` are left out; None keeps them all.
+        """
+        ours = [e for e in self.entries() if e.key in self._overrides]
+        theirs = [e for e in self.entries() if e.key not in self._overrides]
+        found = shadowing(ours, theirs, None if now is None else _day(now))
+        return tuple(sorted({(a.price_id, b.price_id, r) for a, b, r in found}))
 
     def unverified_over_verified(self) -> tuple[str, ...]:
         """Unverified entries that supersede a verified entry of the same id, as price_ids.

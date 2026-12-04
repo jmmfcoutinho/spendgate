@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **A region-less catalog override that a bundled Region-scoped entry outranks is warned about.** A
+  bundled entry scoped to a Region prices deployments in that Region instead of your region-less
+  override of the same id, whatever the dates. `check-config`, `serve` and library mode now print one
+  warning line naming each such override, the bundled entry and its Regions while that applies today
+  or later, and how to keep your price there (an override entry with the same `regions`). Regions your
+  own files already list are not named.
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
