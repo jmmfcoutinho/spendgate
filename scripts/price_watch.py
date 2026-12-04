@@ -211,6 +211,7 @@ def _count(change: Change) -> str:
     parts = [(len(change.added), "added"), (len(change.repriced), "new price")]
     parts.append((len(change.changed), "changed"))
     parts.append((len(change.removed), "removed"))
+    parts.append((len(change.dropped), "older prices dropped"))
     return ", ".join(f"{n} {what}" for n, what in parts if n)
 
 

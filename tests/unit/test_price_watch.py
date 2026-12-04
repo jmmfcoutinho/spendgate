@@ -137,6 +137,7 @@ def test_a_bundled_price_no_entry_gives_any_more_is_listed_by_its_price_id() -> 
     assert change.dropped == ["bedrock/model-a@2026-11-01"]
     body = pw.render_body({"bedrock_prices.py": change}, "", None)
     assert "no entry prices their Region now (#172) (1): `bedrock/model-a@2026-11-01`" in body
+    assert "| AWS Price List | 1 changed, 1 older prices dropped |" in body
     assert not pw.compare(CATALOG, CATALOG).dropped
 
 

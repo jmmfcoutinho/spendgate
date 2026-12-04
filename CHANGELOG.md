@@ -6,6 +6,22 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.7.0:** no migration is needed. Two things can be noticed once a release carries
+a price change written by the importers (see Fixed, #172), and only by those with a catalog override
+file:
+
+- An override entry with the same `id`, `effective_from` and `regions` as a bundled entry the
+  importers have since narrowed to fewer Regions no longer replaces it, and the catalog fails to load
+  (`catalog documents overlap: ... lists region ... in two entries`): `check-config`, `serve` and
+  library mode refuse it. Run `spendgate check-config` after upgrading; give the override the
+  bundled entry's new `regions`, or its own `effective_from`.
+- When an id moves between one price for every Region and one price per Region, the importers now
+  write Region-scoped copies of the old Region-less price and of the new one. A Region-scoped
+  bundled entry prices its Region instead of a Region-less override, whatever the dates and without
+  a warning ([catalog-how-to.md](docs/catalog-how-to.md), sections 3 and 8), so those Regions take
+  the bundled price from that release on. Give your override the same `regions` to keep your price
+  there.
+
 ### Fixed
 
 - The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,
