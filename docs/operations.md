@@ -746,9 +746,15 @@ with a 502. Raise it when your balancer keeps idle connections longer.
 **The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 1 MiB,
 ADR-0055); transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger
 body is refused with 413 `request_too_large`, whose `details.max_body_bytes` is the cap, before it
-is read when its `Content-Length` says so, and as soon as the read passes the cap otherwise. Bodies
-that reach 1 MiB are mostly inline images (base64, a third larger than the image), long documents
-in one request and large embedding batches. If your clients send them, raise the cap:
+is read when its `Content-Length` says so, and as soon as the read passes the cap otherwise. At the
+default these are refused:
+
+- an inline image over about 750 KB (base64 is a third larger than the image);
+- an agent or chat client's request once its history is long (200,000 tokens is about 0.8 to
+  1 MB of JSON);
+- a long document in one request, or a large embedding batch.
+
+If your clients send them, raise the cap:
 
 ```yaml
 server:
@@ -762,11 +768,18 @@ What a larger cap costs:
   about half a second per MiB on a laptop (ADR-0055), most bodies far less. Run more replicas
   rather than one with a large cap if latency matters to the other clients.
 - **Memory.** The gate charges a JSON body 56 times its bytes as they arrive, and refuses what it
-  cannot take with 429 `rate_limited` (one key at most a quarter of the gate, always one request).
-  Its memory is `max(384 MiB, max_body_bytes x 3, max_json_body_bytes x 56)`: 384 MiB, under the
-  reference container's 512 MiB, up to a cap of about 6.8 MiB. Above that the gate grows with the
-  cap; give the container about the gate's memory plus 128 MiB. The factor is measured on the
-  shapes the tests name, not proven for every body, so keep headroom.
+  cannot take with 429 `rate_limited`. Its memory is
+  `max(384 MiB, max_body_bytes x 3, max_json_body_bytes x 56)`: 384 MiB, under the reference
+  container's 512 MiB, up to a cap of about 6.8 MiB. Above that the gate grows with the cap; give
+  the container about the gate's memory plus 128 MiB. The factor is measured on the shapes the
+  tests name, not proven for every body, so keep headroom.
+- **Requests at once.** One key may hold a quarter of the gate (96 MiB by default), and can always
+  have one request in flight. At the default cap a key holds one 1 MiB body at a time: its other
+  requests in flight at once get 429 until it ends (before ADR-0055, three fitted). A body over
+  about 1.7 MiB (96 MiB / 56) is admitted only when its key has nothing else in flight. With the
+  cap at 4194304 (4 MiB), one such body takes 224 of the 384 MiB, so one fits in the process at a
+  time, where three did before. Smaller bodies weigh in proportion: a 20 KiB chat request about
+  1.1 MiB.
 
 ## ElevenLabs voices
 

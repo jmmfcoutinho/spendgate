@@ -9,13 +9,20 @@ All notable changes to this project are documented here. The format follows
 **Upgrading from 0.7.0:** no migration is needed.
 
 - **JSON requests over 1 MiB are refused unless you raise the cap.** The default of
-  `server.max_json_body_bytes` is now 1 MiB (it was 4 MiB). A client that sends a larger JSON body,
-  most often inline base64 images, a long document in one request or a large embedding batch, gets
-  the existing 413 `request_too_large` (`details.max_body_bytes` 1048576) and nothing is held or
-  sent. If your clients send such bodies, set `server.max_json_body_bytes` to what they need (4194304
-  keeps the old cap); above about 6.8 MiB give the container more memory
-  ([Request size and memory](docs/operations.md#request-size-and-memory)). A config that sets the
-  key already is unchanged (ADR-0055).
+  `server.max_json_body_bytes` is now 1 MiB (it was 4 MiB). A client that sends a larger JSON body
+  gets the existing 413 `request_too_large` (`details.max_body_bytes` 1048576) and nothing is held
+  or sent. Requests that reach it: an inline image over about 750 KB (base64 adds a third), an agent
+  or chat client with a long history (200,000 tokens is about 0.8 to 1 MB), a long document in one
+  request, a large embedding batch. A config that sets the key already is unchanged (ADR-0055).
+- **Fewer JSON requests fit in memory at once.** Each JSON body is now charged 56 times its size in
+  the request memory gate (it was 32). At the default cap one key holds one 1 MiB body at a time,
+  not three: further requests of that key in flight at once get 429 `rate_limited` until it ends.
+  Per key, a body over about 1.7 MiB (a quarter of the gate, 96 MiB, divided by 56; it was about
+  3 MiB) is admitted only when that key has nothing else in flight. Setting
+  `server.max_json_body_bytes: 4194304` restores the old cap, but then one 4 MiB body (224 of the
+  gate's 384 MiB) fits in the process at a time, where three did. Above about 6.8 MiB the gate, and
+  the container, grow with the cap
+  ([Request size and memory](docs/operations.md#request-size-and-memory)).
 
 ### Changed
 

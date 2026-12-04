@@ -275,6 +275,7 @@ async def open_stack(  # noqa: PLR0913 - a rig with named knobs
     ).replace(f"elevenlabs: {{voices: {VOICES}}}", f"elevenlabs: {{voices: {voices}}}", 1)
     if max_json_body is None and json_cap == DEFAULT_MAX_JSON_BODY_BYTES:  # the schema's default
         text = text.replace(f"\n  max_json_body_bytes: {json_cap},", "", 1)
+        assert "max_json_body_bytes" not in text, "the JSON cap must be left to the default"
     if admin_listen is not None:  # a separate admin listener (`server.admin`)
         main = 'server: {listen: "127.0.0.1:8080",'
         text = text.replace(main, f'{main} admin: {{listen: "{admin_listen}"}},', 1)

@@ -12,9 +12,10 @@ from pathlib import Path
 import pytest
 
 from spendgate.core.errors import ErrorCode
+from spendgate.ledger.key_types import KeySpec
 from spendgate.pipeline import intake
 from spendgate.pipeline.model import CHAT
-from tests.integration.harness import async_test, open_stack
+from tests.integration.harness import NOW_MS, async_test, open_stack
 from tests.integration.uploads import MIB, Body, auth, bearer, read_or_refused, second_key
 
 
@@ -92,24 +93,46 @@ def test_sr_01_default_gate_memory_stays_under_the_reference_container_limit() -
 async def test_sr_01_parallel_amplifying_json_bodies_stay_under_the_gate_budget(
     tmp_path: Path,
 ) -> None:
-    """SR-01: eight near-cap JSON bodies parsed at once stay under the gate's memory budget."""
-    head = b'{"model":"alpha","max_tokens":10,"messages":[{"role":"user","content":"hi"}],"x":['
-    body = head + b"{}," * (MIB // 3 - 100) + b"{}]}"
-    assert len(body) < MIB
+    """SR-01: eight near-cap JSON bodies parsed at once stay under the gate's memory budget.
+
+    The bodies are the costliest shape measured (lists 95 deep in a tool's parameters, about 50
+    times their size before the send), each from its own key so the per-key share does not refuse
+    them first: what bounds the burst is the gate's charge per JSON byte.
+    """
     async with open_stack(tmp_path) as s:
+        body = _nested_tool_lists(s.settings.config.server.max_json_body_bytes - 1024)
+        secrets = [s.secret]
+        for n in range(7):
+            made = await s.keys.create_key(KeySpec(s.scope.id, f"k{n}"), actor="t", now=NOW_MS)
+            secrets.append(made.secret)
         budget = s.pipeline.gate.memory_bytes
-        headers = {"Authorization": f"Bearer {s.secret}", "Content-Type": "application/json"}
         tracemalloc.start()
         tracemalloc.reset_peak()
         try:
             responses = await asyncio.gather(
-                *[s.client.post(CHAT.path, content=body, headers=headers) for _ in range(8)]
+                *[s.client.post(CHAT.path, content=body, headers=auth(k)) for k in secrets]
             )
             _, peak = tracemalloc.get_traced_memory()
         finally:
             tracemalloc.stop()
         assert peak < budget
-        assert {r.status_code for r in responses} <= {200, 400, 429}
+        admitted = budget // (len(body) * intake.JSON_AMPLIFICATION)
+        assert 0 < admitted < len(secrets)  # the gate, not the keys, is what refuses some
+        statuses = [r.status_code for r in responses]
+        assert statuses.count(429) == len(secrets) - admitted, statuses
+        assert 200 in statuses and 413 not in statuses, statuses
+
+
+def _nested_tool_lists(size: int) -> bytes:
+    """A chat request of about `size` bytes whose tool parameters are lists 95 levels deep."""
+    head = (
+        b'{"model":"alpha","max_tokens":10,"messages":[{"role":"user","content":"hi"}],'
+        b'"tools":[{"type":"function","function":{"name":"f","parameters":['
+    )
+    unit, tail = b"[" * 95 + b"]" * 95, b"]}}]}"
+    body = head + b",".join([unit] * ((size - len(head) - len(tail)) // (len(unit) + 1))) + tail
+    assert size - len(unit) - 1 <= len(body) <= size
+    return body
 
 
 def test_nf_01_an_honest_request_is_not_charged_the_worst_case_before_its_bytes_arrive() -> None:
