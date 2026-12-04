@@ -30,7 +30,8 @@ Each callable model id gets entries priced from the Region the call is made from
   has the long-context rows and the threshold is documented.
 - `effective_from` is the latest effective date of the entry's prices, but an entry whose price
   the catalog already bundles keeps the bundled date (`scripts/price_dates.py`): AWS re-dates
-  prices without changing them.
+  prices without changing them. When a price changes, the old price stays in the block for
+  every Region still priced, for history and replay, and the new price is a new entry (#172).
 
 It fails loudly: a usage type it cannot map, a model that is in neither list of the table, a
 model of the table without prices, or prices the catalog cannot express (a long-context ratio
@@ -59,7 +60,7 @@ from urllib.parse import urlsplit
 import price_block
 import price_download
 import yaml
-from price_dates import keep_unchanged_dates
+from price_dates import keep_unchanged_dates, without_checked_on
 
 ROOT = Path(__file__).resolve().parent.parent
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
@@ -751,12 +752,6 @@ def split_catalog(text: str) -> tuple[str, str, str]:
     )
 
 
-def block_checked_on(block: str) -> str | None:
-    """The one checked_on date of an existing block, so --check ignores the day it runs."""
-    dates = set(re.findall(r'^    checked_on: "([0-9-]+)"$', block, re.M))
-    return dates.pop() if len(dates) == 1 else None
-
-
 # --- downloading -------------------------------------------------------------------------------
 
 
@@ -872,12 +867,11 @@ def run(args: argparse.Namespace) -> int:
     text = args.catalog.read_text(encoding="utf-8")
     before, current, after = split_catalog(text)
     today = args.today or datetime.now(UTC).date().isoformat()
-    checked_on = (block_checked_on(current) or today) if args.check else today
-    block, report = generate(args.from_dir, table, checked_on)
+    block, report = generate(args.from_dir, table, today)
     block = keep_unchanged_dates(block, current)
     print(report, file=sys.stderr)
-    if args.check:
-        if block != current:
+    if args.check:  # the day it runs is not drift: every checked_on is left out
+        if without_checked_on(block) != without_checked_on(current):
             print(
                 f"{args.catalog.name}: the generated Bedrock block is out of date", file=sys.stderr
             )

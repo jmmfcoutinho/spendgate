@@ -24,7 +24,8 @@ refused rather than charged another Region's price. A Region that lacks a meter 
 elsewhere (a cache-write or long-context meter, say) is left out the same way, and reported.
 `effective_from` is the latest start date of the entry's meters, but an entry whose price the
 catalog already bundles keeps the bundled date (`scripts/price_dates.py`): Azure re-dates meters
-without changing their price.
+without changing their price. When a price changes, the old price stays in the block for every
+Region still priced, for history and replay, and the new price is a new entry (#172).
 
 Priority processing. A Global or Data Zone deployment set to priority processing bills its own
 meters (`pp` in the name) and its answer says `service_tier: priority` (ADR-0053). Each such meter
@@ -72,7 +73,7 @@ from typing import IO, Any
 
 import price_block
 import price_download
-from price_dates import keep_unchanged_dates
+from price_dates import keep_unchanged_dates, without_checked_on
 
 ROOT = Path(__file__).resolve().parents[1]
 CATALOG = ROOT / "src" / "spendgate" / "catalog" / "prices.yaml"
@@ -887,17 +888,13 @@ def current_block(text: str) -> str | None:
     return "".join(lines[start : end + 1])
 
 
-def block_checked_on(block: str) -> date | None:
-    found = re.search(r'checked_on: "(\d{4}-\d{2}-\d{2})"', block)
-    return date.fromisoformat(found.group(1)) if found else None
-
-
 def drift(text: str, built: Built) -> list[str]:
     """Ids whose generated lines differ from the catalog's block (ignoring `checked_on`)."""
     block = current_block(text)
     if block is None:
         return ["the generated block is missing"]
-    fresh = keep_unchanged_dates(render(built, block_checked_on(block) or date.min), block)
+    block = without_checked_on(block)
+    fresh = without_checked_on(keep_unchanged_dates(render(built, date.min), block))
     if fresh == block:
         return []
     old, new = _by_id(block), _by_id(fresh)

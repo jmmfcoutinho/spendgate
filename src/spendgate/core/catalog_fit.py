@@ -20,7 +20,11 @@ def merged_problem(
     if not entries:
         return "no catalog documents given"
     if (problem := overlap(entries)) is not None:
-        return f"catalog documents overlap: {problem}"
+        return (
+            f"catalog documents overlap: {problem}; an override replaces a bundled entry only "
+            "with the same `regions`: list the bundled entry's `regions` or give it its own "
+            "`effective_from`"
+        )
     for currency in sorted({e.currency for e in entries}):
         convert_to(Money.zero(currency), ledger_currency, fx)  # raises MissingFxRate
     for e in entries:

@@ -114,8 +114,11 @@ def test_overlapping_regions_on_one_date_are_a_load_error() -> None:
 
 
 def test_overlapping_regions_across_documents_are_a_load_error() -> None:
-    with pytest.raises(CatalogError, match=r"overlap.*region westeurope"):
+    with pytest.raises(CatalogError, match=r"overlap.*region westeurope") as info:
         build([entry(regions=["westeurope"])], [entry(regions=["westeurope", "eastus"])])
+    assert "list the bundled entry's `regions` or give it its own `effective_from`" in str(
+        info.value
+    )
 
 
 def test_two_region_less_entries_on_one_date_are_a_load_error() -> None:
