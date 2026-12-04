@@ -550,7 +550,9 @@ The Azure adapters handle Entra tokens alike:
   minutes of life is reused for half of it instead, so a short-lived token is not fetched again
   on every call. The request itself never fetches a token: with none ready it fails closed
   (`500 internal_error`, nothing sent).
-- A provider 401 has the token replaced in the background; a 403 does nothing to it. See
+- A provider 401 has the token replaced in the background. An Azure OpenAI 403 does nothing to it;
+  an Azure Speech 403 has it replaced too, since the Speech service answers a token it does not
+  accept with 403 or 401 (a 403 for a missing role then asks Entra once every 30 seconds). See
   [rejected cloud credentials](#rejected-cloud-credentials) for which identities that helps.
 - A token whose expiry is not in the future (host clock skew, a broken identity endpoint) is
   refused and not cached: the call is answered `500 internal_error`, nothing is sent, and the
@@ -563,7 +565,8 @@ The Azure adapters handle Entra tokens alike:
 ### Rejected cloud credentials
 
 When a provider rejects a cloud credential (a 401; for Bedrock also a 403, which is how AWS answers
-an expired or revoked session), spendgate asks the host's identity for a new one in the background,
+an expired or revoked session, and for Azure Speech, which answers a token it does not accept with
+403 or 401), spendgate asks the host's identity for a new one in the background,
 through a new SDK object, because the SDKs cache what they have handed out. No call waits for it or
 fails with it, and it happens at most once per credential in 30 seconds, whoever caused the answer
 ([ADR-0038](adr/0038-rejected-credentials-are-replaced.md)). Calls sent before the new one arrives

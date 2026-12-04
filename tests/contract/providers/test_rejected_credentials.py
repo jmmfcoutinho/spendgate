@@ -26,11 +26,12 @@ import google.auth.transport.requests
 import pytest
 from azure.core.exceptions import ServiceRequestError
 from botocore.credentials import RefreshableCredentials
+from botocore.loaders import JSONFileLoader
 
 from spendgate.providers import google_credentials
 from spendgate.providers.azure_openai import AzureOpenAIProvider
 from spendgate.providers.azure_speech import AzureSpeech
-from spendgate.providers.bedrock import AwsCredentials, Bedrock
+from spendgate.providers.bedrock import AwsCredentials, Bedrock, Chain
 from spendgate.providers.google import GoogleProvider
 from spendgate.providers.port import (
     AuthMode,
@@ -207,6 +208,28 @@ async def test_t_idn_01_a_401_really_replaces_the_entra_token_of_every_identity_
     assert await rig.sent() == "3"
 
 
+@pytest.mark.parametrize("status", [401, 403])
+async def test_t_idn_01_azure_speech_replaces_a_token_it_rejects_with_401_or_403(
+    status: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#159: the Speech service rejects a request without a valid token "with a status of 403 or
+    401". A 403 that persists (an identity without its role) still asks Entra once per pause."""
+    rig = azure_speech(monkeypatch, tmp_path, "client_secret")
+    assert await rig.sent() == "1"
+    rig.answer(status)
+    await rig.settled()
+    assert rig.idp.issued == 2
+    assert await rig.sent() == "2"
+    for _ in range(50):
+        rig.answer(403)
+        await rig.settled()
+    assert rig.idp.issued == 2
+    clock.moved += PAUSE_SECONDS
+    rig.answer(403)
+    await rig.settled()
+    assert await rig.sent() == "3"
+
+
 async def test_t_idn_01_the_azure_cli_is_asked_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -277,6 +300,46 @@ async def test_t_idn_08_the_shared_credentials_file_is_read_again(
     rig.answer(403, "UnrecognizedClientException")
     await rig.settled()
     assert await rig.sent() == "2"
+
+
+@pytest.mark.parametrize("kind", ["assume_role_profile", "web_identity"])
+def test_t_idn_08_each_aws_chain_is_asked_anew_on_botocore_data_parsed_once(
+    kind: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#175: a replacement reuses botocore's parsed data, never the credentials it resolved."""
+    rig = bedrock(monkeypatch, tmp_path, kind)
+    chain = Chain()
+    first = chain()
+    assert first().access_key == f"{TOKEN}-1"  # the STS client is made: botocore loads its data
+    real = JSONFileLoader.load_file
+    loaded: list[str] = []
+
+    def load_file(self: JSONFileLoader, path: str) -> object:
+        loaded.append(path)
+        return real(self, path)
+
+    monkeypatch.setattr(JSONFileLoader, "load_file", load_file)
+    second = chain()
+    assert second().access_key == f"{TOKEN}-2"  # asked again, not botocore's cached answer
+    assert first().access_key == f"{TOKEN}-1" and rig.idp.issued == 2
+    assert loaded == []  # and no data file read again
+
+
+async def test_t_idn_08_an_aws_replacement_reads_the_config_file_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    rig = bedrock(monkeypatch, tmp_path, "credential_process")
+    assert await rig.sent() == "1"
+    other = tmp_path / "other.sh"
+    other.write_text(
+        f'#!/bin/sh\necho "{{\\"Version\\": 1, \\"AccessKeyId\\": \\"{TOKEN}-77\\", '
+        '\\"SecretAccessKey\\": \\"fake\\", \\"Expiration\\": \\"2099-01-01T00:00:00Z\\"}"\n'
+    )
+    other.chmod(0o700)
+    (tmp_path / "aws-config").write_text(f"[default]\ncredential_process = {other}\n")
+    rig.answer(403, "ExpiredTokenException")
+    await rig.settled()
+    assert await rig.sent() == "77"
 
 
 @pytest.mark.parametrize("kind", [*ADC_KINDS, "service_account_key"])
@@ -387,7 +450,7 @@ async def test_t_idn_06_error_answers_never_put_the_aws_chain_on_the_event_loop(
 
 
 @every_adapter
-async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_keys_with_it(
+async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_tokens_with_it(
     case: Case, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = case.rig(monkeypatch, tmp_path)
@@ -395,7 +458,7 @@ async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_
     for _ in range(50):
         rig.answer(403)
         await rig.settled()
-    assert rig.idp.issued == (2 if case.build is bedrock else 1)
+    assert rig.idp.issued == (2 if case.build in (bedrock, azure_speech) else 1)
 
 
 @every_adapter

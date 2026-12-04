@@ -98,8 +98,9 @@ class EntraTokens:
         )
 
     def rejected(self) -> None:
-        """The provider rejected a token (401; which one it does not say): replace what is held,
-        in the background and at a bounded rate. Every token stays usable meanwhile."""
+        """The provider rejected a token (a 401; for Azure Speech also a 403; which token it does
+        not say): replace what is held, in the background and at a bounded rate. Every token stays
+        usable meanwhile."""
         for scope in list(self._cache):
             self._refreshes.replace(scope, partial(self.fetch, scope, replace=True))
 

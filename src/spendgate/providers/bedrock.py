@@ -13,10 +13,10 @@ role credentials with at least its mandatory refresh window (10 minutes; it star
 
 botocore also keeps credentials it has resolved until they near expiry, so asking the same chain
 after Bedrock rejected them returns the same ones. A 401 or 403 (AWS answers 403 to an expired,
-invalid or revoked session) therefore resolves the chain from nothing, in a new botocore session,
-in the background and at most once per `refresh.PAUSE_SECONDS`; calls keep signing with the
-snapshot in hand until the new one arrives, and it takes over only if it was found at the same
-place of the chain (`method`), for the same account where it is known (ADR-0038). That replaces
+invalid or revoked session) therefore resolves the chain from nothing, in a new botocore session
+(`Chain`), in the background and at most once per `refresh.PAUSE_SECONDS`; calls keep signing
+with the snapshot in hand until the new one arrives, and it takes over only if it was found at the
+same place of the chain (`method`), for the same account where it is known (ADR-0038). That replaces
 role credentials from STS, `credential_process` and the shared files. The container and instance
 metadata endpoints may hand out the same credentials until AWS rotates them, and environment keys
 need a restart.
@@ -31,7 +31,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from functools import partial
 from http import HTTPStatus
-from typing import Final
+from typing import TYPE_CHECKING, Final
 from urllib.parse import quote
 
 from spendgate.core.cost import Usage
@@ -70,6 +70,9 @@ from spendgate.providers.port import (
 )
 from spendgate.providers.refresh import Refreshes
 from spendgate.providers.sse import asked_for_usage
+
+if TYPE_CHECKING:
+    from botocore.credentials import Credentials
 
 SERVICE: Final = "bedrock"
 CHAT: Final = "/v1/chat/completions"
@@ -138,12 +141,32 @@ class AwsCredentials:
 type CredentialsProvider = Callable[[], AwsCredentials]
 
 
-def chain_credentials() -> CredentialsProvider:
-    """Credentials from the standard chain (env, profile, task or instance role)."""
-    import botocore.session  # noqa: PLC0415 - optional extra, loaded only when used
+class Chain:
+    """The standard chain (env, profile, task or instance role), asked from nothing at each call.
 
-    resolved = botocore.session.get_session().get_credentials()
+    Each call resolves it in a new botocore session: the config files are read again and the
+    resolver's cache is empty, so no credentials it handed out before come back from botocore. The
+    sessions share one data loader, so the STS client of a role or web identity parses botocore's
+    service and endpoint data once per adapter, not once per replacement (#175). Only the loader is
+    shared: a botocore session is not thread-safe, and a refresh and a replacement run on two
+    threads.
+    """
 
+    def __init__(self) -> None:
+        self._loader: object | None = None  # a botocore `Loader`, from the first session
+
+    def __call__(self) -> CredentialsProvider:
+        import botocore.session  # noqa: PLC0415 - optional extra, loaded only when used
+
+        session = botocore.session.get_session()
+        if self._loader is None:
+            self._loader = session.get_component("data_loader")
+        else:
+            session.register_component("data_loader", self._loader)
+        return _frozen(session.get_credentials())
+
+
+def _frozen(resolved: "Credentials | None") -> CredentialsProvider:
     def get() -> AwsCredentials:
         if resolved is None:
             raise CredentialsUnavailable("no AWS credentials found by the standard chain")
@@ -213,6 +236,7 @@ class Bedrock:
     ) -> None:
         self._given = credentials
         self._credentials = credentials  # None: resolve the standard chain on first use
+        self._chain = Chain()
         self._clock = clock
         self._snapshot: tuple[AwsCredentials, float] | None = None  # set only by `_take`
         self._refreshes = Refreshes(clock)
@@ -249,12 +273,12 @@ class Bedrock:
     def _fetch(self) -> AwsCredentials:
         """Credentials from the provider (blocking: the chain may call the network)."""
         if self._credentials is None:
-            self._credentials = chain_credentials()
+            self._credentials = self._chain()
         return self._credentials()
 
     def _take(self, *, replace: bool = False) -> None:
         before = self._snapshot
-        source = (self._given or chain_credentials()) if replace else None
+        source = (self._given or self._chain()) if replace else None
         taken = source() if source is not None else self._fetch()
         with self._write:
             # A replacement landed while this refresh asked the chain it replaced.

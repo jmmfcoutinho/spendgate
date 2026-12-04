@@ -267,11 +267,11 @@ the code, decides the charge. Every other value is one of these:
 | `close_error` | closing the connection failed | yes |
 | `remote_protocol_error` | the provider broke the HTTP protocol | yes |
 | `local_protocol_error` | the client broke the HTTP protocol | yes |
-| `decoding_error` | the answer's content encoding could not be decoded | yes |
+| `decoding_error` | the answer's content encoding could not be decoded, or is not one content coding the gateway reads (`gzip` or `deflate`; `identity` entries aside) | yes |
 | `too_many_redirects` | the provider redirected too often | yes |
 | `transport_error` | any other HTTP client error | yes |
 | `unexpected_error` | an exception that is not an HTTP client error, while sending or reading | yes |
-| `response_too_large` | a buffered answer was larger than its cap (64 MiB; 1 MiB for an error answer to a streaming request) | yes |
+| `response_too_large` | a buffered answer was larger than its cap (64 MiB; 1 MiB for an error answer to a streaming request), counted as it is decompressed | yes |
 | `stream_malformed` | a stream had bad framing, a bad checksum or encoding, or ended inside an event | yes |
 | `stream_limit_exceeded` | a stream crossed an SSE line, event, count, size or frame limit (C-22) | yes |
 | `relay_error` | the stream relay could not be created or raised while relaying | yes |

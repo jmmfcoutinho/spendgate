@@ -4,7 +4,7 @@ Transcription is priced by audio seconds, which spendgate measures from the requ
 caller declares is never read. The answer's own `durationMilliseconds` is a second opinion and the
 larger of the two is billed, so a short provider figure can never under-bill. Auth is the Speech
 resource key (`Ocp-Apim-Subscription-Key`) or an Entra bearer token (lazy `azure-identity`, cached
-by `azure_openai_auth.EntraTokens`, fetched only off the event loop, replaced after a 401).
+by `azure_openai_auth.EntraTokens`, fetched only off the event loop, replaced after a 401 or 403).
 """
 
 import time
@@ -37,7 +37,7 @@ from spendgate.providers.port import (
 )
 
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
-# What Microsoft answers a refused key with: free (`least`). Only a 401 has the token replaced.
+# What Microsoft answers a refused key or token with: free (`least`); an Entra token is replaced.
 _KEY_REFUSED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
 
 type TokenSource = Callable[[], AccessToken]
@@ -121,7 +121,9 @@ class AzureSpeech:
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:
-        if response.status == HTTPStatus.UNAUTHORIZED:  # perhaps revoked; a 403 denies one request
+        # Perhaps revoked: Speech answers "403 or 401" to a request without a valid token (#159).
+        # A 403 for an identity without its role asks Entra again too, at most once per pause.
+        if response.status in _KEY_REFUSED:
             self._tokens.rejected()
         return shapes.map_error(response)
 
