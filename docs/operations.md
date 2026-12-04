@@ -1055,9 +1055,9 @@ line (below), and no metric. `fail_open` opt-outs are logged as warnings at star
 | `http_status` | `401` or `403` |
 | `reason` | Below |
 | `method`, `route` | The HTTP method and the route template, such as `/admin/v1/keys/{key_id}/revoke`: never the path as sent, so no id or query string from the request |
-| `client` | The TCP peer address. `X-Forwarded-For` is not read (any caller can write it), so behind a reverse proxy this is the proxy's address: match it with the proxy's own log by time and `request_id` |
+| `client` | The TCP peer address: `serve` reads the client address from the connection, never from proxy headers (`X-Forwarded-For` is not read; any caller can write it), so behind a reverse proxy this is the proxy's address: match it with the proxy's own log by time and `request_id` |
 | `presented_prefix` | 401 only, when the token has the shape of a key (`sga-` or `sg-`, 12 hex, 48 hex): its 12-hex public prefix, as `prefix` in the admin API's key records. Never the token or its secret |
-| `key_id` | The id of the key that was let in, when one was: every 403 and `no_longer_active` |
+| `key_id` | The id of the key that was let in: `no_longer_active`, `not_permitted`, and `missing_scope` when the key can be read again at that moment (the line is written without it when the ledger does not answer) |
 | `required_scope` | `missing_scope` only: the scope the operation needs |
 
 | `reason` | Status | When |

@@ -14,10 +14,14 @@ All notable changes to this project are documented here. The format follows
   `admin_refused` WARNING line on the `spendgate.call` logger, and so does a refused `/metrics` on
   a shared port. The line names the reason, the method, the route template (never the raw path),
   the client's TCP peer address, and for a 401 the public prefix of a key-shaped token, for a 403
-  the key id; never a token or secret. At most 10 lines a minute are written per status and
+  the key id when it can be read; never a token or secret. At most 10 lines a minute are written per status and
   reason; the rest are counted, and the next refused admin request after that minute writes the
   count as one `admin_refused_suppressed` line. Before, such a request left no trace at all.
   Logging only: nothing is refused, held or charged differently (T-LOG-06).
+- `spendgate serve` reads the client address from the connection, never from proxy headers:
+  uvicorn no longer replaces it with `X-Forwarded-For` or the scheme with `X-Forwarded-Proto` when
+  the peer is on loopback. The address appears only in the refused-admin-request lines above; calls,
+  routing and money are unaffected.
 
 ### Security
 

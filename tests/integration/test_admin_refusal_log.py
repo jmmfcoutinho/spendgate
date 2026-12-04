@@ -8,6 +8,7 @@ from pathlib import Path
 
 import httpx
 
+from spendgate.cli import serve
 from spendgate.gateway.admin_refusals import (
     LINES_PER_WINDOW,
     REFUSED_EVENT,
@@ -168,3 +169,47 @@ async def test_t_log_06_refusals_after_the_key_check_name_the_key(tmp_path: Path
         assert (gone["http_status"], gone["reason"]) == (401, "no_longer_active")
         assert gone["key_id"] == made.record.id
         assert_no_secret(sink, made.secret)
+
+
+@async_test
+async def test_t_log_06_a_provider_token_is_malformed_and_never_logged(tmp_path: Path) -> None:
+    provider_token = "sk-" + "a1b2c3d4" * 6  # a pasted provider key, not a spendgate key
+    async with open_admin(tmp_path) as a:
+        with json_log() as sink:
+            await refused(a, "GET", "/status", 401, key=provider_token)
+        (line,) = lines(sink)
+        assert line["reason"] == "malformed" and "presented_prefix" not in line
+        assert provider_token not in sink.getvalue() and "a1b2c3d4" not in sink.getvalue()
+
+
+@async_test
+async def test_t_log_06_the_route_is_the_template_without_the_id_or_the_query(
+    tmp_path: Path,
+) -> None:
+    async with open_admin(tmp_path) as a:
+        with json_log() as sink:
+            await refused(a, "POST", f"/keys/{a.key_id}/revoke?x=query-marker-4711", 401, key="")
+        (line,) = lines(sink)
+        assert line["route"] == f"{BASE}/keys/{{key_id}}/revoke"
+        assert a.key_id not in sink.getvalue() and "query-marker-4711" not in sink.getvalue()
+
+
+@async_test
+async def test_t_log_06_serve_logs_the_connection_peer_not_a_forwarded_for_header(
+    tmp_path: Path,
+) -> None:
+    """The admin app as `serve` hands it to uvicorn, reached from loopback, the address uvicorn
+    would otherwise trust to rewrite the client from `X-Forwarded-For`."""
+    async with open_admin(tmp_path) as a:
+        server = a.stack.settings.config.server
+        listen = serve.Listen("127.0.0.1", 0)
+        config = serve.uvicorn_config(a.stack.gateway.admin_app, listen, server, lifespan="off")
+        config.load()
+        peer = httpx.ASGITransport(app=config.loaded_app, client=("127.0.0.1", 50123))
+        async with httpx.AsyncClient(transport=peer, base_url="http://admin.test") as client:
+            with json_log() as sink:
+                forwarded = {"X-Forwarded-For": "203.0.113.9", "X-Forwarded-Proto": "https"}
+                r = await client.get(f"{BASE}/status", headers=forwarded)
+        assert r.status_code == 401
+        (line,) = lines(sink)
+        assert line["client"] == "127.0.0.1" and "203.0.113.9" not in sink.getvalue()
