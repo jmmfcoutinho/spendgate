@@ -6,6 +6,19 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Refused admin requests are logged.** An admin API request refused with 401 (a missing, malformed
+  or unknown admin key, a data-plane key, or a key revoked while the request ran) or 403 (the key
+  lacks the operation's scope, or the operation's own rule refuses it) now writes one
+  `admin_refused` WARNING line on the `spendgate.call` logger, and so does a refused `/metrics` on
+  a shared port. The line names the reason, the method, the route template (never the raw path),
+  the client's TCP peer address, and for a 401 the public prefix of a key-shaped token, for a 403
+  the key id; never a token or secret. At most 10 lines a minute are written per status and
+  reason; the rest are counted, and the next refused admin request after that minute writes the
+  count as one `admin_refused_suppressed` line. Before, such a request left no trace at all.
+  Logging only: nothing is refused, held or charged differently (T-LOG-06).
+
 ### Security
 
 - Container image: OpenSSL (`libssl3t64`, `openssl`, `openssl-provider-legacy`) is upgraded to

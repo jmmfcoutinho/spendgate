@@ -134,10 +134,15 @@ class KeyService:
 
     async def verify_admin(self, raw: str, now: int, required: AdminScope) -> Principal | Refusal:
         """An admin key holding `required`: else `unauthorized` (bad key) or `forbidden` (scope)."""
-        found = await self._verify(raw, now, KeyKind.ADMIN)
+        found = await self.identify_admin(raw, now)
         if isinstance(found, Refusal) or required in found.admin_scopes:
             return found
         return _FORBIDDEN
+
+    async def identify_admin(self, raw: str, now: int) -> Principal | Refusal:
+        """The admin key behind `raw` whatever its scopes, or `unauthorized`. It admits nothing:
+        `verify_admin` does; this names the key of a `forbidden` refusal in its log line."""
+        return await self._verify(raw, now, KeyKind.ADMIN)
 
     async def _verify(self, raw: str, now: int, kind: KeyKind) -> Principal | Refusal:
         parsed = parse_key(raw)
