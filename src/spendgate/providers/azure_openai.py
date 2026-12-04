@@ -14,8 +14,8 @@ differs is here:
   `azure_openai_auth`), or a static token when the config gives a secret reference instead. A
   401 replaces the Entra tokens in the background; none is taken away (ADR-0038).
 * Errors. Azure sends `retry-after-ms`; a 400 `content_filter` is a client error (not retried),
-  which Azure may bill (`_rejected`); Azure's own codes for a missing deployment or a denied
-  identity are deployment faults.
+  which Azure may bill (`_rejected`); Azure's own code for a missing deployment is a deployment
+  fault.
 """
 
 import time
@@ -57,13 +57,17 @@ _CLASSIC_TAIL: Mapping[str, str] = {
     shapes.TRANSCRIPTIONS: "audio/transcriptions",
     shapes.SPEECH: "audio/speech",
 }
-# Azure's own `error.code` for a deployment that does not exist, an Entra identity without a role
-# on the resource, and key auth turned off on it: our configuration, whatever was sent (ADR-0033).
-_DEPLOYMENT_FAULTS = wire.DEPLOYMENT_FAULTS | {
-    "DeploymentNotFound",
-    "PermissionDenied",
-    "AuthenticationTypeDisabled",
-}
+# Azure's `error.code` for a deployment that does not exist: our configuration, whatever was sent,
+# so the breaker counts it (ADR-0033, with the sources). OpenAI's codes are not taken to be Azure's.
+# A wrong key, an Entra identity without a role and key auth turned off are documented as 401s,
+# which count by their status.
+_DEPLOYMENT_FAULTS = frozenset({"DeploymentNotFound"})
+# Free by our reading (ADR-0044), as before, but not counted by the breaker: no Microsoft page shows
+# them, and a role can grant one data action (chat, Responses) and not the other, which the caller
+# picks with the endpoint.
+_FREE_CODES = (
+    wire.FREE_CODES | _DEPLOYMENT_FAULTS | {"PermissionDenied", "AuthenticationTypeDisabled"}
+)
 
 
 def resource_root(base_url: str) -> str:
@@ -184,7 +188,7 @@ class AzureOpenAIProvider(OpenAIWire):
             self.error(response),
             own=own,
             output=output,
-            ours=too_long,
+            ours=too_long or wire.error_code(response) in _FREE_CODES,
             refused_prompt=prompt,
         )
 

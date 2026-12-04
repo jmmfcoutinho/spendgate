@@ -816,17 +816,18 @@ the other deployment throttles or fails meanwhile.
 What counts as a failure is what would fail for every caller ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)):
 a connection failure, a timeout, a 5xx or 408, any 401 (from ElevenLabs only one whose code is about
 the key, [ADR-0048](adr/0048-provider-answers-read-on-the-safe-side.md)), and an answer whose provider code says
-our key, account, grants or configured model is wrong: OpenAI `invalid_api_key` or
-`model_not_found`, Azure `DeploymentNotFound` or `PermissionDenied`, Anthropic
-`authentication_error` or `not_found_error`, Google `API_KEY_*` or a `PERMISSION_DENIED` with a
-reason, Bedrock `AccessDeniedException`, `ResourceNotFoundException` or a signature error,
-ElevenLabs `invalid_api_key` (the ADR has each adapter's full list). Any other 4xx, a 403 or 404
+our key, account or configured model is wrong: OpenAI `invalid_api_key` or `model_not_found`,
+Azure `DeploymentNotFound`, Anthropic `authentication_error` or `not_found_error`, Google
+`API_KEY_INVALID`, `SERVICE_DISABLED` or a 402, Bedrock `ResourceNotFoundException` or a credential
+or signature error, ElevenLabs `invalid_api_key` (the ADR has each adapter's full list and where each
+code is documented). Any other 4xx, a 403 or 404
 included, answered one caller's request and never opens the breaker. A model sent to an endpoint of
 another mode (a chat alias on `/v1/embeddings`) is refused `invalid_request` before anything is sent.
 
 So a bad or revoked provider key still opens the breaker and moves traffic to the next
 deployment. A misconfiguration the provider reports with a 403 or 404 and no code spendgate
-reads (an Anthropic workspace without access to the model, an Azure Speech 403) does not: every
+reads (an Anthropic workspace without access to the model, a Bedrock `AccessDeniedException`, an
+Azure Speech 403) does not: every
 call to that deployment fails at once with `502 upstream_unavailable`. It is charged 0 where, on the
 provider's own host, the provider documents that (Anthropic, Google) or the answer says our
 credential or deployment is wrong and nothing in it speaks of an output; the input part of the hold

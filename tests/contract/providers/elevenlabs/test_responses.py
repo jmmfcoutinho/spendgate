@@ -221,6 +221,15 @@ def test_only_a_bad_or_unpermitted_key_is_a_deployment_fault(
         ({"status": "invalid_api_key", "type": "authentication_error"}, True),
         ({"type": "invalid_api_key"}, True),
         ({"type": "authentication_error", "code": "voice_not_found"}, False),
+        # A wrong key, as the live API answered it on 2026-12-04: the code is only the generic
+        # `unauthorized`, so the legacy status says which (`test_breaker_codes.py`).
+        (
+            {"type": "authentication_error", "code": "unauthorized", "status": "invalid_api_key"},
+            True,
+        ),
+        ({"code": "unauthorized", "status": "missing_permissions"}, True),
+        ({"code": "unauthorized", "status": "needs_authorization"}, False),
+        ({"code": "unauthorized"}, False),
     ],
 )
 def test_the_code_of_an_error_is_read_before_its_legacy_status(

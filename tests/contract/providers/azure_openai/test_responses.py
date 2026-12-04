@@ -162,13 +162,16 @@ def test_m28_a_content_filter_400_is_charged_the_prompt(provider: AzureOpenAIPro
     assert not err.not_processed({429})  # the filter ran: it is not a failover candidate
 
 
-# (status, error.code, deployment fault): Azure's own codes for a missing deployment or a denied
-# identity count towards the shared breaker, as do OpenAI's (ADR-0033); a bare 403 does not.
+# (status, error.code, deployment fault): only the code Microsoft documents for a missing deployment
+# counts towards the shared breaker (ADR-0033); the pipeline counts any 401 by status on its own.
+# Bodies built from the documented `{"error": {"code", "message"}}` shape, not recorded.
 DEPLOYMENT_FAULTS = [
     (404, "DeploymentNotFound", True),
-    (403, "PermissionDenied", True),
-    (403, "AuthenticationTypeDisabled", True),
-    (401, "invalid_api_key", True),
+    (404, "ResourceNotFound", False),  # may answer the path the caller's endpoint maps to
+    (403, "PermissionDenied", False),  # a role can grant one data action and not another
+    (403, "AuthenticationTypeDisabled", False),  # documented as a 401, which counts by status
+    (404, "model_not_found", False),  # OpenAI's code; no source shows Azure sending it
+    (403, "unsupported_country_region_territory", False),
     (403, None, False),
     (404, None, False),
     (400, "content_filter", False),
@@ -176,7 +179,7 @@ DEPLOYMENT_FAULTS = [
 
 
 @pytest.mark.parametrize(("status", "code", "fault"), DEPLOYMENT_FAULTS)
-def test_only_azure_or_openai_deployment_codes_are_deployment_faults(
+def test_only_a_missing_azure_deployment_is_a_deployment_fault(
     provider: AzureOpenAIProvider, status: int, code: str | None, fault: bool
 ) -> None:
     body = json.dumps({"error": {"code": code, "message": "provider text"}}).encode()

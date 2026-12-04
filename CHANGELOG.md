@@ -6,6 +6,27 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- A wrong ElevenLabs key now opens the deployment's circuit breaker again, and traffic moves to the
+  next deployment. The API answers it with the generic code `unauthorized` and the reason only in
+  the legacy `status` (`invalid_api_key`), which was not read, so each call failed with `502
+  upstream_unavailable` and the breaker stayed closed. The charge is unchanged: such a 401 was and is
+  free (#147, ADR-0048).
+- The provider error codes that open a deployment's circuit breaker are now each confirmed by the
+  provider's documentation, its SDK or a live answer, with the source in ADR-0033; most had been
+  written from memory (#147). No longer counted, because a caller's request can cause them or no
+  source shows them: Bedrock `AccessDeniedException` (streaming is a separate IAM action), Azure
+  `PermissionDenied` and `AuthenticationTypeDisabled` (both documented as 401s, which still count)
+  and OpenAI's codes on Azure, OpenAI `unsupported_country_region_territory`, and a Google
+  `PERMISSION_DENIED` whose reason is not about a key, token, identity, project or billing. Now
+  counted: a Google 402 (prepaid credit used up), Bedrock `InvalidClientTokenId`,
+  `IncompleteSignature`, `OptInRequired`, `MPAgreementBeingCreated` and `FTUFormNotFilled`. A
+  misconfiguration behind a code no longer counted (a Bedrock role without access to the model)
+  fails each call with `502 upstream_unavailable` and does not move traffic to the next deployment.
+  What these answers cost is unchanged, except Bedrock `OptInRequired`, now free like the other
+  account errors (M-28). A 401, 408, 5xx or connection failure counts as before.
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues

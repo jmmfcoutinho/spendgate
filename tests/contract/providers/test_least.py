@@ -234,6 +234,7 @@ ANSWERS: list[tuple[str, UpstreamResponse, Least]] = [
     ("bedrock", aws(403, "ExpiredTokenException", "x"), NOTHING),
     ("bedrock", aws(403, "InvalidClientTokenId", "x"), NOTHING),
     ("bedrock", aws(404, "FTUFormNotFilled", "x"), NOTHING),
+    ("bedrock", aws(403, "OptInRequired", "x"), NOTHING),  # a breaker fault since #147
     ("bedrock", aws(400, "RequestExpired", "x"), NOTHING),
     ("bedrock", aws(400, INVALID, None), HOLD),
     # ElevenLabs and Azure Speech publish no rule. Their meters (characters, audio seconds) have no

@@ -191,11 +191,13 @@ def openai_error_body(code: str | None) -> bytes:
 
 
 # (status, error.code, deployment fault): only a code that fails for every caller counts towards
-# the shared breaker (ADR-0033); the pipeline counts any 401 by status on its own.
+# the shared breaker (ADR-0033); the pipeline counts any 401 by status on its own. Bodies built
+# from the documented shape; `test_breaker_codes.py` has the answers seen live.
 DEPLOYMENT_FAULTS = [
     (401, "invalid_api_key", True),
     (404, "model_not_found", True),
-    (403, "unsupported_country_region_territory", True),
+    # No OpenAI page or recorded answer shows this code: the 403 is documented without one.
+    (403, "unsupported_country_region_territory", False),
     (403, None, False),  # "You are not allowed to generate embeddings from this model" (T-012)
     (404, None, False),  # a model that is not served on this endpoint
     (400, "invalid_value", False),
