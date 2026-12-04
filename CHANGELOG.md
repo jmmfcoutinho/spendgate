@@ -29,6 +29,17 @@ file:
   (100 s with the defaults and a 10 s `preStop`; it was 75 s and did not cover this case). With a
   ledger that answers or refuses, the bundled Compose file's 50 s is still enough.
 
+### Added
+
+- **A region-less catalog override that a bundled Region-scoped entry outranks is warned about.** A
+  bundled entry scoped to a Region prices deployments in that Region instead of your region-less
+  override of the same id, whatever the dates. `check-config`, `serve` and library mode now print one
+  warning line, for Regions your deployments use, naming each such override, the bundled entry and
+  those Regions while that applies today or later, and how to keep your price there (an override
+  entry with the same `regions`; for an `openai/*` id, the `spendgate catalog draft` command with
+  OpenAI's multiplier). Regions your own files already list, deployments without a Region and Vertex
+  AI deployments are not named.
+
 ### Fixed
 
 - The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,
