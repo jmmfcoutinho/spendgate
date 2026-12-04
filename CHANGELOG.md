@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
 **Upgrading from 0.7.0:** no migration and no config change is needed. Things that can be noticed:
 
 - Several large JSON bodies at once can now get 429 `rate_limited`. The request memory gate charges
