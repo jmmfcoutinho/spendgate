@@ -48,6 +48,7 @@ from spendgate.core.money import Money
 from spendgate.core.outcomes import Least, Outcome
 from spendgate.core.verdicts import Verdict, of_stream
 from spendgate.pipeline import replies
+from spendgate.pipeline.encoding import decoded
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
 from spendgate.pipeline.leases import Leases
 from spendgate.pipeline.model import AttemptEvent, Clock, Endpoint, Observer, report_internal
@@ -150,7 +151,7 @@ class StreamBody:
     ) -> None:
         self._env, self._id, self._endpoint = env, request_id, endpoint
         self._book, self._live, self._held_at = book, live, held_at
-        self._source = live.response.aiter_bytes()
+        self._source = decoded(live.response)  # expanded a bounded piece at a time
         self._out: list[bytes] = []
         self._wake = asyncio.Event()  # set by `abort`
         self._reason: StopReason | None = None  # why the gateway stops the stream

@@ -17,16 +17,19 @@ Each failure is recorded under a stable `AttemptError` code, never the class nam
 between httpx releases, and `calls.error_code` is a documented list (data-model.md).
 """
 
+import io
 from dataclasses import dataclass, replace
 
 import httpx
 
 from spendgate.core.failures import AttemptError
 from spendgate.pipeline.departure import DEPARTURE, Departure
+from spendgate.pipeline.encoding import ACCEPT_ENCODING, decoded
 from spendgate.pipeline.model import Sender
 from spendgate.providers.port import UpstreamRequest, UpstreamResponse
 
-# Largest non-streamed provider answer read into memory (speech audio, long completions).
+# Largest non-streamed provider answer read into memory (speech audio, long completions), counted
+# after its content coding, as it is expanded (`encoding`).
 MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 _NEVER_SENT = (
     httpx.ConnectError,
@@ -91,7 +94,10 @@ def error_code(exc: Exception) -> AttemptError:
 
 
 def build(up: UpstreamRequest) -> httpx.Request:
-    return httpx.Request(up.method, up.url, headers=dict(up.headers), content=up.body)
+    # Only the codings `encoding` expands a bounded piece at a time, whatever httpx could decode.
+    headers = {k: v for k, v in up.headers.items() if k.lower() != "accept-encoding"}
+    headers["Accept-Encoding"] = ACCEPT_ENCODING
+    return httpx.Request(up.method, up.url, headers=headers, content=up.body)
 
 
 async def open_response(
@@ -113,10 +119,10 @@ async def open_response(
 async def read_body(response: httpx.Response, max_bytes: int) -> UpstreamResponse:
     """Read an opened response completely and close it; `SendError` (it was sent) on failure."""
     try:
-        body = bytearray()
-        async for chunk in response.aiter_bytes():
-            body += chunk
-            if len(body) > max_bytes:
+        body = io.BytesIO()  # `getvalue` hands over its buffer: the answer is not copied again
+        async for piece in decoded(response):
+            body.write(piece)
+            if body.tell() > max_bytes:
                 raise ResponseTooLarge
     except ResponseTooLarge as exc:
         code, status = AttemptError.RESPONSE_TOO_LARGE, response.status_code
@@ -125,7 +131,7 @@ async def read_body(response: httpx.Response, max_bytes: int) -> UpstreamRespons
         raise SendError(classify(exc)) from exc
     finally:
         await response.aclose()
-    return UpstreamResponse(response.status_code, dict(response.headers), bytes(body))
+    return UpstreamResponse(response.status_code, dict(response.headers), body.getvalue())
 
 
 async def exchange(

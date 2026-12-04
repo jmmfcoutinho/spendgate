@@ -21,6 +21,16 @@ All notable changes to this project are documented here. The format follows
   403 now has it replaced too, in the background and at most once per 30 seconds, as a 401 does; a
   403 for an identity without its role therefore asks Entra once every 30 seconds while it lasts.
   Rejected calls stay free (#159, T-IDN-01).
+- A compressed provider answer was expanded before the 64 MiB response cap and the stream limits
+  saw it: httpx expands each chunk it reads in one go, so about 100 KB of gzip took 100 MiB, and a
+  60 MiB answer that the cap accepted peaked at about 180 MiB. The answer is now read as it arrives
+  and expanded at most 64 KiB at a time, so the cap and the stream limits count the expanded bytes
+  and stop before the rest is expanded: the 60 MiB answer now peaks at about 65 MiB, and a gzip bomb
+  ends as `response_too_large` (buffered) or `stream_limit_exceeded` (streamed). A buffered answer
+  is also no longer copied once read. Requests to providers now name `Accept-Encoding: gzip,
+  deflate` themselves, which is what httpx sent without the optional `brotli` or `zstandard`
+  packages; an answer in any other coding is `decoding_error`, charged as before for an answer
+  that was sent (#155, T-PROV-04).
 
 ## [0.7.0] - 2026-12-03
 
