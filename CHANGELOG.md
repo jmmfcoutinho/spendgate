@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Repeated Bedrock 401 or 403 answers raised the gateway's memory and it did not come back: each
+  credential replacement (at most one per 30 s) resolved the AWS chain in a new botocore session,
+  which parsed botocore's service and endpoint files again for the STS client of an assumed role or
+  a web identity. Over 300 replacements in a test process, resident memory grew by about 108 MB;
+  it now grows by about 4 MB. The sessions of one adapter now share botocore's data loader; each
+  replacement still reads the config files again and asks the chain from nothing, so no credentials
+  botocore resolved before come back. No effect on money (#175).
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues

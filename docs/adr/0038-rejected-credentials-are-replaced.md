@@ -45,9 +45,10 @@ failed connect. That had two faults:
   new key or 401 of that adapter drops it, secret included, unless a call is waiting for its
   refresh; a replacement still under way does not bring it back. Application default credentials
   are never dropped: they would be looked up again, perhaps as another identity.
-- **A replacement asks a new SDK object**: a new `DefaultAzureCredential`, a new botocore session,
-  a new google-auth credentials object (its file or environment read again). A refresh that was
-  asking the old one does not overwrite it.
+- **A replacement asks a new SDK object**: a new `DefaultAzureCredential`, a new botocore session
+  (the sessions of one adapter share botocore's data loader, so its service and endpoint files are
+  parsed once, #175), a new google-auth credentials object (its file or environment read again). A
+  refresh that was asking the old one does not overwrite it.
 - **A replacement takes over only if it can do the job of what is in hand.** It resolves the chain
   again, and one look at the wrong moment (a credentials file missing while it is rewritten, a
   metadata lookup that times out) can give less, or give another identity. So it must have given a

@@ -34,9 +34,11 @@ test:
 	@$(MAKE) --no-print-directory coverage-gates
 
 # The rest of the peak-memory table (ADR-0049): minutes of tracemalloc, so not in `make test`, which
-# runs the plain variant of every shape and the emoji one where the body is converted.
+# runs the plain variant of every shape and the emoji one where the body is converted. Also the
+# process memory over a few hundred Bedrock credential replacements (#175).
 test-memory:
-	uv run pytest -m memory tests/integration/test_sent_within_hold.py -q
+	uv run pytest -m memory tests/integration/test_sent_within_hold.py \
+		tests/contract/providers/test_replacement_memory.py -q
 
 # Reads the `.coverage` file the last `make test` wrote.
 coverage-gates:
