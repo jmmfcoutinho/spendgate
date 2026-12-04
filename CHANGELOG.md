@@ -40,6 +40,21 @@ file:
   OpenAI's multiplier). Regions your own files already list, deployments without a Region and Vertex
   AI deployments are not named.
 
+- **Refused admin requests are logged.** An admin API request refused with 401 (a missing, malformed
+  or unknown admin key, a data-plane key, or a key revoked while the request ran) or 403 (the key
+  lacks the operation's scope, or the operation's own rule refuses it) now writes one
+  `admin_refused` WARNING line on the `spendgate.call` logger, and so does a refused `/metrics` on
+  a shared port. The line names the reason, the method, the route template (never the raw path),
+  the client's TCP peer address, and for a 401 the public prefix of a key-shaped token, for a 403
+  the key id when it can be read; never a token or secret. At most 10 lines a minute are written per status and
+  reason; the rest are counted, and the next refused admin request after that minute writes the
+  count as one `admin_refused_suppressed` line. Before, such a request left no trace at all.
+  Logging only: nothing is refused, held or charged differently (T-LOG-06).
+- `spendgate serve` reads the client address from the connection, never from proxy headers:
+  uvicorn no longer replaces it with `X-Forwarded-For` or the scheme with `X-Forwarded-Proto` when
+  the peer is on loopback. The address appears only in the refused-admin-request lines above; calls,
+  routing and money are unaffected.
+
 ### Fixed
 
 - The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,

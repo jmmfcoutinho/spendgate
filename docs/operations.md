@@ -1057,15 +1057,52 @@ call and for events such as `sweep_failed`. Only an allowlist of fields can appe
 `currency`, `latency_ms`, `ttft_ms`, `status`, `reason`, `level`, `ts`, for internal errors
 `where`, `error_class`, `frames`, `charged`, `job` (a background job that failed), the
 budget-warning fields below (`budget_id`, `scope_kind`, `period`, `period_start`, `spent`, `cap`),
-and `reloaded` and `changed` for [secret reloads](#rotating-secrets). Prompts, response bodies,
+`reloaded` and `changed` for [secret reloads](#rotating-secrets), and the refused-admin-request
+fields below (`http_status`, `method`, `route`, `client`, `presented_prefix`, `key_id`,
+`required_scope`, `suppressed`). Prompts, response bodies,
 headers and secrets are never logged: a field not on the list is dropped, and strings shaped like
 keys are dropped too. `spendgate serve` writes no HTTP access log: the call line replaces it, and an
 access log would record each request target with its query string, where some clients put a key.
 uvicorn's own start, stop and error lines stay, as plain text on stderr.
 A refused request writes neither a log line nor a call row: it is counted in
 `spendgate_requests_total{outcome,model}` (refusals before a model is known under
-`model="unknown"`), and an admin request that was refused is not recorded at all. `fail_open`
-opt-outs are logged as warnings at start.
+`model="unknown"`). An admin request refused with 401 or 403 writes a bounded `admin_refused`
+line (below), and no metric. `fail_open` opt-outs are logged as warnings at start.
+
+**Refused admin requests.** An admin API request (or `/metrics` on a shared port) refused with
+`401 unauthorized` or `403 forbidden` writes one `admin_refused` line at level `WARNING`:
+
+| Field | Meaning |
+|---|---|
+| `request_id` | The `X-Spendgate-Request-Id` the client got (`sg_adm_...`; `sg_adm_metrics` for `/metrics`) |
+| `http_status` | `401` or `403` |
+| `reason` | Below |
+| `method`, `route` | The HTTP method and the route template, such as `/admin/v1/keys/{key_id}/revoke`: never the path as sent, so no id or query string from the request |
+| `client` | The TCP peer address: `serve` reads the client address from the connection, never from proxy headers (`X-Forwarded-For` is not read; any caller can write it), so behind a reverse proxy this is the proxy's address: match it with the proxy's own log by time and `request_id` |
+| `presented_prefix` | 401 only, when the token has the shape of a key (`sga-` or `sg-`, 12 hex, 48 hex): its 12-hex public prefix, as `prefix` in the admin API's key records. Never the token or its secret |
+| `key_id` | The id of the key that was let in: `no_longer_active`, `not_permitted`, and `missing_scope` when the key can be read again at that moment (the line is written without it when the ledger does not answer) |
+| `required_scope` | `missing_scope` only: the scope the operation needs |
+
+| `reason` | Status | When |
+|---|---|---|
+| `missing` | 401 | No `Authorization: Bearer` token |
+| `malformed` | 401 | A token that is not shaped like a spendgate key |
+| `not_admin_key` | 401 | A data-plane (`sg-`) key |
+| `rejected` | 401 | An admin key's shape, refused: unknown prefix, wrong secret, revoked or expired |
+| `no_longer_active` | 401 | The key was let in, then revoked or expired before its request ran ([ADR-0040](adr/0040-admin-key-lifecycle.md)) |
+| `missing_scope` | 403 | The key lacks the operation's scope |
+| `not_permitted` | 403 | The operation's own rule refused the key, such as `keys:write` alone setting a session budget ([ADR-0030](adr/0030-session-budgets-only-narrow.md)) |
+
+Anyone who can reach the admin port can send these, so they are bounded: at most 10 lines in each
+fixed minute for each status and reason. The refusals past that are counted, and the first
+refused admin request after the minute writes one `admin_refused_suppressed` line with
+`http_status`, `reason` and `suppressed` (how many lines were left out), before its own line. With
+no later refusal the count is not written; the bound is per process. A steady trickle of
+`missing_scope` or `not_permitted` usually means a tool holds a key with the wrong scopes;
+`rejected` with the same `presented_prefix` is a revoked or rotated key still configured somewhere;
+many `rejected` or `malformed` lines and a `suppressed` count point at a guesser, best stopped at
+the network ([Admin API on its own network](../deploy/compose/README.md#admin-api-on-its-own-network)).
+A data-plane refusal writes no such line.
 
 An unexpected exception (a bug in an adapter, the pipeline or an admin handler) that a catch-all
 turns away writes one `spendgate.internal` event at level `ERROR`:

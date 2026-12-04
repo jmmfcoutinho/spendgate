@@ -287,6 +287,9 @@ def uvicorn_config(
         timeout_graceful_shutdown=server.graceful_shutdown_seconds,
         log_config=None,  # uvicorn's dictConfig would close the handlers spendgate attached
         access_log=False,  # spendgate logs each call itself; uvicorn's line has the query string
+        # The client address comes from the connection, never from `X-Forwarded-For` (which
+        # uvicorn would otherwise believe from a loopback peer): any caller can write that header.
+        proxy_headers=False,
     )
 
 

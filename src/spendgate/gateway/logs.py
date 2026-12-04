@@ -28,6 +28,10 @@ ALLOWED_FIELDS: frozenset[str] = frozenset(
         "budget_id", "period", "period_start", "spent", "cap", "scope_kind",
         # Secret reloads (SIGHUP): comma-separated config paths, never a value.
         "reloaded", "changed",
+        # Refused admin requests (gateway.admin_refusals): a route template, never a raw path;
+        # a presented key's public prefix or a key id, never a token.
+        "method", "route", "client", "presented_prefix", "key_id", "required_scope",
+        "suppressed",
     }
 )  # fmt: skip
 
