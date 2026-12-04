@@ -4,8 +4,8 @@ httpx expands each chunk it reads in one call, so a few kilobytes of gzip can be
 before a size cap sees them. The body is therefore read raw and expanded here, at most
 `PIECE_BYTES` at a time: the cap counts the bytes as they are expanded, and reading stops before the
 rest is. The request asks for gzip only (`ACCEPT_ENCODING`); any other content coding is a decoding
-error, and so is a gzip stream cut short. Once the gzip stream has ended, nothing more of the body
-is read.
+error, and so is a gzip stream cut short, or one that the body goes on after (a second gzip member,
+or any other byte).
 """
 
 import zlib
@@ -30,22 +30,26 @@ def _gzipped(response: httpx.Response) -> bool:
 def expanded(response: httpx.Response) -> Iterator[bytes]:
     """The body after its content coding, in pieces of at most `PIECE_BYTES`."""
     if not _gzipped(response):
-        for chunk in response.iter_raw():
-            for start in range(0, len(chunk), PIECE_BYTES):
-                yield chunk[start : start + PIECE_BYTES]
+        yield from response.iter_raw(PIECE_BYTES)
         return
     unzip = zlib.decompressobj(zlib.MAX_WBITS | 16)
-    for chunk in response.iter_raw():
-        data = chunk
-        while True:
-            try:
-                piece = unzip.decompress(data, PIECE_BYTES)
-            except zlib.error as exc:
-                raise httpx.DecodingError(str(exc)) from None
-            yield piece
-            if unzip.eof:
-                return  # the rest of the body is not read
-            data = unzip.unconsumed_tail
-            if not data and len(piece) < PIECE_BYTES:  # a full piece may have more behind it
-                break
+    raw = response.iter_raw(PIECE_BYTES)
+    for chunk in raw:
+        yield from _inflated(unzip, chunk)
+        if unzip.eof:  # `any` reads up to the first raw chunk that is not empty, no further
+            if unzip.unused_data or any(raw):
+                raise httpx.DecodingError("the body goes on after the end of its gzip stream")
+            return
     raise httpx.DecodingError("the gzip stream ends early")
+
+
+def _inflated(unzip: "zlib._Decompress", data: bytes) -> Iterator[bytes]:
+    while not unzip.eof:
+        try:
+            piece = unzip.decompress(data, PIECE_BYTES)
+        except zlib.error as exc:
+            raise httpx.DecodingError(str(exc)) from None
+        yield piece
+        data = unzip.unconsumed_tail
+        if not data and len(piece) < PIECE_BYTES:  # a full piece may have more behind it
+            return

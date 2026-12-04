@@ -6,6 +6,7 @@ fetcher or an httpx MockTransport, and the clock is passed in.
 
 import gzip
 import json
+import random
 import tracemalloc
 import zlib
 from collections.abc import Callable
@@ -18,7 +19,7 @@ import httpx
 import pytest
 import yaml
 
-from spendgate.cli import catalog, main, serve
+from spendgate.cli import catalog, inflate, main, serve
 from spendgate.cli.client import EXIT_CONFIG, EXIT_OK, EXIT_UNAVAILABLE, EXIT_USAGE, CliError
 from spendgate.cli.entry import build_parser
 from spendgate.config import check_config
@@ -304,11 +305,43 @@ def test_fetch_counts_the_size_cap_on_the_bytes_as_they_are_expanded(
 def test_fetch_asks_for_gzip_and_expands_it() -> None:
     text = json.dumps({"m": "x" * 300_000}).encode()
     packed = gzip.compress(text)
-    parts = [packed[:10], packed[10:-5], packed[-5:], b"after the end: not read"]
+    parts = [packed[:10], packed[10:-5], packed[-5:], b""]
     headers = {"content-encoding": "gzip"}
     transport, calls = mock(lambda r: httpx.Response(200, headers=headers, content=iter(parts)))
     assert catalog.fetch(RAW, transport) == text
     assert calls[0].headers["accept-encoding"] == "gzip"
+
+
+def one_raw_piece() -> bytes:
+    """A gzip stream exactly `PIECE_BYTES` long: the body's next raw chunk starts after its end."""
+    noise = random.Random(0).randbytes  # noqa: S311 - incompressible, not secret
+    overhead = len(gzip.compress(noise(60_000), mtime=0)) - 60_000  # stored: the data is random
+    packed = gzip.compress(noise(inflate.PIECE_BYTES - overhead), mtime=0)
+    assert len(packed) == inflate.PIECE_BYTES
+    return packed
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        gzip.compress(b"{}") + gzip.compress(b"[]"),  # a second gzip member, same raw chunk
+        gzip.compress(b"{}") + b"trailing bytes",
+        one_raw_piece() + gzip.compress(b"[]"),  # in the raw chunk after the stream's end
+        one_raw_piece() + b"x",
+    ],
+    ids=["member", "bytes", "member-next-chunk", "bytes-next-chunk"],
+)
+def test_fetch_refuses_a_body_that_goes_on_after_its_gzip_stream(body: bytes) -> None:
+    transport, _ = mock(lambda r: streamed(body, "gzip"))
+    with pytest.raises(CliError) as exc:
+        catalog.fetch(RAW, transport)
+    assert exc.value.code == EXIT_UNAVAILABLE
+
+
+def test_fetch_takes_a_gzip_stream_that_ends_on_a_raw_chunk_boundary() -> None:
+    packed = one_raw_piece()
+    transport, _ = mock(lambda r: streamed(packed, "gzip"))
+    assert catalog.fetch(RAW, transport) == gzip.decompress(packed)
 
 
 @pytest.mark.parametrize("coding", ["br", "deflate", "gzip, gzip", "x-unknown"])
