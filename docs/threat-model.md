@@ -158,7 +158,7 @@ Each control maps to at least one test or CI check. Test ids are stable; "Where"
 | C-39 | ElevenLabs voices (`providers/elevenlabs.py`, `elevenlabs.voices`): a voice that is not listed, or any voice with no list, is refused `invalid_request` before the hold; the rendered body names the characters times the voice's multiplier, rounded up, and the estimate holds the larger of that and the input's length; the booking is the same count, raised to `character-cost` when that is higher ([ADR-0054](adr/0054-elevenlabs-voices-and-their-rates.md)) | T-PRV-03 a voice listed at its measured rate is held and charged at least its bill; an unlisted voice, and any voice without a list, gets 400 with no hold and no upstream call | `tests/integration/test_elevenlabs_voices.py`, `tests/contract/providers/elevenlabs/test_voices.py` |
 | C-40 | An admin request refused with 401 or 403 (`gateway/admin_refusals.py`) writes one `admin_refused` line: reason, method, route template, peer address, request id, and a presented key's public prefix or the admitted key's id, never a token or secret; at most 10 a minute per status and reason, then one `admin_refused_suppressed` line with the count | T-LOG-06 a missing, bad or data-plane key and a key without the scope each write one line; a flood of 10,000 401s writes the bound and one count; no line holds a secret | `tests/integration/test_admin_refusal_log.py` |
 
-Count: 40 controls, 182 distinct test ids.
+Count: 40 controls, 183 distinct test ids.
 
 ### Test ids with no test yet
 
