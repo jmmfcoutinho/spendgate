@@ -5,7 +5,7 @@ bounded retry as the price lists. No network: the openers are real, their connec
 import http.client
 import io
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 
 import azure_prices as ap
 import bedrock_prices as bp
@@ -31,6 +31,19 @@ class Redirects(urllib.request.HTTPSHandler):
 OK = "HTTP/1.1 200 OK\r\n"
 
 
+MADE: list[http.client.HTTPResponse] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_made() -> Iterator[None]:
+    """Close every fake response a test built. One left to the garbage collector can be
+    finalized after its in-memory file, and Python 3.14 then reports an error in whichever
+    test happens to run."""
+    yield
+    while MADE:
+        MADE.pop().close()
+
+
 class Bytes:
     def __init__(self, raw: bytes) -> None:
         self.raw = raw
@@ -41,6 +54,7 @@ class Bytes:
 
 def page(head: str, length: int = 2) -> http.client.HTTPResponse:
     made = http.client.HTTPResponse(Bytes(f"{head}Content-Length: {length}\r\n\r\n{{}}".encode()))  # type: ignore[arg-type]
+    MADE.append(made)
     made.begin()
     made.msg = made.reason  # type: ignore[assignment]  # as urllib's own `do_open` leaves it
     return made

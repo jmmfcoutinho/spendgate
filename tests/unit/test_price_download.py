@@ -10,6 +10,7 @@ import io
 import ssl
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from email.message import Message
 from pathlib import Path
 
@@ -135,6 +136,19 @@ def test_every_source_retries_and_then_fails_the_run(
     assert "fake-key" not in str(caught.value) and "fake-page-token" not in str(caught.value)
 
 
+MADE: list[http.client.HTTPResponse] = []
+
+
+@pytest.fixture(autouse=True)
+def _close_made() -> Iterator[None]:
+    """Close every fake response a test built. One left to the garbage collector can be
+    finalized after its in-memory file, and Python 3.14 then reports an error in whichever
+    test happens to run."""
+    yield
+    while MADE:
+        MADE.pop().close()
+
+
 class Bytes:
     """What `HTTPResponse` needs of a socket: the bytes the peer sent before it closed."""
 
@@ -147,6 +161,7 @@ class Bytes:
 
 def response(raw: bytes) -> http.client.HTTPResponse:
     made = http.client.HTTPResponse(Bytes(raw))  # type: ignore[arg-type]
+    MADE.append(made)
     made.begin()
     return made
 
