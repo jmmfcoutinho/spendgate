@@ -25,7 +25,7 @@ from spendgate.pipeline import answers, intake, replies, steps, tracing
 from spendgate.pipeline.alerts import log_alerts
 from spendgate.pipeline.assembly import Parts, PipelineOptions, assemble, request_id, system_ms
 from spendgate.pipeline.auth import authenticate, recheck
-from spendgate.pipeline.closing import Call, Sleeper
+from spendgate.pipeline.closing import Call, Sleeper, drain
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
 from spendgate.pipeline.forward_results import (
     Answered,
@@ -403,16 +403,14 @@ class Pipeline:
         return task
 
     async def aclose(self) -> None:
-        """Settle what is open or in flight, then try once more what the ledger did not take."""
-        await asyncio.gather(*(s.aclose() for s in self._leases.open()), return_exceptions=True)
-        await self.drain()
-        await self._closer.last_round()
+        """Settle what is open or in flight, then try once more what the ledger did not take.
+
+        Each of the two ends after the hold's deadline, also when the ledger is silent (`stop`)."""
+        await self._closer.stop([s.aclose() for s in self._leases.open()], self._tasks)
 
     async def drain(self) -> None:
         """Wait for settlements that outlived their request; open streams are left running."""
-        while self._tasks:
-            await asyncio.gather(*list(self._tasks), return_exceptions=True)
-            await asyncio.sleep(0)  # done tasks leave `_tasks` by callback; gather never yields
+        await drain(self._tasks)
 
     async def heartbeat(
         self, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep, also: Sequence[Step] = ()

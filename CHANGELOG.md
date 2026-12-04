@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.7.0:** no migration and no config change is needed.
+
+- If the ledger can go silent (a paused or stalled Postgres), size the orchestrator's grace period
+  for the stop's new bound: the `preStop` wait plus `server.graceful_shutdown_seconds` plus 60 s
+  (100 s with the defaults and a 10 s `preStop`; it was 75 s and did not cover this case). With a
+  ledger that answers or refuses, the bundled Compose file's 50 s is still enough.
+
+### Fixed
+
+- A stop (`serve` after `SIGTERM`, or `aclose()` and `close()` in library mode) waited without end
+  for a settle in flight, or for the settle of a stream still open, when the ledger was alive but did
+  not answer: the process did not exit until the ledger answered or the orchestrator killed it, and a
+  library caller had no limit at all. That wait now ends after the hold's deadline (10 s), as the
+  last round after it already did, so `serve` stops within `server.graceful_shutdown_seconds` plus
+  60 s whatever the ledger does. A settle cut off there is tried once more in the last round; if the
+  ledger stays silent, its hold stays pending and the sweeper charges it in full after its lease, as
+  after a kill. A settle the ledger did take before the cut is not booked twice (#169, ADR-0047,
+  T-LED-09).
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
