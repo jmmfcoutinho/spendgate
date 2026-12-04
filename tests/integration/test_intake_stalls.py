@@ -9,11 +9,11 @@ from pathlib import Path
 
 from starlette.types import Message
 
+from spendgate.pipeline import intake
 from spendgate.pipeline.model import CHAT
 from tests.integration.harness import async_test, open_stack
 from tests.integration.uploads import (
     JSON_HEAD,
-    MIB,
     Body,
     auth,
     bearer,
@@ -70,10 +70,17 @@ async def test_sr_02_an_unauthenticated_stalled_body_never_holds_a_place(tmp_pat
 async def test_nf_01_stalled_uploads_of_one_key_do_not_lock_out_another_key(
     tmp_path: Path,
 ) -> None:
-    """NF-01: five stalled 3 MiB uploads of one key stay inside its share; another key gets in."""
+    """NF-01: five stalled uploads of one key stay inside its share; another key gets in.
+
+    Each upload is as large as the key's share takes (3 MiB at a charge of 32 a byte, about
+    1.7 MiB at 56): a larger one is still admitted alone, as a key's only request always is.
+    """
     async with open_stack(tmp_path, max_concurrent=16) as s:
         other = await second_key(s)
-        stalled = [Body([b" " * 3 * MIB], stall=True) for _ in range(5)]
+        share = s.pipeline.gate.memory_bytes // intake.KEY_SHARE
+        cap = s.settings.config.server.max_json_body_bytes
+        size = min(cap, share // intake.JSON_AMPLIFICATION)
+        stalled = [Body([b" " * size], stall=True) for _ in range(5)]
         calls = [
             asyncio.ensure_future(s.pipeline.serve(CHAT, auth(s.secret), body)) for body in stalled
         ]

@@ -142,8 +142,8 @@ async def test_t_brk_02_an_event_below_the_event_limit_is_relayed_and_booked_fro
 async def test_t_brk_02_streams_over_the_event_limit_do_not_refuse_another_key(
     tmp_path: Path,
 ) -> None:
-    # An echo over the 1 MiB event limit needs a JSON body over the default 1 MiB cap: an
-    # operator who raised it (ADR-0055).
+    # An echo over the 1 MiB event limit needs a JSON body over 1 MiB: the cap is set to 4 MiB
+    # here so that this holds whatever the default.
     async with opened(tmp_path, max_json_body=4 * 1024 * 1024) as (s, up):
         victim = await second_key(s)
         for _ in range(3):  # three used to open it: a success and a failure each

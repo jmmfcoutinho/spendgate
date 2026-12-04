@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from spendgate.config.schema import DEFAULT_MAX_JSON_BODY_BYTES
 from spendgate.core.errors import ErrorCode
 from spendgate.ledger.key_types import KeySpec
 from spendgate.pipeline import intake
@@ -37,11 +38,13 @@ async def test_sr_01_an_unauthenticated_25_mib_json_body_is_refused_unread(tmp_p
 async def test_sr_01_json_has_its_own_small_cap_checked_before_the_read(tmp_path: Path) -> None:
     """SR-01: the JSON cap is checked on Content-Length before any read, and again while reading."""
     async with open_stack(tmp_path) as s:
+        cap = s.settings.config.server.max_json_body_bytes
+        assert cap < s.settings.config.server.max_body_bytes
         body = Body([b"x"])
-        headers = bearer(s) | {"content-length": str(2 * MIB)}  # over 1 MiB, under 25 MiB
+        headers = bearer(s) | {"content-length": str(cap + 1)}  # over the JSON cap, under 25 MiB
         reply = await s.pipeline.serve(CHAT, headers, body)
         assert reply.status == 413 and body.pulled == 0
-        chunked = Body([b" " * MIB, b" "])  # no Content-Length: the read cap stops it
+        chunked = Body([b" " * cap, b" "])  # no Content-Length: the read cap stops it
         assert (await s.pipeline.serve(CHAT, bearer(s), chunked)).status == 413
 
 
@@ -53,20 +56,21 @@ def _padded(size: int) -> bytes:
 
 # T-DOS-03
 @async_test
-async def test_a_json_body_over_the_1_mib_default_is_refused_before_it_is_read(
+async def test_a_json_body_over_the_default_cap_is_refused_before_it_is_read(
     tmp_path: Path,
 ) -> None:
-    """With no `server.max_json_body_bytes` set, JSON bodies are capped at 1 MiB (ADR-0055)."""
+    """With no `server.max_json_body_bytes` set, JSON bodies are capped at the schema's default."""
+    cap = DEFAULT_MAX_JSON_BODY_BYTES
     async with open_stack(tmp_path) as s:
-        assert s.settings.config.server.max_json_body_bytes == MIB
+        assert s.settings.config.server.max_json_body_bytes == cap
         body = Body([b"x"])
-        reply = await s.pipeline.serve(CHAT, bearer(s) | {"content-length": str(MIB + 1)}, body)
+        reply = await s.pipeline.serve(CHAT, bearer(s) | {"content-length": str(cap + 1)}, body)
         assert reply.status == 413 and body.pulled == 0
         error = json.loads(reply.body)["error"]
-        assert (error["code"], error["details"]) == ("request_too_large", {"max_body_bytes": MIB})
-        at_cap = await s.client.post(CHAT.path, content=_padded(MIB), headers=bearer(s))
+        assert (error["code"], error["details"]) == ("request_too_large", {"max_body_bytes": cap})
+        at_cap = await s.client.post(CHAT.path, content=_padded(cap), headers=bearer(s))
         assert at_cap.status_code == 200
-        over = await s.client.post(CHAT.path, content=_padded(MIB + 1), headers=bearer(s))
+        over = await s.client.post(CHAT.path, content=_padded(cap + 1), headers=bearer(s))
         assert over.status_code == 413
 
 
@@ -76,10 +80,13 @@ async def test_max_json_body_bytes_raises_the_json_cap_and_the_gate_with_it(
     tmp_path: Path,
 ) -> None:
     """An operator can raise the JSON cap; the gate's memory grows to one such body's charge."""
-    async with open_stack(tmp_path, max_json_body=8 * MIB) as s:
-        reply = await s.client.post(CHAT.path, content=_padded(2 * MIB), headers=bearer(s))
+    raised = 2 * DEFAULT_MAX_JSON_BODY_BYTES
+    async with open_stack(tmp_path, max_json_body=raised) as s:
+        above_default = _padded(DEFAULT_MAX_JSON_BODY_BYTES + MIB)
+        reply = await s.client.post(CHAT.path, content=above_default, headers=bearer(s))
         assert reply.status_code == 200
-        assert s.pipeline.gate.memory_bytes == 8 * MIB * intake.JSON_AMPLIFICATION
+        gate = max(intake.DEFAULT_MEMORY_BYTES, raised * intake.JSON_AMPLIFICATION)
+        assert s.pipeline.gate.memory_bytes == gate
         assert s.pipeline.gate.buffered_bytes == 0
 
 
