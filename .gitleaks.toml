@@ -20,12 +20,12 @@ targetRules = ["generic-api-key"]
 paths = ['''(^|/)tests/perimeter/test_leaks\.py$''', '''(^|/)tests/unit/test_observability\.py$''']
 regexes = ['''sg-abcdef123456-''', '''sg-live-abcdef1234567890SECRET''']  # pragma: allowlist secret
 
-# Rule: generic-api-key. Scope: the key cache unit test below.
+# Rule: generic-api-key. Scope: the two unit tests below.
 # Reason: an obviously fake key prefix ("0123456789ab") built into a test key; no real key.
 [[allowlists]]
-description = "fake key prefix in the key cache test"
+description = "fake key prefix in the key cache and admin refusal tests"
 targetRules = ["generic-api-key"]
-paths = ['''(^|/)tests/unit/test_key_cache_create\.py$''']
+paths = ['''(^|/)tests/unit/test_key_cache_create\.py$''', '''(^|/)tests/unit/test_admin_refusals\.py$''']
 regexes = ['''0123456789ab''']  # pragma: allowlist secret
 
 # Rule: generic-api-key. Scope: the Azure price importer's tests and recorded data.
