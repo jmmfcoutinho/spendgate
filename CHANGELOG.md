@@ -6,36 +6,43 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading from 0.7.0:** no migration is needed. Two things can be noticed once a release carries
-a price change written by the importers (see Fixed, #172), and only by those with a catalog override
-file:
+**Upgrading from 0.7.0:** no migration and no config change is needed. Things that can be noticed:
 
-- An override entry with the same `id`, `effective_from` and `regions` as a bundled entry the
-  importers have since narrowed to fewer Regions no longer replaces it, and the catalog fails to load
-  (`catalog documents overlap: ... lists region ... in two entries`): `check-config`, `serve` and
-  library mode refuse it. Run `spendgate check-config` after upgrading; give the override the
-  bundled entry's new `regions`, or its own `effective_from`.
-- When an id moves between one price for every Region and one price per Region, the importers now
-  write Region-scoped copies of the old Region-less price and of the new one. A Region-scoped
-  bundled entry prices its Region instead of a Region-less override, whatever the dates and without
-  a warning ([catalog-how-to.md](docs/catalog-how-to.md), sections 3 and 8), so those Regions take
-  the bundled price from that release on. Give your override the same `regions` to keep your price
-  there.
-
-**Upgrading from 0.7.0:** no migration and no config change is needed.
-
+- Several large JSON bodies at once can now get 429 `rate_limited`. The request memory gate charges
+  a JSON byte 56 times (see Changed), so at the 4 MiB cap one maximum-size body fits per process at
+  a time, where three did; per key, a body over about 1.7 MiB is admitted only when that key has
+  nothing else in flight. Have clients retry on 429, or run more replicas. The cap stays 4 MiB;
+  0.8.0 lowers the default to 1 MiB ([ADR-0055](docs/adr/0055-json-body-cap-and-gate-charge.md)); to
+  keep 4 MiB then, set `server.max_json_body_bytes: 4194304`.
+- A Bedrock role without access to the model, or a Google `PERMISSION_DENIED` that is not about a
+  key, project or billing, no longer opens the circuit breaker: each call fails with 502
+  `upstream_unavailable` and traffic stays on that deployment (see Fixed, #147). Fix the access, or
+  alert on `upstream_unavailable`.
 - If the ledger can go silent (a paused or stalled Postgres), size the orchestrator's grace period
   for the stop's new bound: the `preStop` wait plus `server.graceful_shutdown_seconds` plus 60 s
   (100 s with the defaults and a 10 s `preStop`; it was 75 s and did not cover this case). With a
   ledger that answers or refuses, the bundled Compose file's 50 s is still enough.
+- With a catalog override file, once a release carries a price change written by the importers (see
+  Fixed, #172):
+  - An override entry with the same `id`, `effective_from` and `regions` as a bundled entry the
+    importers have since narrowed to fewer Regions no longer replaces it, and the catalog fails to
+    load (`catalog documents overlap: ... lists region ... in two entries`): `check-config`, `serve`
+    and library mode refuse it. Run `spendgate check-config` after upgrading; give the override the
+    bundled entry's new `regions`, or its own `effective_from`.
+  - When an id moves between one price for every Region and one price per Region, the importers now
+    write Region-scoped copies of the old Region-less price and of the new one. A Region-scoped
+    bundled entry prices its Region instead of a Region-less override, whatever the dates and
+    without a warning ([catalog-how-to.md](docs/catalog-how-to.md), sections 3 and 8), so those
+    Regions take the bundled price from that release on. Give your override the same `regions` to
+    keep your price there.
 
 ### Added
 
 - **A region-less catalog override that a bundled Region-scoped entry outranks is warned about.** A
   bundled entry scoped to a Region prices deployments in that Region instead of your region-less
-  override of the same id, whatever the dates. `check-config`, `serve` and library mode now print one
-  warning line, for Regions your deployments use, naming each such override, the bundled entry and
-  those Regions while that applies today or later, and how to keep your price there (an override
+  override of the same id, whatever the dates. `check-config`, `serve` and library mode now print
+  one warning line, for Regions your deployments use, naming each such override, the bundled entry
+  and those Regions while that applies today or later, and how to keep your price there (an override
   entry with the same `regions`; for an `openai/*` id, the `spendgate catalog draft` command with
   OpenAI's multiplier). Regions your own files already list, deployments without a Region and Vertex
   AI deployments are not named.
@@ -43,20 +50,19 @@ file:
 - **Refused admin requests are logged.** An admin API request refused with 401 (a missing, malformed
   or unknown admin key, a data-plane key, or a key revoked while the request ran) or 403 (the key
   lacks the operation's scope, or the operation's own rule refuses it) now writes one
-  `admin_refused` WARNING line on the `spendgate.call` logger, and so does a refused `/metrics` on
-  a shared port. The line names the reason, the method, the route template (never the raw path),
-  the client's TCP peer address, and for a 401 the public prefix of a key-shaped token, for a 403
-  the key id when it can be read; never a token or secret. At most 10 lines a minute are written per status and
-  reason; the rest are counted, and the next refused admin request after that minute writes the
-  count as one `admin_refused_suppressed` line. Before, such a request left no trace at all.
-  Logging only: nothing is refused, held or charged differently (T-LOG-06).
+  `admin_refused` WARNING line on the `spendgate.call` logger, and so does a refused `/metrics` on a
+  shared port. The line names the reason, the method, the route template (never the raw path), the
+  client's TCP peer address, and for a 401 the public prefix of a key-shaped token, for a 403 the
+  key id when it can be read; never a token or secret. At most 10 lines a minute are written per
+  status and reason; the rest are counted, and the next refused admin request after that minute
+  writes the count as one `admin_refused_suppressed` line. Before, such a request left no trace at
+  all. Logging only: nothing is refused, held or charged differently (T-LOG-06).
+### Changed
+
 - `spendgate serve` reads the client address from the connection, never from proxy headers:
   uvicorn no longer replaces it with `X-Forwarded-For` or the scheme with `X-Forwarded-Proto` when
   the peer is on loopback. The address appears only in the refused-admin-request lines above; calls,
   routing and money are unaffected.
-
-### Changed
-
 - The request memory gate charges each JSON body byte 56 times instead of 32. The deeply nested
   shapes of the peak-memory tests take up to about 50 times their size before they are sent, so a
   burst the gate admitted at 32 could use more memory than it allowed for. The gate's default memory
@@ -88,7 +94,6 @@ file:
   id whose older entries all stay under "new price" rather than "changed". `--check` now ignores
   every `checked_on`. No price changes. Maintainer scripts only: the proxy fetches no prices at
   runtime.
-
 - **SIGTERM during `spendgate admin-keys rotate` no longer leaves an empty secrets file or loses
   the new secret.** The command had no SIGTERM handler, so a SIGTERM killed it at once: before the
   ledger change it left the empty `--secrets-file`, which refused the next run into the same path;
@@ -114,7 +119,6 @@ file:
   create or rotation counts as a change once the ledger call returns, as a revoke does. No caller in
   0.7.0 could present a new key that early, so this was not seen in use. Refusals only: nothing is
   charged or admitted differently (#171, T-ADM-23).
-
 - Repeated Bedrock 401 or 403 answers raised the gateway's memory and it did not come back: each
   credential replacement (at most one per 30 s) resolved the AWS chain in a new botocore session,
   which parsed botocore's service and endpoint files again for the STS client of an assumed role or
@@ -122,12 +126,12 @@ file:
   it now grows by about 4 MB. The sessions of one adapter now share botocore's data loader; each
   replacement still reads the config files again and asks the chain from nothing, so no credentials
   botocore resolved before come back. No effect on money (#175).
-- Azure Speech signed in through Entra ID kept sending a token that Azure rejected with 403, so every
-  transcription failed until the token expired by itself (up to about an hour). The Speech service
-  answers a request without a valid token with 403 or 401, and only a 401 had the token replaced. A
-  403 now has it replaced too, in the background and at most once per 30 seconds, as a 401 does; a
-  403 for an identity without its role therefore asks Entra once every 30 seconds while it lasts.
-  Rejected calls stay free (#159, T-IDN-01).
+- Azure Speech signed in through Entra ID kept sending a token that Azure rejected with 403, so
+  every transcription failed until the token expired by itself (up to about an hour). The Speech
+  service answers a request without a valid token with 403 or 401, and only a 401 had the token
+  replaced. A 403 now has it replaced too, in the background and at most once per 30 seconds, as a
+  401 does; a 403 for an identity without its role therefore asks Entra once every 30 seconds while
+  it lasts. Rejected calls stay free (#159, T-IDN-01).
 - A compressed provider answer was expanded before the 64 MiB response cap and the stream limits
   saw it: httpx expands each chunk it reads in one go, so about 100 KB of gzip took 100 MiB, and a
   60 MiB answer that the cap accepted peaked at about 180 MiB. The answer is now read as it arrives
@@ -140,33 +144,31 @@ file:
   body is read after its compressed stream ends. Any other coding, or more than one, is now
   `decoding_error`, charged as an answer that was sent (M-13); that includes codings httpx used to
   ignore and pass through, such as `none` or `utf-8` (#155, T-PROV-04).
-
 - A stop (`serve` after `SIGTERM`, or `aclose()` and `close()` in library mode) waited without end
-  for a settle in flight, or for the settle of a stream still open, when the ledger was alive but did
-  not answer: the process did not exit until the ledger answered or the orchestrator killed it, and a
-  library caller had no limit at all. That wait now ends after the hold's deadline (10 s), as the
-  last round after it already did, so `serve` stops within `server.graceful_shutdown_seconds` plus
-  60 s whatever the ledger does. A settle cut off there is tried once more in the last round; if the
-  ledger stays silent, its hold stays pending and the sweeper charges it in full after its lease, as
-  after a kill; usage above the hold is then not booked, and the stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it` with the
-  request id and the amount. A settle the ledger did take before the cut is not booked twice.
-  Closing a SQLite ledger now waits for the one try that holds its connection, up to the busy
-  timeout, and no longer for each try queued behind it (#169, ADR-0047, T-LED-09).
-
+  for a settle in flight, or for the settle of a stream still open, when the ledger was alive but
+  did not answer: the process did not exit until the ledger answered or the orchestrator killed it,
+  and a library caller had no limit at all. That wait now ends after the hold's deadline (10 s), as
+  the last round after it already did, so `serve` stops within `server.graceful_shutdown_seconds`
+  plus 60 s whatever the ledger does. A settle cut off there is tried once more in the last round;
+  if the ledger stays silent, its hold stays pending and the sweeper charges it in full after its
+  lease, as after a kill; usage above the hold is then not booked, and the stop logs `a charge above
+  its hold was not booked, the pipeline stopped before the ledger took it` with the request id and
+  the amount. A settle the ledger did take before the cut is not booked twice. Closing a SQLite
+  ledger now waits for the one try that holds its connection, up to the busy timeout, and no longer
+  for each try queued behind it (#169, ADR-0047, T-LED-09).
 - With `ledger.backend.auth` kind `rds_iam`, repeated failed database logins raised the gateway's
   memory and it did not come back: after a failed login (at most once per 30 s) the next token was
-  signed by a new botocore session and RDS client, which parsed botocore's service and endpoint files
-  again (the RDS model, and STS for an assumed role or a web identity). Over 300 such replacements in
-  a test process, resident memory grew by about 120 to 180 MB; it now grows by about 8 MB. The
-  sessions share botocore's data loader; each replacement still reads the config files again and
-  resolves the credentials from nothing. No effect on money.
-- `spendgate catalog import --from-litellm` checked its 32 MiB size cap only after httpx had expanded
-  each compressed chunk of the download whole, so a small gzip body could take far more memory than
-  the cap before it was refused. The download now asks for gzip only and expands it at most 64 KiB at
-  a time, the cap counts the expanded bytes as they come, and reading stops at the cap. Any other
-  content coding, or a gzip stream cut short, is refused as a failed download (exit 5). No effect on
-  money.
-
+  signed by a new botocore session and RDS client, which parsed botocore's service and endpoint
+  files again (the RDS model, and STS for an assumed role or a web identity). Over 300 such
+  replacements in a test process, resident memory grew by about 120 to 180 MB; it now grows by about
+  8 MB. The sessions share botocore's data loader; each replacement still reads the config files
+  again and resolves the credentials from nothing. No effect on money.
+- `spendgate catalog import --from-litellm` checked its 32 MiB size cap only after httpx had
+  expanded each compressed chunk of the download whole, so a small gzip body could take far more
+  memory than the cap before it was refused. The download now asks for gzip only and expands it at
+  most 64 KiB at a time, the cap counts the expanded bytes as they come, and reading stops at the
+  cap. Any other content coding, or a gzip stream cut short, is refused as a failed download (exit
+  5). No effect on money.
 - A wrong ElevenLabs key now opens the deployment's circuit breaker again, and traffic moves to the
   next deployment. The API answers it with the generic code `unauthorized` and the reason only in
   the legacy `status` (`invalid_api_key`), which was not read, so each call failed with `502
@@ -183,12 +185,13 @@ file:
   `PERMISSION_DENIED` whose reason is not about a key, token, identity, project or billing. Azure
   `DeploymentNotFound` counts only where the request path names the deployment (the classic chat,
   embeddings and audio paths); on the classic Responses path and every v1 path the deployment is
-  named in the body and the caller picks the endpoint, so it no longer counts there. Now counted: a Google 402 (prepaid credit used up), Bedrock `InvalidClientTokenId`,
-  `IncompleteSignature`, `OptInRequired`, `MPAgreementBeingCreated` and `FTUFormNotFilled`. A
-  misconfiguration behind a code no longer counted (a Bedrock role without access to the model)
-  fails each call with `502 upstream_unavailable` and does not move traffic to the next deployment.
-  What these answers cost is unchanged, except Bedrock `OptInRequired`, now free like the other
-  account errors (M-28). A 401, 408, 5xx or connection failure counts as before.
+  named in the body and the caller picks the endpoint, so it no longer counts there. Now counted: a
+  Google 402 (prepaid credit used up), Bedrock `InvalidClientTokenId`, `IncompleteSignature`,
+  `OptInRequired`, `MPAgreementBeingCreated` and `FTUFormNotFilled`. A misconfiguration behind a
+  code no longer counted (a Bedrock role without access to the model) fails each call with `502
+  upstream_unavailable` and does not move traffic to the next deployment. What these answers cost is
+  unchanged, except Bedrock `OptInRequired`, now free like the other account errors (M-28). A 401,
+  408, 5xx or connection failure counts as before.
 
 ### Security
 
