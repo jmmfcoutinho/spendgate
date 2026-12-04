@@ -43,6 +43,32 @@ file:
   every `checked_on`. No price changes. Maintainer scripts only: the proxy fetches no prices at
   runtime.
 
+- **SIGTERM during `spendgate admin-keys rotate` no longer leaves an empty secrets file or loses
+  the new secret.** The command had no SIGTERM handler, so a SIGTERM killed it at once: before the
+  ledger change it left the empty `--secrets-file`, which refused the next run into the same path;
+  after it, the old key was replaced (with the default `--grace-seconds 0`, revoked) and the new
+  key's secret was neither written nor printed, with no message. SIGTERM now acts as Ctrl-C, which
+  now also waits for the secret: before the new key is being made it ends the command, removes the
+  empty file and changes nothing; once the key is being made it is only noted until the secret is
+  written or printed, then the command exits 5 naming the new key and where its secret went, as
+  `migrate --bootstrap` does (#170, T-ADM-08). If it happened to you: `spendgate admin-keys list
+  --local`, then rotate the new key into a new path and delete the empty file.
+- **A signal no longer loses the secret of a key made by `spendgate keys create` or `keys rotate`.**
+  SIGTERM killed the command at once, and Ctrl-C ended it with exit 0 and no output, also when the
+  admin API had already made the key: its secret, shown only in that answer, was never printed.
+  Both now act alike: before the request they end the command with exit 5 and change nothing; once
+  it is sent they wait until the answer, secret included, is printed, then exit 5 naming the new
+  key. If it happened to you: `spendgate keys list`, revoke or rotate the key whose secret you did
+  not get (#170, T-LOG-04).
+- **A key created or rotated is never refused for a second by a lookup that overlapped it.** A
+  gateway remembers for up to 1 s that a key prefix is unknown. A lookup of the new key's prefix
+  that read the ledger before a create through the same process committed could store that "not
+  found" after the create, and a rotation cleared the remembered prefixes before its write rather
+  than after it. The new key would then be refused with 401 by that process for up to 1 s. Now a
+  create or rotation counts as a change once the ledger call returns, as a revoke does. No caller in
+  0.7.0 could present a new key that early, so this was not seen in use. Refusals only: nothing is
+  charged or admitted differently (#171, T-ADM-23).
+
 ### Security
 
 - Container image: OpenSSL (`libssl3t64`, `openssl`, `openssl-provider-legacy`) is upgraded to

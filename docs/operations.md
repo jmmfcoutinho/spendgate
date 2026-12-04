@@ -16,7 +16,8 @@ three flags belong to the admin commands; `serve`, `migrate` and `check-config` 
 `--config` (plus `serve --migrate`, `serve --no-bootstrap`, `migrate --bootstrap` and `migrate --bootstrap --secrets-file PATH`), and `catalog import` (drafting an override file from LiteLLM's price file,
 [catalog how-to section 6](catalog-how-to.md#6-starting-from-litellms-price-file-and-cross-checking-against-it)) takes neither; `catalog draft` (a `verified: false` stand-in priced like another model, [section 9](catalog-how-to.md#9-when-a-model-has-no-price)) takes only an optional `--config`, to read its override files. `spendgate --version` prints the installed version.
 Exit codes: 0 ok, 1 refused by the server, 2 bad command line, 3 bad configuration, 4 no or wrong
-admin key, 5 cannot reach the API or the ledger.
+admin key, 5 cannot reach the API or the ledger, or interrupted (Ctrl-C or SIGTERM) where that
+must not pass for success.
 
 ## Backups
 
@@ -128,7 +129,9 @@ rollback-safe ships at most one migration, and marks it compatible.
   `docker compose run --rm spendgate …` (with `--rm` the container and its log are deleted when it
   exits). Never put them in a service's command or entrypoint, where the output stays in the
   container log. If your Docker log driver ships output elsewhere (journald, a cloud log service),
-  that copy holds the secret too: delete it there, or rotate the key.
+  that copy holds the secret too: delete it there, or rotate the key. Ctrl-C and SIGTERM to
+  `keys create` or `keys rotate` act alike and exit 5: before the request they change nothing; once
+  it is sent they wait until the answer, secret included, is printed, then name the new key.
 - **Bootstrap keys without a terminal** (a Kubernetes Job, CI, a Compose service): `migrate
   --bootstrap` prints a secret only when stderr is a terminal. Unattended, pass
   `--secrets-file PATH`: it writes each new key as one line of JSON to a new file created 0600,
@@ -201,15 +204,20 @@ spendgate admin-keys expire KEY --local --at 7d      # or an RFC 3339 time
 ```
 
 `KEY` is the key's id or its prefix, the middle part of `sga-PREFIX-...`: never paste the whole
-secret. Once `revoke` has answered, nothing more is written with the key, also by a request opened or
-queued before. Its requests are refused by every gateway process within 5 seconds (the key cache
-TTL); until then one that has the key cached still answers its reads. `revoke` tries again by itself while the
-ledger cannot take the revoke; if it cannot open the ledger or find the key it stops at once. Whenever it
-exits 5, or you interrupt it, the key is not known to be revoked: run it again until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first. `rotate` keeps the name, scopes and expiry; unlike `keys rotate` it
-leaves no grace period unless you ask for one. The new secret is printed only to a terminal (stderr),
-else written to `--secrets-file`, a new 0600 file; with neither it refuses before changing anything.
-An expiry is judged by each gateway's clock, so use `revoke` to stop a key now. On a key that expired
-or was replaced, the expiry can only be moved earlier.
+secret. Once `revoke` has answered, nothing more is written with the key, also by a request opened
+or queued before. Its requests are refused by every gateway process within 5 seconds (the key cache
+TTL); until then one that has the key cached still answers its reads. `revoke` tries again by itself
+while the ledger cannot take the revoke; if it cannot open the ledger or find the key it stops at
+once. Whenever it exits 5, or you interrupt it, the key is not known to be revoked: run it again
+until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first.
+`rotate` keeps the name, scopes and expiry; unlike `keys rotate` it leaves no grace period unless
+you ask for one. The new secret is printed only to a terminal (stderr), else written to
+`--secrets-file`, a new 0600 file; with neither it refuses before changing anything. Ctrl-C and
+SIGTERM to `rotate` act alike and exit 5. Before the new key is being made they end it, remove the
+empty file and change nothing; from then on they wait until the secret is written or printed and the
+result shown, and the command then names the new key and where its secret went. An expiry is judged
+by each gateway's clock, so use `revoke` to stop a key now. On a key that expired or was replaced,
+the expiry can only be moved earlier.
 
 When one has leaked:
 

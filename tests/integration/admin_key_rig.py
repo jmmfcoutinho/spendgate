@@ -251,6 +251,9 @@ async def open_lab(
         await _close(second)
 
 
+type Body = Callable[[Lab], Coroutine[Any, Any, None]]
+
+
 def lab_test(body: Callable[[Lab], Coroutine[Any, Any, None]]) -> Callable[..., None]:
     """An async test body, run in a fresh lab on each ledger adapter."""
 
