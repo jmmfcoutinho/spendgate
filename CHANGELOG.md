@@ -114,6 +114,20 @@ file:
   Closing a SQLite ledger now waits for the one try that holds its connection, up to the busy
   timeout, and no longer for each try queued behind it (#169, ADR-0047, T-LED-09).
 
+- With `ledger.backend.auth` kind `rds_iam`, repeated failed database logins raised the gateway's
+  memory and it did not come back: after a failed login (at most once per 30 s) the next token was
+  signed by a new botocore session and RDS client, which parsed botocore's service and endpoint files
+  again (the RDS model, and STS for an assumed role or a web identity). Over 300 such replacements in
+  a test process, resident memory grew by about 120 to 180 MB; it now grows by about 8 MB. The
+  sessions share botocore's data loader; each replacement still reads the config files again and
+  resolves the credentials from nothing. No effect on money.
+- `spendgate catalog import --from-litellm` checked its 32 MiB size cap only after httpx had expanded
+  each compressed chunk of the download whole, so a small gzip body could take far more memory than
+  the cap before it was refused. The download now asks for gzip only and expands it at most 64 KiB at
+  a time, the cap counts the expanded bytes as they come, and reading stops at the cap. Any other
+  content coding, or a gzip stream cut short, is refused as a failed download (exit 5). No effect on
+  money.
+
 ### Security
 
 - Container image: OpenSSL (`libssl3t64`, `openssl`, `openssl-provider-legacy`) is upgraded to

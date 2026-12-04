@@ -151,8 +151,9 @@ spendgate catalog import --from-litellm <commit-sha> --out extra.yaml --provider
 
 - **Pinned, never live.** `--from-litellm` takes a full commit SHA, never a branch, and fetches
   only `https://raw.githubusercontent.com/BerriAI/litellm/<sha>/model_prices_and_context_window.json`
-  (no redirects, at most 32 MiB). Nothing is fetched at serve time; the command is the only code
-  in spendgate that downloads anything, and it runs only when you run it.
+  (no redirects, at most 32 MiB, counted as gzip is expanded). Nothing is fetched at serve time;
+  the command is the only code in spendgate that downloads anything, and it runs only when you run
+  it.
 - **Every entry is `verified: false`**, with `effective_from` and `checked_on` set to today and
   `source_url` set to the pinned file. The file header records the SHA-256 of the bytes read.
 - **Anthropic cache writes.** A model whose drafted cache-write price (LiteLLM's 1-hour price, else
