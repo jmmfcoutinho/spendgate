@@ -119,6 +119,7 @@ class StreamEnv:
     leases: Leases
     close: Callable[[Book, int | None], Awaitable[Closed]]  # the one ledger transition
     spawn: Callable[[Awaitable[Closed]], "asyncio.Future[Closed]"]
+    keep: Callable[[Book], None]  # the transition of a stream cut short: for the last round
     ping_seconds: float = PING_SECONDS
     max_ms: int | None = None  # longest a stream may run from its hold (SR-13)
 
@@ -338,9 +339,15 @@ class StreamBody:
 
     async def _close(self, outcome: Outcome | None, code: CallErrorCode | None) -> Closed:
         pending = [t for t in (self._pending, self._waiter) if t is not None]
-        await asyncio.gather(*pending, return_exceptions=True)
-        with contextlib.suppress(Exception):
-            await self._live.response.aclose()  # drops the upstream connection: the call is aborted
+        try:
+            await asyncio.gather(*pending, return_exceptions=True)
+            with contextlib.suppress(Exception):
+                await self._live.response.aclose()  # drops the upstream connection: aborted
+        except asyncio.CancelledError:  # a pipeline that closes cut it (`Closer.stop`): kept
+            with contextlib.suppress(Exception):
+                self._record(outcome, code)
+            self._env.keep(self._book)
+            raise
         try:
             self._record(outcome, code)
         finally:  # NF-04: the one transition always runs; a flight left open means the full hold

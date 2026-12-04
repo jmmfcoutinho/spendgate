@@ -302,6 +302,7 @@ class Pipeline:
             self._leases,
             lambda b, ttft: self._close(call, b, None, ttft),
             self._spawn,
+            lambda b: self._closer.keep(call.id, b),
             self._ping_seconds,
             int(self._max_request_s * _MS),
         )

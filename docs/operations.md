@@ -703,9 +703,12 @@ to 10 s (the hold's deadline). A settle the ledger has not answered by then is c
 the closes the ledger did not take. Last, each of those is tried once more. That round also ends
 after 10 s. Both bounds hold whatever the ledger does: on Postgres a silent try is then cancelled,
 up to about 10 s later; on SQLite a try cannot be cancelled and goes on in its thread. A cut-off
-settle costs nothing extra and is never booked twice: every close is state-guarded, so a try that
-did reach the ledger makes the last round's try a no-op, and a hold that no try reached stays
-pending and is swept after its lease, in full, as after a kill.
+settle is never booked twice: every close is state-guarded, so a try that did reach the ledger makes
+the last round's try a no-op. If the last round cannot make it either (the ledger stayed silent),
+its hold stays pending and is swept after its lease at the full hold, as after a kill: more than
+the call's usage when that was below the hold. Usage above the hold is then not booked, and the
+stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it` on `spendgate.pipeline`, with `request_id` and the amount
+not booked (`above_nano`, in nano-units of the ledger currency).
 
 What comes after is the same for both signals. uvicorn (0.54) raises the signal again once that
 shutdown is over; `serve` ignores that second `SIGTERM`, so after a `SIGTERM`, as after a `SIGINT`,
@@ -729,8 +732,8 @@ restart) charges it **in full**. Size the stop so the deadline, not the kill, en
   defaults). The 60 s: 10 s for the settles still running and 10 s for the last round, on Postgres
   up to about 10 s more for each to cancel a try the database does not answer, as long to stop the
   heartbeat and the sweeper there, and the closing of the ledger (on Postgres up to 5 s; on SQLite
-  up to its busy timeout, 30 s, for a try still running). When the ledger answers or refuses, it is
-  a few seconds. Set `terminationGracePeriodSeconds` (Compose: `stop_grace_period`, default
+  up to its busy timeout, 30 s, for the one try still running: the tries queued behind it give up
+  without starting). When the ledger answers or refuses, it is a few seconds. Set `terminationGracePeriodSeconds` (Compose: `stop_grace_period`, default
   10 s) to at least the `preStop` wait plus that: 100 s with the defaults and a 10 s `preStop`, which
   counts against the grace period in Kubernetes. The Kubernetes default of 30 s is too short, so raise
   it or lower the deadline. The bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s`

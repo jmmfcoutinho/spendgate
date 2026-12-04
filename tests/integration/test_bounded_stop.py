@@ -8,11 +8,18 @@ On either ledger, its money is booked once: never lost, never twice.
 
 import asyncio
 import json
+import logging
+import os
+import sqlite3
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+import httpx
+import psycopg
 import pytest
 
+from spendgate.core.budgets import ScopeKind
 from spendgate.core.outcomes import ReservationState
 from spendgate.ledger.port import (
     AttemptRecord,
@@ -22,10 +29,16 @@ from spendgate.ledger.port import (
     Refused,
     Settlement,
 )
+from spendgate.ledger.sqlite import SqliteLedger
+from spendgate.pipeline.closing import _STOPPED as STOPPED
 from spendgate.pipeline.model import CHAT
-from tests.integration.harness import Stack, async_test
+from tests.contract.rig import POSTGRES_URL_ENV, workdir_location
+from tests.fakes import Script
+from tests.integration.harness import NOW_MS, Stack, async_test
+from tests.integration.stream_rig import GatedStream, GatedUpstream
 from tests.integration.test_close_retry import Partial
 from tests.integration.test_gateway_streaming import BODY as STREAM_BODY
+from tests.integration.test_unsettled_closes import USAGE_OVER
 from tests.integration.test_unsettled_turns import KWARGS, LoopClock
 from tests.integration.two_ledgers import BOTH, open_on
 from tests.integration.uploads import Body, bearer
@@ -105,14 +118,18 @@ def hold_of(s: Stack, rid: str) -> int:
 @pytest.mark.parametrize("kind", BOTH)
 @async_test
 async def test_t_led_09_a_settle_in_flight_does_not_keep_a_pipeline_that_closes_waiting(
-    tmp_path: Path, kind: str
+    tmp_path: Path, kind: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The ledger stays silent: the cut settle is kept, its hold stays pending and is swept in full,
-    once."""
+    once. Its charge is below the hold: the sweeper's charge covers it, and no error is logged."""
     ledger = Stalled()
     async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=KWARGS | DEADLINE) as s:
         rid = await cancelled_call(s, ledger)
-        assert await closed_in_time(s, ledger), "aclose waited for a settle the ledger never ends"
+        with caplog.at_level(logging.ERROR, logger="spendgate.pipeline"):
+            assert await closed_in_time(s, ledger), (
+                "aclose waited for a settle the ledger never ends"
+            )
+        assert STOPPED not in caplog.text
         assert ledger.tries == 2  # the cut settle, then its try in the last round
         assert s.pipeline.unsettled() == {rid}  # kept, not forgotten
         assert await booked(s, rid) == (ReservationState.PENDING, 0)
@@ -193,19 +210,23 @@ async def test_t_led_09_a_pipeline_that_closes_ends_within_twice_the_hold_deadli
     async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=kwargs) as s:
         call = asyncio.ensure_future(s.chat())
         await asyncio.wait_for(ledger.waiting.wait(), 5)
+        closing: asyncio.Future[None] | None = None
         with LoopClock() as clock:
-            call.cancel()
-            await asyncio.gather(call, return_exceptions=True)
-            closing = asyncio.ensure_future(s.pipeline.aclose())
-            early, _ = await asyncio.wait({closing}, timeout=1)
-            assert not early and ledger.tries == 1, "the drain ended before its deadline"
-            clock.ahead += deadline + 2
-            await asyncio.wait_for(wait_for_tries(ledger, 2), 5)
-            middle, _ = await asyncio.wait({closing}, timeout=0.2)
-            clock.ahead += deadline + 2
-            late, _ = await asyncio.wait({closing}, timeout=5)  # only turns a hang into a failure
-            ledger.over.set()
-            await closing
+            try:
+                call.cancel()
+                await asyncio.gather(call, return_exceptions=True)
+                closing = asyncio.ensure_future(s.pipeline.aclose())
+                early, _ = await asyncio.wait({closing}, timeout=1)
+                assert not early and ledger.tries == 1, "the drain ended before its deadline"
+                clock.ahead += deadline + 2
+                await asyncio.wait_for(wait_for_tries(ledger, 2), 5)
+                middle, _ = await asyncio.wait({closing}, timeout=0.2)
+                clock.ahead += deadline + 2
+                late, _ = await asyncio.wait({closing}, timeout=5)  # a hang fails, never blocks
+            finally:  # a regression fails here instead of hanging
+                ledger.over.set()
+                if closing is not None:
+                    await closing
         assert not middle, "the last round ended before its deadline"
         assert late, "the close outlived twice the hold deadline"
         assert len(s.pipeline.unsettled()) == 1  # nothing is forgotten: its hold is swept
@@ -214,3 +235,142 @@ async def test_t_led_09_a_pipeline_that_closes_ends_within_twice_the_hold_deadli
 async def wait_for_tries(ledger: Stalled, count: int) -> None:
     while ledger.tries < count:
         await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("kind", BOTH)
+@async_test
+async def test_t_led_09_m03_usage_above_the_hold_a_stop_cannot_book_is_logged(
+    tmp_path: Path, kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The sweeper will charge the hold, not the usage above it: the stop names what is lost."""
+    ledger = Stalled()
+    async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=KWARGS | DEADLINE) as s:
+        s.fake.enqueue(Script(usage=USAGE_OVER))
+        rid = await cancelled_call(s, ledger)
+        with caplog.at_level(logging.ERROR, logger="spendgate.pipeline"):
+            assert await closed_in_time(s, ledger)
+        (line,) = [r.getMessage() for r in caplog.records if STOPPED in r.getMessage()]
+        assert f"request_id={rid} " in line
+        assert int(line.rsplit("above_nano=", 1)[1]) > 0
+        assert await booked(s, rid) == (ReservationState.PENDING, 0)
+
+
+class DeadPeerStream(GatedStream):
+    """An upstream connection whose close never returns (a peer gone without a word)."""
+
+    async def aclose(self) -> None:
+        await asyncio.Event().wait()
+
+
+class DeadPeerUpstream(GatedUpstream):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        await request.aread()
+        headers = {"content-type": "text/event-stream"}
+        return httpx.Response(200, headers=headers, stream=DeadPeerStream(), request=request)
+
+
+@pytest.mark.parametrize("kind", BOTH)
+@async_test
+async def test_t_led_09_a_stream_cut_before_its_settle_keeps_its_decision(
+    tmp_path: Path, kind: str
+) -> None:
+    """The drain's deadline falls while the stream drops its upstream connection, before its settle
+    was tried: the decision is kept, and the last round settles it once."""
+    ledger = Stalled(stalls=0)
+    sender = httpx.AsyncClient(transport=DeadPeerUpstream())
+    knobs = KWARGS | DEADLINE | {"sender": sender}
+    async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=knobs) as s:
+        raw = json.dumps(STREAM_BODY).encode()
+        reply = await s.pipeline.serve(CHAT, bearer(s), Body([raw]))
+        assert reply.stream is not None
+        rid = s.observer.held[-1].request_id
+        assert await closed_in_time(s, ledger), "aclose waited for an upstream close"
+        assert ledger.tries == 1 and s.pipeline.unsettled() == frozenset()
+        hold = hold_of(s, rid)
+        assert await booked(s, rid) == (ReservationState.SETTLED, hold)  # no usage seen: M-13
+        assert await s.totals() == (hold, 0)
+
+
+class Gate(Partial):
+    """The first settle waits for `go`, then runs on the real ledger."""
+
+    def __init__(self) -> None:
+        self.waiting, self.go, self.first = asyncio.Event(), asyncio.Event(), True
+
+    async def settle(
+        self, request_id: str, charge_nano: int, attempts: tuple[AttemptRecord, ...], now: int
+    ) -> Settlement:
+        if self.first:
+            self.first = False
+            self.waiting.set()
+            await self.go.wait()
+        return await self.inner.settle(request_id, charge_nano, attempts, now)
+
+
+@pytest.mark.postgres
+@async_test
+async def test_t_led_09_a_settle_waiting_for_a_postgres_row_lock_is_cut_and_swept_once(
+    tmp_path: Path,
+) -> None:
+    """Another session locks the reservation row: the settle waits inside the database (its lock
+    timeout is 2 s a try). The stop cancels it there, and the last round's try too: no query is
+    left waiting, the hold stays pending, and the sweeper charges it once."""
+    if not os.environ.get(POSTGRES_URL_ENV):
+        pytest.skip(f"{POSTGRES_URL_ENV} is not set")
+    ledger = Gate()
+    knobs = KWARGS | {"hold_seconds": 0.5}
+    async with open_on("postgres", tmp_path, ledger.wrap, pipeline_kwargs=knobs) as s:
+        call = asyncio.ensure_future(s.chat())
+        await asyncio.wait_for(ledger.waiting.wait(), 5)
+        rid = s.observer.held[-1].request_id
+        dsn = workdir_location("postgres", tmp_path)
+        async with await psycopg.AsyncConnection.connect(dsn) as locker:
+            await locker.execute("SELECT id FROM reservations WHERE id = %s FOR UPDATE", (rid,))
+            ledger.go.set()
+            await asyncio.sleep(0.2)  # the settle now waits for the row
+            call.cancel()
+            await asyncio.gather(call, return_exceptions=True)
+            started = time.monotonic()
+            await asyncio.wait_for(s.pipeline.aclose(), 30)
+            took = time.monotonic() - started
+            cursor = await locker.execute("SELECT count(*) FROM pg_locks WHERE NOT granted")
+            waiting = await cursor.fetchone()
+            await locker.rollback()
+        assert took < 1.9, f"aclose took {took:.1f} s: a try waited out its lock timeout"
+        assert waiting == (0,)  # both tries were cancelled in the database
+        assert s.pipeline.unsettled() == {rid}
+        assert await booked(s, rid) == (ReservationState.PENDING, 0)
+        s.clock.advance(ms=s.settings.lease_ms + 1)
+        await s.ledger.sweep_expired(s.clock.now())
+        await s.ledger.sweep_expired(s.clock.now())
+        hold = hold_of(s, rid)
+        assert await booked(s, rid) == (ReservationState.EXPIRED, hold)
+        assert await s.totals() == (hold, 0)
+
+
+@async_test
+async def test_t_led_09_closing_a_sqlite_ledger_waits_for_one_try_not_for_those_behind_it(
+    tmp_path: Path,
+) -> None:
+    """Another process holds the write lock: each try waits out the busy timeout (1 s here). The
+    close waits for the one that holds the connection; the four queued behind it give up."""
+    path = tmp_path / "ledger.db"
+    ledger = SqliteLedger.open(path, busy_timeout_ms=1_000)
+    org = await ledger.create_scope(ScopeKind.ORG, "acme", None, now=NOW_MS)
+    other = sqlite3.connect(path, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        tries = [
+            asyncio.ensure_future(ledger.create_scope(ScopeKind.USER, f"u{n}", org.id, now=NOW_MS))
+            for n in range(5)
+        ]
+        await asyncio.sleep(0.2)  # one try holds the connection, the others wait for it
+        started = time.monotonic()
+        await asyncio.to_thread(ledger.close)
+        took = time.monotonic() - started
+        results = await asyncio.gather(*tries, return_exceptions=True)
+    finally:
+        other.execute("ROLLBACK")
+        other.close()
+    assert took < 1.9, f"close took {took:.1f} s: it waited for the queued tries too"
+    assert all(isinstance(r, LedgerUnavailable) for r in results)

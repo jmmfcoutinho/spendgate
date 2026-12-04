@@ -42,6 +42,7 @@ _LOST = "a charge above its hold was lost, the ledger has no such hold"
 _UNBOOKED = (
     "a charge above its hold was not booked, the hold was swept and has no call left to update"
 )
+_STOPPED = "a charge above its hold was not booked, the pipeline stopped before the ledger took it"
 READ_SECONDS = 10.0
 type Sleeper = Callable[[float], Awaitable[None]]
 type Task = asyncio.Future[object]
@@ -146,6 +147,10 @@ class Closer:
         """`release_unsent` for a give-back cut short before it could try: the retries make it."""
         self._keep(request_id, decide(book, Outcome.CANCELLED, self._now()), refused=True)
 
+    def keep(self, request_id: str, book: Book) -> None:
+        """`close` for a stream cut short before it could try (`stop`): the retries make it."""
+        self._keep(request_id, decide(book, None, self._now()), refused=False)
+
     async def _booked(
         self,
         request_id: str,
@@ -244,6 +249,9 @@ class Closer:
                 task.cancel()
             await asyncio.gather(*cut, return_exceptions=True)  # psycopg: up to about 10 s
         await self.last_round()
+        for rid, (decision, _) in self._unsettled.items():  # the sweeper charges only the hold
+            if decision.over:
+                _log.error("%s request_id=%s above_nano=%d", _STOPPED, rid, decision.above_nano)
 
     async def last_round(self) -> None:
         """`retry_unsettled` for a pipeline that closes: bounded, also when the ledger is silent."""

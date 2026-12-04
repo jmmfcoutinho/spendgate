@@ -82,7 +82,9 @@ count that replaces a call's `tpm` estimate once it is answered had only the tex
   ledger does: `serve` stops within `server.graceful_shutdown_seconds` plus 60 s
   ([operations](../operations.md#draining-on-restart)). A settle the drain cuts that the last round
   cannot make either is charged the full hold by the sweeper, where the ledger would have booked its
-  usage: only when the ledger stays silent for the whole stop.
+  usage: only when the ledger stays silent for the whole stop. Usage above the hold is then not
+  booked; the stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it`, with the request id and the amount. Closing a SQLite ledger waits
+  for the one try that holds its connection; the tries queued behind it give up without starting.
 - Until every instance runs this release, a mixed fleet on a linguistic collation can still deadlock:
   the older ones lock in the other order. The transaction is retried, as before.
 - No schema, endpoint, config or error-code change, and no new dependency. One more error line on
