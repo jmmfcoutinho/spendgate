@@ -245,6 +245,13 @@ ANSWERS: list[tuple[str, UpstreamResponse, Least]] = [
     ("elevenlabs", error(404, key="detail", status="voice_not_found"), HOLD),
     ("elevenlabs", error(422, key="detail", code="x"), HOLD),
     ("elevenlabs", error(401, key="detail", status="invalid_api_key"), NOTHING),
+    # A wrong key as the live API words it: the generic code, the reason in the legacy status. A
+    # breaker fault since #147, so free on any status, as the counted codes are (ADR-0048).
+    *[
+        ("elevenlabs", error(403, key="detail", code="unauthorized", status=s), NOTHING)
+        for s in ("invalid_api_key", "missing_permissions")
+    ],
+    ("elevenlabs", error(403, key="detail", code="unauthorized", status="x"), HOLD),
     ("elevenlabs", error(401, key="detail", status="quota_exceeded"), NOTHING),
     *[
         ("elevenlabs", error(401, key="detail", code=c), HOLD)

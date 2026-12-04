@@ -817,7 +817,7 @@ What counts as a failure is what would fail for every caller ([ADR-0033](adr/003
 a connection failure, a timeout, a 5xx or 408, any 401 (from ElevenLabs only one whose code is about
 the key, [ADR-0048](adr/0048-provider-answers-read-on-the-safe-side.md)), and an answer whose provider code says
 our key, account or configured model is wrong: OpenAI `invalid_api_key` or `model_not_found`,
-Azure `DeploymentNotFound`, Anthropic `authentication_error` or `not_found_error`, Google
+Azure `DeploymentNotFound` (on a path that names the deployment), Anthropic `authentication_error` or `not_found_error`, Google
 `API_KEY_INVALID`, `SERVICE_DISABLED` or a 402, Bedrock `ResourceNotFoundException` or a credential
 or signature error, ElevenLabs `invalid_api_key` (the ADR has each adapter's full list and where each
 code is documented). Any other 4xx, a 403 or 404

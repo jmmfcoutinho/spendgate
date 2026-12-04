@@ -3,6 +3,7 @@
 import json
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -13,10 +14,10 @@ from spendgate.core.errors import ErrorCode
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Least, Outcome
 from spendgate.providers import openai_shapes as shapes
-from spendgate.providers.azure_openai import AzureOpenAIProvider
+from spendgate.providers.azure_openai import AzureOpenAIProvider, endpoint_url
 from spendgate.providers.port import CleanRequest, Deployment, SseEvent, UpstreamResponse
 from spendgate.providers.sse import serialise
-from tests.contract.providers.azure_openai.conftest import answer, fixture
+from tests.contract.providers.azure_openai.conftest import VERSION, answer, deployment, fixture
 
 REQ = CleanRequest(shapes.CHAT, "m", {})
 PRICES = Path(__file__).parents[4] / "src/spendgate/catalog/prices.yaml"
@@ -178,12 +179,51 @@ DEPLOYMENT_FAULTS = [
 ]
 
 
+def azure_error(status: int, code: str | None, path: str = "") -> UpstreamResponse:
+    body = json.dumps({"error": {"code": code, "message": "provider text"}}).encode()
+    return UpstreamResponse(status, {}, body, path=path)
+
+
+CHAT_PATH = "/openai/deployments/prod-alpha/chat/completions"
+
+
 @pytest.mark.parametrize(("status", "code", "fault"), DEPLOYMENT_FAULTS)
 def test_only_a_missing_azure_deployment_is_a_deployment_fault(
     provider: AzureOpenAIProvider, status: int, code: str | None, fault: bool
 ) -> None:
-    body = json.dumps({"error": {"code": code, "message": "provider text"}}).encode()
-    assert provider.error(UpstreamResponse(status, {}, body)).deployment_fault is fault
+    error = provider.error(azure_error(status, code, CHAT_PATH))
+    assert error.deployment_fault is fault
+
+
+# (api_version, endpoint, counted): `DeploymentNotFound` counts only where the deployment name is
+# in the path. On the classic Responses path and on every v1 path the name is in the body, and the
+# caller picks the endpoint, so no source says the answer is not about that endpoint.
+ROUTES = [
+    (VERSION, shapes.CHAT, True),
+    (VERSION, shapes.EMBEDDINGS, True),
+    (VERSION, shapes.SPEECH, True),
+    (VERSION, shapes.RESPONSES, False),
+    (None, shapes.CHAT, False),
+    (None, shapes.RESPONSES, False),
+]
+
+
+@pytest.mark.parametrize(("version", "endpoint", "counted"), ROUTES)
+def test_a_missing_deployment_counts_only_on_a_path_that_names_it(
+    provider: AzureOpenAIProvider, version: str | None, endpoint: str, counted: bool
+) -> None:
+    target = deployment(api_version=version)
+    path = urlsplit(endpoint_url(target, endpoint)).path
+    answer = azure_error(404, "DeploymentNotFound", path)
+    assert provider.error(answer).deployment_fault is counted
+    request = CleanRequest(endpoint, "m", {})
+    assert provider.least(request, target, answer) is Least.NOTHING  # the charge stays as it was
+
+
+def test_a_missing_deployment_whose_path_is_unknown_is_not_counted(
+    provider: AzureOpenAIProvider,
+) -> None:
+    assert not provider.error(azure_error(404, "DeploymentNotFound")).deployment_fault
 
 
 def test_retry_after_ms_keeps_the_rest_of_the_mapping(provider: AzureOpenAIProvider) -> None:

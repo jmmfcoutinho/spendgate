@@ -93,9 +93,12 @@ documentation allows. The pages were read on 2026-12-01.
 
   Amended 2026-12-04 (#147): the live API answers a key that does not exist with
   `{"type": "authentication_error", "code": "unauthorized", "status": "invalid_api_key"}`, so read
-  this way a wrong key never opened the breaker. For the breaker only, behind the generic code
-  `unauthorized` the legacy `status` is read too: one of the four counted codes there counts. The
-  charge and the client's error are unchanged (a 401 with `unauthorized` was already free).
+  this way a wrong key never opened the breaker. Behind the generic code `unauthorized` the legacy
+  `status` is now read too: one of the four counted codes there counts towards the breaker. Being a
+  breaker fault, such an answer is also free on any status (M-28, ADR-0044: the answer says our key
+  is wrong). On a 401 that changes nothing, as a 401 with `unauthorized` was already free; on any
+  other status (a 403 with `unauthorized` and `invalid_api_key` or `missing_permissions`) it was
+  charged the hold and now costs nothing. The client's error is unchanged.
 
 - **An ElevenLabs 401 about the caller's text or voice ID format is charged the hold**, as the same code is on a 400,
   403, 404 or 422 (ADR-0044: ElevenLabs does not say what a rejection costs). Only five codes:

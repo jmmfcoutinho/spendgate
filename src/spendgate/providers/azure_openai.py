@@ -58,10 +58,13 @@ _CLASSIC_TAIL: Mapping[str, str] = {
     shapes.SPEECH: "audio/speech",
 }
 # Azure's `error.code` for a deployment that does not exist: our configuration, whatever was sent,
-# so the breaker counts it (ADR-0033, with the sources). OpenAI's codes are not taken to be Azure's.
-# A wrong key, an Entra identity without a role and key auth turned off are documented as 401s,
-# which count by their status.
+# so the breaker counts it (ADR-0033, with the sources), but only on a path that names the
+# deployment (`_NAMED`). On the classic Responses path and every v1 path the name is in the body
+# and the caller picks the endpoint, so the code may be about that endpoint: it is not counted
+# there. OpenAI's codes are not taken to be Azure's. A wrong key, an Entra identity without a role
+# and key auth turned off are documented as 401s, which count by their status.
 _DEPLOYMENT_FAULTS = frozenset({"DeploymentNotFound"})
+_NAMED = "/openai/deployments/"
 # Free by our reading (ADR-0044), as before, but not counted by the breaker: no Microsoft page shows
 # them, and a role can grant one data action (chat, Responses) and not the other, which the caller
 # picks with the endpoint.
@@ -154,7 +157,8 @@ class AzureOpenAIProvider(OpenAIWire):
         """
         if response.status == HTTPStatus.UNAUTHORIZED:
             self._tokens.rejected()
-        mapped = wire.map_error(response, _DEPLOYMENT_FAULTS)
+        named = _NAMED in response.path  # a base_url may add a prefix; unknown (empty) is not
+        mapped = wire.map_error(response, _DEPLOYMENT_FAULTS if named else frozenset())
         if mapped.code is not ErrorCode.UPSTREAM_THROTTLED:
             return mapped
         millis = retry_after_ms_seconds(response.headers)
