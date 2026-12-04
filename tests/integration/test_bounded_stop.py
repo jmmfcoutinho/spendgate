@@ -4,6 +4,9 @@ The drain (open streams, closes and give-backs still running) ends after the hol
 the last round after it does (#169). A close the drain cuts is kept: the last round tries it once
 more, and a hold that no try reaches stays pending until the sweeper charges it, as after a kill.
 On either ledger, its money is booked once: never lost, never twice.
+
+The deadline is 30 s, so a slow machine's holds and settles stay well inside it. The loop's clock is
+moved past it only while the close waits on something that never answers (`past_deadlines`).
 """
 
 import asyncio
@@ -43,7 +46,9 @@ from tests.integration.test_unsettled_turns import KWARGS, LoopClock
 from tests.integration.two_ledgers import BOTH, open_on
 from tests.integration.uploads import Body, bearer
 
-DEADLINE = {"hold_seconds": 0.05}
+DEADLINE_S = 30.0
+DEADLINE = {"hold_seconds": DEADLINE_S}
+type Stuck = Callable[[], Awaitable[object]]  # what the close waits on now; falsy: nothing
 
 
 class Stalled(Partial):
@@ -54,10 +59,18 @@ class Stalled(Partial):
         self.stalls, self.commit, self.stall_holds = stalls, commit, False
         self.waiting, self.over = asyncio.Event(), asyncio.Event()
         self.tries = 0  # closes that reached the ledger
+        self.active, self.started = 0, 0  # tries waiting for an answer now; all that did
+
+    async def stuck(self) -> int:
+        return self.started if self.active else 0
 
     async def _stalled(self) -> None:
         self.waiting.set()
-        await self.over.wait()  # lets a test that failed end; a cut never gets here
+        self.active, self.started = self.active + 1, self.started + 1
+        try:
+            await self.over.wait()  # lets a test that failed end; a cut never gets here
+        finally:
+            self.active -= 1
         raise LedgerUnavailable("gone")
 
     async def _close(self, run: Callable[[], Awaitable[Settlement]]) -> Settlement:
@@ -96,13 +109,48 @@ async def cancelled_call(s: Stack, ledger: Stalled) -> str:
     return s.observer.held[-1].request_id
 
 
-async def closed_in_time(s: Stack, ledger: Stalled, seconds: float = 5) -> bool:
-    """Whether `aclose` returned in time; then the ledger is let go (a hang fails, never blocks)."""
+async def wait_until(condition: Callable[[], Awaitable[object]], seconds: float = 10) -> None:
+    """Real time: a condition that never comes fails the test after `seconds`, never hangs it."""
+    for _ in range(int(seconds / 0.01)):
+        if await condition():
+            return
+        await asyncio.sleep(0.01)
+
+
+async def past_deadlines(s: Stack, stuck: Stuck, over: asyncio.Event | None = None) -> bool:
+    """Whether `aclose` ended. Each time it starts to wait on something that never answers
+    (`stuck`), the loop's clock passes a deadline: the drain's, then the last round's. Then whatever
+    stalls is let go (`over`), so a regression fails instead of hanging."""
     closing = asyncio.ensure_future(s.pipeline.aclose())
-    done, _ = await asyncio.wait({closing}, timeout=seconds)
-    ledger.over.set()
-    await closing
-    return bool(done)
+    now: object = None
+    passed: object = None
+
+    async def done_or_newly_stuck() -> bool:
+        nonlocal now
+        now = await stuck()
+        return closing.done() or (bool(now) and now != passed)
+
+    try:
+        with LoopClock() as clock:
+            await asyncio.sleep(
+                0
+            )  # aclose's first step arms the drain's deadline: never jump before
+            for _ in range(3):  # the drain's deadline, the last round's, one to spare
+                await wait_until(done_or_newly_stuck)
+                if closing.done():
+                    break
+                passed = now
+                clock.ahead += DEADLINE_S + 1
+    finally:
+        if over is not None:
+            over.set()
+        done = closing.done()
+        await closing
+    return done
+
+
+async def closed_in_time(s: Stack, ledger: Stalled) -> bool:
+    return await past_deadlines(s, ledger.stuck, ledger.over)
 
 
 async def booked(s: Stack, rid: str) -> tuple[ReservationState, int]:
@@ -170,7 +218,11 @@ async def test_t_led_09_a_give_back_the_drain_cuts_is_released_by_the_last_round
     ledger = Stalled(stalls=0)
     ledger.stall_holds = True
     async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=KWARGS | DEADLINE) as s:
-        assert (await s.chat()).status_code == 503
+        call = asyncio.ensure_future(s.chat())
+        await wait_until(ledger.stuck)  # the hold committed; its reply never comes
+        with LoopClock() as clock:
+            clock.ahead += DEADLINE_S + 1
+            assert (await asyncio.wait_for(call, 5)).status_code == 503
         rid = s.observer.refused[-1].request_id
         assert await booked(s, rid) == (ReservationState.PENDING, 0)
         assert await closed_in_time(s, ledger), "aclose waited for a hold the ledger never ends"
@@ -258,15 +310,32 @@ async def test_t_led_09_m03_usage_above_the_hold_a_stop_cannot_book_is_logged(
 class DeadPeerStream(GatedStream):
     """An upstream connection whose close never returns (a peer gone without a word)."""
 
+    def __init__(self, upstream: "DeadPeerUpstream") -> None:
+        super().__init__()
+        self.upstream = upstream
+
     async def aclose(self) -> None:
-        await asyncio.Event().wait()
+        self.upstream.closing += 1
+        self.upstream.started += 1
+        try:
+            await asyncio.Event().wait()
+        finally:
+            self.upstream.closing -= 1
 
 
 class DeadPeerUpstream(GatedUpstream):
+    def __init__(self) -> None:
+        super().__init__()
+        self.closing, self.started = 0, 0  # closes waiting for the peer now; all that did
+
+    async def stuck(self) -> int:
+        return self.started if self.closing else 0
+
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         await request.aread()
         headers = {"content-type": "text/event-stream"}
-        return httpx.Response(200, headers=headers, stream=DeadPeerStream(), request=request)
+        stream = DeadPeerStream(self)
+        return httpx.Response(200, headers=headers, stream=stream, request=request)
 
 
 @pytest.mark.parametrize("kind", BOTH)
@@ -276,15 +345,15 @@ async def test_t_led_09_a_stream_cut_before_its_settle_keeps_its_decision(
 ) -> None:
     """The drain's deadline falls while the stream drops its upstream connection, before its settle
     was tried: the decision is kept, and the last round settles it once."""
-    ledger = Stalled(stalls=0)
-    sender = httpx.AsyncClient(transport=DeadPeerUpstream())
+    ledger, upstream = Stalled(stalls=0), DeadPeerUpstream()
+    sender = httpx.AsyncClient(transport=upstream)
     knobs = KWARGS | DEADLINE | {"sender": sender}
     async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=knobs) as s:
         raw = json.dumps(STREAM_BODY).encode()
         reply = await s.pipeline.serve(CHAT, bearer(s), Body([raw]))
         assert reply.stream is not None
         rid = s.observer.held[-1].request_id
-        assert await closed_in_time(s, ledger), "aclose waited for an upstream close"
+        assert await past_deadlines(s, upstream.stuck), "aclose waited for an upstream close"
         assert ledger.tries == 1 and s.pipeline.unsettled() == frozenset()
         hold = hold_of(s, rid)
         assert await booked(s, rid) == (ReservationState.SETTLED, hold)  # no usage seen: M-13
@@ -313,12 +382,12 @@ async def test_t_led_09_a_settle_waiting_for_a_postgres_row_lock_is_cut_and_swep
     tmp_path: Path,
 ) -> None:
     """Another session locks the reservation row: the settle waits inside the database (its lock
-    timeout is 2 s a try). The stop cancels it there, and the last round's try too: no query is
-    left waiting, the hold stays pending, and the sweeper charges it once."""
+    timeout is 2 s a try). The stop cancels it there while it waits, and the last round's try too:
+    no query is left waiting, the hold stays pending, and the sweeper charges it once."""
     if not os.environ.get(POSTGRES_URL_ENV):
         pytest.skip(f"{POSTGRES_URL_ENV} is not set")
     ledger = Gate()
-    knobs = KWARGS | {"hold_seconds": 0.5}
+    knobs = KWARGS | DEADLINE
     async with open_on("postgres", tmp_path, ledger.wrap, pipeline_kwargs=knobs) as s:
         call = asyncio.ensure_future(s.chat())
         await asyncio.wait_for(ledger.waiting.wait(), 5)
@@ -326,18 +395,20 @@ async def test_t_led_09_a_settle_waiting_for_a_postgres_row_lock_is_cut_and_swep
         dsn = workdir_location("postgres", tmp_path)
         async with await psycopg.AsyncConnection.connect(dsn) as locker:
             await locker.execute("SELECT id FROM reservations WHERE id = %s FOR UPDATE", (rid,))
+
+            async def lock_wait() -> object:  # when a query of the ledger began to wait
+                sql = "SELECT min(waitstart)::text FROM pg_locks WHERE NOT granted"
+                row = await (await locker.execute(sql)).fetchone()
+                return row[0] if row else None
+
             ledger.go.set()
-            await asyncio.sleep(0.2)  # the settle now waits for the row
+            await wait_until(lock_wait)
             call.cancel()
             await asyncio.gather(call, return_exceptions=True)
-            started = time.monotonic()
-            await asyncio.wait_for(s.pipeline.aclose(), 30)
-            took = time.monotonic() - started
-            cursor = await locker.execute("SELECT count(*) FROM pg_locks WHERE NOT granted")
-            waiting = await cursor.fetchone()
+            assert await past_deadlines(s, lock_wait), "aclose waited for a locked row"
+            left_waiting = await lock_wait()
             await locker.rollback()
-        assert took < 1.9, f"aclose took {took:.1f} s: a try waited out its lock timeout"
-        assert waiting == (0,)  # both tries were cancelled in the database
+        assert not left_waiting  # both tries were cancelled in the database
         assert s.pipeline.unsettled() == {rid}
         assert await booked(s, rid) == (ReservationState.PENDING, 0)
         s.clock.advance(ms=s.settings.lease_ms + 1)

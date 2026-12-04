@@ -233,15 +233,25 @@ class Silent(Locked):
 async def test_t_led_09_a_pipeline_that_closes_does_not_wait_for_ever_for_a_silent_ledger(
     tmp_path: Path, kind: str
 ) -> None:
-    ledger = Silent()
-    kwargs = KWARGS | {"hold_seconds": 0.05}
+    """The hold's deadline also bounds each hold: at 30 s, a slow machine's holds stay inside it
+    (a hold past it is refused, and its close is given back later, not kept by `unsettled`). The
+    loop's clock is moved past the deadline instead of waiting for it."""
+    ledger, deadline = Silent(), 30.0
+    kwargs = KWARGS | {"hold_seconds": deadline}
     async with open_on(kind, tmp_path, ledger.wrap, pipeline_kwargs=kwargs) as s:
         await unsettled(s, ledger, "settle", 2)
         ledger.down = False
-        closing = asyncio.ensure_future(s.pipeline.aclose())
-        done, _ = await asyncio.wait({closing}, timeout=5)  # only turns a hang into a failure
-        ledger.over.set()
-        await closing
+        closing: asyncio.Future[None] | None = None
+        with LoopClock() as clock:
+            try:
+                closing = asyncio.ensure_future(s.pipeline.aclose())
+                await asyncio.wait_for(ledger.waiting.wait(), 5)
+                clock.ahead += 2 * (deadline + 2)  # the drain's deadline and the last round's
+                done, _ = await asyncio.wait({closing}, timeout=5)  # a hang fails, never blocks
+            finally:
+                ledger.over.set()
+                if closing is not None:
+                    await closing
         assert done, "aclose waited for a ledger that does not answer"
         assert len(s.pipeline.unsettled()) == 2  # nothing is forgotten: their holds are swept
 
