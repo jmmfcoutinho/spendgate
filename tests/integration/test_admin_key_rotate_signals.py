@@ -8,18 +8,14 @@ real process (`signal.raise_signal`), where the default SIGTERM action would end
 
 import asyncio
 import json
-import os
 import subprocess
 import sys
-from collections.abc import Callable, Coroutine
-from pathlib import Path
-from typing import Any
+from collections.abc import Callable
 
 import pytest
 
 from spendgate.cli.client import EXIT_UNAVAILABLE
-from tests.contract.rig import POSTGRES_URL_ENV
-from tests.integration.admin_key_rig import ADAPTERS, Lab, open_lab
+from tests.integration.admin_key_rig import Body, Lab
 
 # Signals once a step of the command has run, before the key is being made: once the old key was
 # looked up (`_live`, a coroutine function), or once the empty secrets file exists.
@@ -64,29 +60,6 @@ KeyService.rotate_key = signalled
 sys.exit(main(sys.argv[1:]))
 """
 SIGNALS = pytest.mark.parametrize("name", ["SIGTERM", "SIGINT"])
-type Body = Callable[[Lab], Coroutine[Any, Any, None]]
-
-
-@pytest.fixture(params=ADAPTERS)
-def in_lab(
-    request: pytest.FixtureRequest,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> Callable[[Body], None]:
-    """Runs a test body in a fresh lab on each ledger adapter."""
-    adapter = str(request.param)
-    if adapter == "postgres" and not os.environ.get(POSTGRES_URL_ENV):
-        pytest.skip(f"{POSTGRES_URL_ENV} is not set")
-
-    def run(body: Body) -> None:
-        async def go() -> None:
-            async with open_lab(adapter, tmp_path, monkeypatch, capsys) as lab:
-                await body(lab)
-
-        asyncio.run(go())
-
-    return run
 
 
 async def rotate_in_a_process(lab: Lab, script: str) -> subprocess.CompletedProcess[str]:

@@ -128,7 +128,9 @@ rollback-safe ships at most one migration, and marks it compatible.
   `docker compose run --rm spendgate …` (with `--rm` the container and its log are deleted when it
   exits). Never put them in a service's command or entrypoint, where the output stays in the
   container log. If your Docker log driver ships output elsewhere (journald, a cloud log service),
-  that copy holds the secret too: delete it there, or rotate the key.
+  that copy holds the secret too: delete it there, or rotate the key. Ctrl-C and SIGTERM to
+  `keys create` or `keys rotate` act alike and exit 5: before the request they change nothing; once
+  it is sent they wait until the answer, secret included, is printed, then name the new key.
 - **Bootstrap keys without a terminal** (a Kubernetes Job, CI, a Compose service): `migrate
   --bootstrap` prints a secret only when stderr is a terminal. Unattended, pass
   `--secrets-file PATH`: it writes each new key as one line of JSON to a new file created 0600,
