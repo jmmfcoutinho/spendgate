@@ -4,7 +4,7 @@
 holders, hidden from reprs and messages.
 """
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -162,9 +162,13 @@ class Settings:
         return outdated_summary(self.catalog, now_ms)
 
     def shadowed_overrides_summary(self, now_ms: int | None) -> str | None:
-        """One warning line when a bundled Region-scoped entry prices its Regions instead of a
-        region-less override, or None."""
-        return shadowed_summary(self.catalog, now_ms)
+        """One warning line when a bundled Region-scoped entry prices a Region a routed deployment
+        uses instead of a region-less override, or None."""
+        routed: dict[str, set[str]] = {}
+        for route in self.routes.values():
+            regions = routed.setdefault(route.catalog_id, set())
+            regions.update(d.region for d in route.deployments if d.region is not None)
+        return shadowed_summary(self.catalog, now_ms, routed)
 
     def unlisted_regions(self) -> list[str]:
         """A warning per routed deployment Region that no entry of its Region-scoped id lists.
@@ -264,12 +268,19 @@ def outdated_summary(catalog: Catalog, now_ms: int | None) -> str | None:
     )
 
 
-def shadowed_summary(catalog: Catalog, now_ms: int | None) -> str | None:
-    """Each region-less override a bundled Region-scoped entry replaces in its Regions on `now_ms`
-    or later, by which entry and in which Regions: one warning."""
+def shadowed_summary(
+    catalog: Catalog, now_ms: int | None, routed: Mapping[str, Collection[str]]
+) -> str | None:
+    """Each region-less override a bundled Region-scoped entry replaces on `now_ms` or later in a
+    Region a deployment uses, by which entry and in which Regions: one warning.
+
+    `routed`: catalog id -> the Regions its routes' deployments have. A Region no deployment
+    uses is not named, so an override kept for deployments without a Region warns about nothing.
+    """
     by: dict[str, dict[str, list[str]]] = {}
     for ours, bundled, region in catalog.bundled_regions_over_override(now_ms):
-        by.setdefault(ours, {}).setdefault(bundled, []).append(region)
+        if region in routed.get(ours.partition("@")[0], ()):
+            by.setdefault(ours, {}).setdefault(bundled, []).append(region)
     if not by:
         return None
 
@@ -284,7 +295,8 @@ def shadowed_summary(catalog: Catalog, now_ms: int | None) -> str | None:
     more = f" and {len(by) - _IDS_SHOWN} more" if len(by) > _IDS_SHOWN else ""
     noun = "override is" if len(by) == 1 else "overrides are"
     return (
-        f"{len(by)} region-less catalog {noun} not used in some Regions: a bundled entry of the "
+        f"{len(by)} region-less catalog {noun} not used in Regions your deployments use: a "
+        "bundled entry of the "
         f"same id scoped to them prices them instead, whatever the dates: {shown}{more}; to keep "
         "an override's price in those Regions, add a copy of it with the same `regions`"
     )

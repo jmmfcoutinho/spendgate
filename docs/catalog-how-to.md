@@ -91,9 +91,9 @@ next entry, and yours does not. `check-config`, `serve` and library mode warn ab
 window is open today or later, naming both entries; to keep your price, add an override entry dated on
 or after the bundled one. This compares entries of the same Region tier (section 8) only: a bundled
 entry scoped to a Region prices deployments in that Region instead of a region-less override whatever
-the dates. The same commands warn about that too while it applies today or later, naming your override,
-the bundled entry and its Regions (leaving out Regions your own files list); give your override the same
-`regions` to keep your price there.
+the dates. The same commands warn about that too, for Regions your deployments use, while it applies
+today or later, naming your override, the bundled entry and those Regions (leaving out Regions your own
+files list); give your override the same `regions` to keep your price there.
 Then route the model in `models:`:
 
 ```yaml

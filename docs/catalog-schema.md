@@ -172,8 +172,9 @@ neither is set).
    same id (in the same Region tier) wins from its date until the next entry of that tier, even when
    only its date changed. `check-config`, `serve` and library mode warn about each such override whose
    window is open on that day or later (T-CAT-06). A Region-scoped bundled entry wins over a region-less
-   override in its Regions by rule 2, whatever the dates; the same commands warn about it too while it
-   applies on that day or later, naming both entries and the Regions, except Regions an override file lists.
+   override in its Regions by rule 2, whatever the dates; the same commands warn about it too, for Regions
+   a routed deployment of the id uses, while it applies on that day or later, naming both entries and those
+   Regions, except Regions an override file lists.
 8. One route, one price: every deployment of a `models:` route must resolve to the same entry, today and on
    every later `effective_from` already in the catalog. `check-config` and `serve` refuse a route whose
    deployments resolve to different entries (a configuration error, exit 3), naming the route and the Regions;
