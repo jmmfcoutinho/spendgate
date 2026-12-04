@@ -55,6 +55,19 @@ file:
   the peer is on loopback. The address appears only in the refused-admin-request lines above; calls,
   routing and money are unaffected.
 
+### Changed
+
+- The request memory gate charges each JSON body byte 56 times instead of 32. The deeply nested
+  shapes of the peak-memory tests take up to about 50 times their size before they are sent, so a
+  burst the gate admitted at 32 could use more memory than it allowed for. The gate's default memory
+  stays 384 MiB. At the 4 MiB JSON cap one maximum-size body (224 MiB) fits at a time, where three
+  did; other requests that do not fit meanwhile get 429 `rate_limited`. Per key, a body over about
+  1.7 MiB (a quarter of the gate, 96 MiB, divided by 56; it was about 3 MiB) is admitted only when
+  that key has nothing else in flight. The gate grows with `max_json_body_bytes` above about 6.8 MiB
+  instead of 12 MiB ([Request size and memory](docs/operations.md#request-size-and-memory)). No
+  effect on money (ADR-0055,
+  `test_t_dos_07_the_gate_charges_a_json_byte_at_least_the_peak_of_the_bodies_named_here`).
+
 ### Fixed
 
 - The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,

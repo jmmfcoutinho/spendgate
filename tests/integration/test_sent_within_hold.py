@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 from spendgate.core import heuristic, text_count
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.sent import Sent
+from spendgate.pipeline import intake
 from spendgate.providers.openai import OpenAIProvider
 from spendgate.providers.port import CleanRequest, Deployment, UpstreamRequest
 from tests.integration.harness import async_test, open_stack
@@ -237,7 +238,9 @@ def test_m42_speech_embeddings_and_audio_are_sent_as_held(rig: Rig) -> None:
 # --- memory, depth and counted work (T-DOS-07) ----------------------------------------------------
 
 SIZE = 64 * 1024
-MEMORY = 52  # times the bodies named here, steps 1 to 8
+# Times the bodies named here, steps 1 to 8, the body's own bytes aside. Measured at most 50.3
+# (deep nesting with one emoji; 46.8 without), and about the same at 1 MiB (ADR-0055).
+MEMORY = 52
 _NOT_ON_BEDROCK = {"long gemini name", "minimal calls", "results without content"}
 _HI = '"messages":[{"role":"user","content":"hi"}'
 
@@ -320,6 +323,11 @@ def test_t_dos_07_m43_the_worst_bodies_found_stay_within_the_growth_and_memory_l
         return
     assert len(result.sent) <= 6 * len(raw) + SLACK
     assert rig.peak(CHAT, raw) <= MEMORY
+
+
+def test_t_dos_07_the_gate_charges_a_json_byte_at_least_the_peak_of_the_bodies_named_here() -> None:
+    """A JSON body is charged its bytes times the factor: the bytes and the peak asserted above."""
+    assert 1 + MEMORY <= intake.JSON_AMPLIFICATION
 
 
 @pytest.mark.parametrize("where", ["tools", "response_format", "arguments"])
