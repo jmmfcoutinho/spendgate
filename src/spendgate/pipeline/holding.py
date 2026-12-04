@@ -82,6 +82,9 @@ class Holder:
         """The hold failed or was cut short: if it may commit, release it (unsent). Idempotent."""
         try:
             result = await task
+        except asyncio.CancelledError:  # a pipeline that closes cut it: its last round releases it
+            self._closer.keep_unsent(call.id, book)
+            raise
         except Exception:
             result = None  # ambiguous: release is state-guarded, harmless if nothing committed
         if result is None or isinstance(result, Held):

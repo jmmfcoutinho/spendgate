@@ -22,6 +22,13 @@ file:
   the bundled price from that release on. Give your override the same `regions` to keep your price
   there.
 
+**Upgrading from 0.7.0:** no migration and no config change is needed.
+
+- If the ledger can go silent (a paused or stalled Postgres), size the orchestrator's grace period
+  for the stop's new bound: the `preStop` wait plus `server.graceful_shutdown_seconds` plus 60 s
+  (100 s with the defaults and a 10 s `preStop`; it was 75 s and did not cover this case). With a
+  ledger that answers or refuses, the bundled Compose file's 50 s is still enough.
+
 ### Fixed
 
 - The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,
@@ -94,6 +101,18 @@ file:
   body is read after its compressed stream ends. Any other coding, or more than one, is now
   `decoding_error`, charged as an answer that was sent (M-13); that includes codings httpx used to
   ignore and pass through, such as `none` or `utf-8` (#155, T-PROV-04).
+
+- A stop (`serve` after `SIGTERM`, or `aclose()` and `close()` in library mode) waited without end
+  for a settle in flight, or for the settle of a stream still open, when the ledger was alive but did
+  not answer: the process did not exit until the ledger answered or the orchestrator killed it, and a
+  library caller had no limit at all. That wait now ends after the hold's deadline (10 s), as the
+  last round after it already did, so `serve` stops within `server.graceful_shutdown_seconds` plus
+  60 s whatever the ledger does. A settle cut off there is tried once more in the last round; if the
+  ledger stays silent, its hold stays pending and the sweeper charges it in full after its lease, as
+  after a kill; usage above the hold is then not booked, and the stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it` with the
+  request id and the amount. A settle the ledger did take before the cut is not booked twice.
+  Closing a SQLite ledger now waits for the one try that holds its connection, up to the busy
+  timeout, and no longer for each try queued behind it (#169, ADR-0047, T-LED-09).
 
 ### Security
 

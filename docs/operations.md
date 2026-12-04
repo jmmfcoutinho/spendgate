@@ -709,9 +709,17 @@ stream already under way, a connection closed mid-stream. uvicorn logs one `Canc
 task(s)` line and one `Exception in ASGI application` error per stopped call; these are expected
 during a drain, not bugs. Then it shuts down. A separate admin listener (`server.admin`) gets the
 signal at the same moment and drains in parallel with the same deadline, so the stop takes one
-deadline, not two. Last, each close the ledger had not taken is tried once more. That round ends
-after 10 s, whatever the ledger does: on Postgres a silent try is then cancelled, up to about 10 s
-later; on SQLite a try cannot be cancelled and goes on in its thread.
+deadline, not two. The settles of the stopped calls, and of streams still open, are waited for up
+to 10 s (the hold's deadline). A settle the ledger has not answered by then is cut off and kept with
+the closes the ledger did not take. Last, each of those is tried once more. That round also ends
+after 10 s. Both bounds hold whatever the ledger does: on Postgres a silent try is then cancelled,
+up to about 10 s later; on SQLite a try cannot be cancelled and goes on in its thread. A cut-off
+settle is never booked twice: every close is state-guarded, so a try that did reach the ledger makes
+the last round's try a no-op. If the last round cannot make it either (the ledger stayed silent),
+its hold stays pending and is swept after its lease at the full hold, as after a kill: more than
+the call's usage when that was below the hold. Usage above the hold is then not booked, and the
+stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it` on `spendgate.pipeline`, with `request_id` and the amount
+not booked (`above_nano`, in nano-units of the ledger currency).
 
 What comes after is the same for both signals. uvicorn (0.54) raises the signal again once that
 shutdown is over; `serve` ignores that second `SIGTERM`, so after a `SIGTERM`, as after a `SIGINT`,
@@ -721,7 +729,7 @@ that comes before `serve` starts serving ends the process at once (exit code 143
 the `SIGTERM` forces an exit only while uvicorn still waits for calls in flight: the settles of
 stopped calls and the last round are skipped, then the ledger is closed and the exit code is 0.
 Once the calls have ended or been stopped at the deadline,
-the shutdown runs to its end whatever signal comes. A hold that a forced exit or a kill leaves
+the shutdown runs to its end whatever signal comes, within the bound below. A hold that a forced exit or a kill leaves
 pending expires after `ledger.lease_seconds`, and the next sweep (any instance, or this one after
 restart) charges it **in full**. Size the stop so the deadline, not the kill, ends the drain:
 
@@ -730,15 +738,19 @@ restart) charges it **in full**. Size the stop so the deadline, not the kill, en
   unready before that. That gap is why the load balancer needs time before the signal: in
   Kubernetes a `preStop` hook that waits 5 to 10 seconds, with the `sleep` lifecycle action
   (Kubernetes 1.30 and later) or `exec: {command: ["sleep", "10"]}`.
-- **Grace period above the drain deadline.** Set `terminationGracePeriodSeconds` (Compose:
-  `stop_grace_period`, default 10 s) to at least the `preStop` wait plus
-  `server.graceful_shutdown_seconds` plus about 15 s for the settles and the shutdown, and 20 s more
-  for the last round to end by itself when Postgres is silent. In Kubernetes the `preStop` wait counts
-  against the grace period. With the defaults that is 75 s for a 10 s `preStop` (55 s without the
-  last round): the Kubernetes default of 30 s is too short, so raise it or lower the deadline. The
-  bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s` (no `preStop` in Compose),
-  which leaves 20 s after the drain: enough when the ledger answers or refuses. A last round that is
-  cut off loses only those retries: their holds are swept.
+- **Grace period above the whole stop.** From `SIGTERM` to exit, `serve` takes at most
+  `server.graceful_shutdown_seconds` **plus 60 s**, whatever the ledger does (90 s with the
+  defaults). The 60 s: 10 s for the settles still running and 10 s for the last round, on Postgres
+  up to about 10 s more for each to cancel a try the database does not answer, as long to stop the
+  heartbeat and the sweeper there, and the closing of the ledger (on Postgres up to 5 s; on SQLite
+  up to its busy timeout, 30 s, for the one try still running: the tries queued behind it give up
+  without starting). When the ledger answers or refuses, it is a few seconds. Set `terminationGracePeriodSeconds` (Compose: `stop_grace_period`, default
+  10 s) to at least the `preStop` wait plus that: 100 s with the defaults and a 10 s `preStop`, which
+  counts against the grace period in Kubernetes. The Kubernetes default of 30 s is too short, so raise
+  it or lower the deadline. The bundled `deploy/compose/compose.yaml` sets `stop_grace_period: 50s`
+  (no `preStop` in Compose), which leaves 20 s after the drain: enough when the ledger answers or
+  refuses. A kill that cuts the stop short loses only the settles and retries it cut: their holds are
+  swept.
 - **Drain deadline against the longest call.** One call or stream runs at most
   `server.max_request_seconds` (default 900). A drain deadline below it is a choice to stop the
   longest calls on every restart and charge them as cancelled; to let every call finish, set

@@ -41,7 +41,11 @@ count that replaces a call's `tpm` estimate once it is answered had only the tex
    dropped with an error line that names the request. The line is judged by the charge the ledger
    reports it kept (ADR-0037): a retry whose earlier try was booked but lost its reply finds the
    charge booked and writes none. A pipeline that closes tries what is left once
-   more, after its drain, and gives that up after the hold's deadline.
+   more, after its drain, and gives that up after the hold's deadline. The drain (closing the open
+   streams, waiting for the closes and give-backs still running) has the same deadline (#169): a
+   close still running then is cancelled and kept with the others, so that round tries it. Every
+   close is state-guarded: a cut try that did reach the ledger makes the next one a no-op, and a
+   hold that no try reaches is swept after its lease, as after a kill.
 3. **A give-back has its own task (M-35)**, and frees the call's limits itself. A hold that did
    commit is released at 0 if the ledger takes that before the lease ends; later it is swept.
 4. **The reads behind a budget header are given up on after the hold's deadline**; then there is no
@@ -72,8 +76,15 @@ count that replaces a call's `tpm` estimate once it is answered had only the tex
 - A shutdown that still has such closes takes up to the hold's deadline (10 s) longer when the ledger
   is away or silent; on Postgres up to about 10 s more to cancel the try. On SQLite a try cannot be
   cancelled: after the round, closing the ledger waits for the try, up to its busy timeout (30 s),
-  after a `SIGTERM` as after a `SIGINT` (`serve` closes the ledger after both, ADR-0046). What is in
-  flight at a shutdown is not bounded by this: the drain before it waits for it, as before.
+  after a `SIGTERM` as after a `SIGINT` (`serve` closes the ledger after both, ADR-0046). The drain
+  before it is bounded the same way (#169), so a pipeline's close (`aclose`, library mode's
+  `close`) ends within twice the hold's deadline, on Postgres about 10 s more for each, whatever the
+  ledger does: `serve` stops within `server.graceful_shutdown_seconds` plus 60 s
+  ([operations](../operations.md#draining-on-restart)). A settle the drain cuts that the last round
+  cannot make either is charged the full hold by the sweeper, where the ledger would have booked its
+  usage: only when the ledger stays silent for the whole stop. Usage above the hold is then not
+  booked; the stop logs `a charge above its hold was not booked, the pipeline stopped before the ledger took it`, with the request id and the amount. Closing a SQLite ledger waits
+  for the one try that holds its connection; the tries queued behind it give up without starting.
 - Until every instance runs this release, a mixed fleet on a linguistic collation can still deadlock:
   the older ones lock in the other order. The transaction is retried, as before.
 - No schema, endpoint, config or error-code change, and no new dependency. One more error line on

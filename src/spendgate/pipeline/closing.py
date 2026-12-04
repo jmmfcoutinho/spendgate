@@ -42,8 +42,17 @@ _LOST = "a charge above its hold was lost, the ledger has no such hold"
 _UNBOOKED = (
     "a charge above its hold was not booked, the hold was swept and has no call left to update"
 )
+_STOPPED = "a charge above its hold was not booked, the pipeline stopped before the ledger took it"
 READ_SECONDS = 10.0
 type Sleeper = Callable[[float], Awaitable[None]]
+type Task = asyncio.Future[object]
+
+
+async def drain(tasks: set[Task]) -> None:
+    """Wait until `tasks` is empty: settlements that outlived their request, without a bound."""
+    while tasks:
+        await asyncio.gather(*list(tasks), return_exceptions=True)
+        await asyncio.sleep(0)  # done tasks leave `tasks` by callback; gather never yields
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,14 +116,12 @@ class Closer:
         """Exactly one release or settle, then limits, budget read and the observer event."""
         decision = decide(book, interrupted, self._now())
         with self._tracer.span(tracing.SETTLE, call.trace, call.tags) as span:
-            done = await self._book(call.id, decision)
+            done = await self._booked(call.id, decision)
             span.set("spendgate.outcome", decision.outcome.value)
             span.set("spendgate.deployment", decision.deployment)
             closed = Closed(decision, self._cost(done))
             span.set("spendgate.released", not closed.charged)
             span.set("spendgate.booked", done is not None)
-        if done is None:
-            self._unsettled[call.id] = (decision, self._now())
         await self._finish_limits(call, book, decision)
         left = await self.left_after(call.principal.scope_id, done, book.budget_ids)
         closed = replace(closed, remaining=left)
@@ -134,8 +141,38 @@ class Closer:
         now, the heartbeat retries before the lease runs out.
         """
         decision = decide(book, Outcome.CANCELLED, self._now())
-        if await self._book(request_id, decision, tries=1) is None:
-            self._unsettled[request_id] = (decision, self._now())
+        await self._booked(request_id, decision, tries=1, refused=True)
+
+    def keep_unsent(self, request_id: str, book: Book) -> None:
+        """`release_unsent` for a give-back cut short before it could try: the retries make it."""
+        self._keep(request_id, decide(book, Outcome.CANCELLED, self._now()), refused=True)
+
+    def keep(self, request_id: str, book: Book) -> None:
+        """`close` for a stream cut short before it could try (`stop`): the retries make it."""
+        self._keep(request_id, decide(book, None, self._now()), refused=False)
+
+    async def _booked(
+        self,
+        request_id: str,
+        decision: Decision,
+        tries: int = _SETTLE_TRIES,
+        *,
+        refused: bool = False,
+    ) -> Settlement | None:
+        """`_book`; a close it did not make is kept for the retries, also one that a pipeline that
+        closes cut short (`stop`), whose try may have reached the ledger: each is state-guarded."""
+        try:
+            done = await self._book(request_id, decision, tries)
+        except asyncio.CancelledError:
+            self._keep(request_id, decision, refused=refused)
+            raise
+        if done is None:
+            self._keep(request_id, decision, refused=refused)
+        return done
+
+    def _keep(self, request_id: str, decision: Decision, *, refused: bool) -> None:
+        self._unsettled[request_id] = (decision, self._now())
+        if refused:
             self._refused.add(request_id)
 
     async def _book(
@@ -196,6 +233,25 @@ class Closer:
                 self._refused.discard(rid)
             else:
                 self._unsettled[rid] = (decision, since)  # behind the others of its kind
+
+    async def stop(self, streams: Iterable[Awaitable[object]], tasks: set[Task]) -> None:
+        """A pipeline that closes: end its open streams and wait for its closes in flight, then
+        the last round. Each part ends after the hold's deadline, also when the ledger is silent: a
+        close still running then is cancelled and kept (`_booked`), so the last round tries it; a
+        hold that no try reaches stays pending until the sweeper charges it, as after a kill."""
+        try:
+            async with asyncio.timeout(self._read_s):
+                await asyncio.gather(*streams, return_exceptions=True)
+                await drain(tasks)
+        except TimeoutError:
+            cut = list(tasks)  # only these: a task started from now on is not waited for
+            for task in cut:
+                task.cancel()
+            await asyncio.gather(*cut, return_exceptions=True)  # psycopg: up to about 10 s
+        await self.last_round()
+        for rid, (decision, _) in self._unsettled.items():  # the sweeper charges only the hold
+            if decision.over:
+                _log.error("%s request_id=%s above_nano=%d", _STOPPED, rid, decision.above_nano)
 
     async def last_round(self) -> None:
         """`retry_unsettled` for a pipeline that closes: bounded, also when the ledger is silent."""
