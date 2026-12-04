@@ -208,6 +208,28 @@ async def test_t_idn_01_a_401_really_replaces_the_entra_token_of_every_identity_
     assert await rig.sent() == "3"
 
 
+@pytest.mark.parametrize("status", [401, 403])
+async def test_t_idn_01_azure_speech_replaces_a_token_it_rejects_with_401_or_403(
+    status: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """#159: the Speech service rejects a request without a valid token "with a status of 403 or
+    401". A 403 that persists (an identity without its role) still asks Entra once per pause."""
+    rig = azure_speech(monkeypatch, tmp_path, "client_secret")
+    assert await rig.sent() == "1"
+    rig.answer(status)
+    await rig.settled()
+    assert rig.idp.issued == 2
+    assert await rig.sent() == "2"
+    for _ in range(50):
+        rig.answer(403)
+        await rig.settled()
+    assert rig.idp.issued == 2
+    clock.moved += PAUSE_SECONDS
+    rig.answer(403)
+    await rig.settled()
+    assert await rig.sent() == "3"
+
+
 async def test_t_idn_01_the_azure_cli_is_asked_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -428,7 +450,7 @@ async def test_t_idn_06_error_answers_never_put_the_aws_chain_on_the_event_loop(
 
 
 @every_adapter
-async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_keys_with_it(
+async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_tokens_with_it(
     case: Case, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     rig = case.rig(monkeypatch, tmp_path)
@@ -436,7 +458,7 @@ async def test_t_idn_06_a_bare_403_replaces_nothing_unless_the_provider_rejects_
     for _ in range(50):
         rig.answer(403)
         await rig.settled()
-    assert rig.idp.issued == (2 if case.build is bedrock else 1)
+    assert rig.idp.issued == (2 if case.build in (bedrock, azure_speech) else 1)
 
 
 @every_adapter

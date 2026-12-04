@@ -27,8 +27,11 @@ failed connect. That had two faults:
   one until it is sent, whatever other calls are answered.
 - **A rejection starts a replacement in the background**: a 401 for Azure and Vertex AI (which had
   no handling at all); a 401 or 403 for Bedrock, because AWS answers 403 to expired, invalid and
-  revoked sessions alike. A 403 from Azure or Google denies one request and does nothing. No call
-  waits for a replacement or fails with it; if it fails, the credential in hand stays.
+  revoked sessions alike. A 403 from Azure OpenAI or Google denies one request and does nothing.
+  Azure Speech is like Bedrock (since #159): Microsoft says a request without a valid key or token
+  is rejected "with a status of 403 or 401" (speech-service/troubleshooting). A 403 that a missing
+  role causes asks Entra again too, at most once per pause. No call waits for a replacement or fails
+  with it; if it fails, the credential in hand stays.
 - **On a thread of their own**: one daemon thread per adapter, replacements in turn. asyncio's
   default executor serves the SQLite ledger and DNS, and a hung identity endpoint must not fill it.
   The thread is not joined at exit. A replacement that hangs holds up the adapter's other

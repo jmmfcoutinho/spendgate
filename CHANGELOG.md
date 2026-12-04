@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   it now grows by about 4 MB. The sessions of one adapter now share botocore's data loader; each
   replacement still reads the config files again and asks the chain from nothing, so no credentials
   botocore resolved before come back. No effect on money (#175).
+- Azure Speech signed in through Entra ID kept sending a token that Azure rejected with 403, so every
+  transcription failed until the token expired by itself (up to about an hour). The Speech service
+  answers a request without a valid token with 403 or 401, and only a 401 had the token replaced. A
+  403 now has it replaced too, in the background and at most once per 30 seconds, as a 401 does; a
+  403 for an identity without its role therefore asks Entra once every 30 seconds while it lasts.
+  Rejected calls stay free (#159, T-IDN-01).
 
 ## [0.7.0] - 2026-12-03
 
