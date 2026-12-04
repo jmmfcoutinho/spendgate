@@ -3,6 +3,7 @@
 import json
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 import yaml
@@ -13,10 +14,10 @@ from spendgate.core.errors import ErrorCode
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Least, Outcome
 from spendgate.providers import openai_shapes as shapes
-from spendgate.providers.azure_openai import AzureOpenAIProvider
+from spendgate.providers.azure_openai import AzureOpenAIProvider, endpoint_url
 from spendgate.providers.port import CleanRequest, Deployment, SseEvent, UpstreamResponse
 from spendgate.providers.sse import serialise
-from tests.contract.providers.azure_openai.conftest import answer, fixture
+from tests.contract.providers.azure_openai.conftest import VERSION, answer, deployment, fixture
 
 REQ = CleanRequest(shapes.CHAT, "m", {})
 PRICES = Path(__file__).parents[4] / "src/spendgate/catalog/prices.yaml"
@@ -162,25 +163,67 @@ def test_m28_a_content_filter_400_is_charged_the_prompt(provider: AzureOpenAIPro
     assert not err.not_processed({429})  # the filter ran: it is not a failover candidate
 
 
-# (status, error.code, deployment fault): Azure's own codes for a missing deployment or a denied
-# identity count towards the shared breaker, as do OpenAI's (ADR-0033); a bare 403 does not.
+# (status, error.code, deployment fault): only the code Microsoft documents for a missing deployment
+# counts towards the shared breaker (ADR-0033); the pipeline counts any 401 by status on its own.
+# Bodies built from the documented `{"error": {"code", "message"}}` shape, not recorded.
 DEPLOYMENT_FAULTS = [
     (404, "DeploymentNotFound", True),
-    (403, "PermissionDenied", True),
-    (403, "AuthenticationTypeDisabled", True),
-    (401, "invalid_api_key", True),
+    (404, "ResourceNotFound", False),  # may answer the path the caller's endpoint maps to
+    (403, "PermissionDenied", False),  # a role can grant one data action and not another
+    (403, "AuthenticationTypeDisabled", False),  # documented as a 401, which counts by status
+    (404, "model_not_found", False),  # OpenAI's code; no source shows Azure sending it
+    (403, "unsupported_country_region_territory", False),
     (403, None, False),
     (404, None, False),
     (400, "content_filter", False),
 ]
 
 
+def azure_error(status: int, code: str | None, path: str = "") -> UpstreamResponse:
+    body = json.dumps({"error": {"code": code, "message": "provider text"}}).encode()
+    return UpstreamResponse(status, {}, body, path=path)
+
+
+CHAT_PATH = "/openai/deployments/prod-alpha/chat/completions"
+
+
 @pytest.mark.parametrize(("status", "code", "fault"), DEPLOYMENT_FAULTS)
-def test_only_azure_or_openai_deployment_codes_are_deployment_faults(
+def test_only_a_missing_azure_deployment_is_a_deployment_fault(
     provider: AzureOpenAIProvider, status: int, code: str | None, fault: bool
 ) -> None:
-    body = json.dumps({"error": {"code": code, "message": "provider text"}}).encode()
-    assert provider.error(UpstreamResponse(status, {}, body)).deployment_fault is fault
+    error = provider.error(azure_error(status, code, CHAT_PATH))
+    assert error.deployment_fault is fault
+
+
+# (api_version, endpoint, counted): `DeploymentNotFound` counts only where the deployment name is
+# in the path. On the classic Responses path and on every v1 path the name is in the body, and the
+# caller picks the endpoint, so no source says the answer is not about that endpoint.
+ROUTES = [
+    (VERSION, shapes.CHAT, True),
+    (VERSION, shapes.EMBEDDINGS, True),
+    (VERSION, shapes.SPEECH, True),
+    (VERSION, shapes.RESPONSES, False),
+    (None, shapes.CHAT, False),
+    (None, shapes.RESPONSES, False),
+]
+
+
+@pytest.mark.parametrize(("version", "endpoint", "counted"), ROUTES)
+def test_a_missing_deployment_counts_only_on_a_path_that_names_it(
+    provider: AzureOpenAIProvider, version: str | None, endpoint: str, counted: bool
+) -> None:
+    target = deployment(api_version=version)
+    path = urlsplit(endpoint_url(target, endpoint)).path
+    answer = azure_error(404, "DeploymentNotFound", path)
+    assert provider.error(answer).deployment_fault is counted
+    request = CleanRequest(endpoint, "m", {})
+    assert provider.least(request, target, answer) is Least.NOTHING  # the charge stays as it was
+
+
+def test_a_missing_deployment_whose_path_is_unknown_is_not_counted(
+    provider: AzureOpenAIProvider,
+) -> None:
+    assert not provider.error(azure_error(404, "DeploymentNotFound")).deployment_fault
 
 
 def test_retry_after_ms_keeps_the_rest_of_the_mapping(provider: AzureOpenAIProvider) -> None:

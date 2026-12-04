@@ -356,16 +356,26 @@ async def test_scripted_fake_errors_map_by_status() -> None:
     ("status", "kind", "fault"),
     [
         (403, "UnrecognizedClientException", True),  # an access key AWS does not know
-        (403, "InvalidSignatureException", True),
+        (403, "InvalidClientTokenId", True),
         (403, "ExpiredTokenException", True),
-        (403, "AccessDeniedException", True),  # IAM or model access: our grants, not the caller
+        (400, "IncompleteSignature", True),
+        (403, "IncompleteSignatureException", True),
+        (403, "InvalidSignatureException", True),
+        (403, "MissingAuthenticationTokenException", True),
+        (403, "OptInRequired", True),  # the account has no subscription for the service
+        (403, "MPAgreementBeingCreated", True),  # nor, yet, for the model
+        (404, "FTUFormNotFilled", True),  # the account never sent the model's use case form
         (404, "ResourceNotFoundException", True),  # the configured model or inference profile
+        # Converse and ConverseStream are separate IAM actions, and the caller's `stream` picks one.
+        (403, "AccessDeniedException", False),
+        (403, "SignatureDoesNotMatch", False),  # not a Bedrock Runtime code by any source
+        (400, "NotAuthorized", False),
         (400, "ValidationException", False),
         (424, "ModelErrorException", False),
         (403, "", False),  # no error type: nothing says the deployment is wrong
     ],
 )
-def test_only_credential_iam_or_model_errors_are_deployment_faults(
+def test_only_credential_account_or_model_errors_are_deployment_faults(
     status: int, kind: str, fault: bool
 ) -> None:
     headers = {"x-amzn-ErrorType": f"{kind}:http://internal.amazon.com/"} if kind else {}

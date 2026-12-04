@@ -131,7 +131,17 @@ async def read_body(response: httpx.Response, max_bytes: int) -> UpstreamRespons
         raise SendError(classify(exc)) from exc
     finally:
         await response.aclose()
-    return UpstreamResponse(response.status_code, dict(response.headers), body.getvalue())
+    return UpstreamResponse(
+        response.status_code, dict(response.headers), body.getvalue(), _path(response)
+    )
+
+
+def _path(response: httpx.Response) -> str:
+    """The path of the request an answer is for; empty when the response carries no request."""
+    try:
+        return response.request.url.path
+    except RuntimeError:  # httpx raises it for a response built without a request
+        return ""
 
 
 async def exchange(

@@ -72,7 +72,9 @@ _CALLERS = frozenset(
 #   header format is invalid".
 # - `missing_permissions` is our reading, as it was: that page has no such code, and the only page
 #   that names it (changelog of 2026-11-17, "Voice design permission") is about text-to-voice paths
-#   we do not call. We take it to be about the key on text-to-speech too.
+#   we do not call. We take it to be about the key on text-to-speech too. ElevenLabs' own CLI
+#   (github.com/elevenlabs/cli, onboard/auth.rs) reads a 401 or 403 with `detail.status`
+#   `missing_permissions` as a valid key without a permission.
 # Not counted, although each may be ours: a voice, a length or a quota (help page "API - Error Code
 # 400 or 401"), `unauthorized` ("Authentication is required to access this resource"),
 # `sign_in_required`, `insufficient_permissions` ("the required permissions for this action"), as
@@ -80,6 +82,9 @@ _CALLERS = frozenset(
 _KEY_CODES = frozenset(
     {"invalid_api_key", "missing_api_key", "invalid_authorization_header", "missing_permissions"}
 )
+# The live API answers a wrong key with `code` `unauthorized` and the reason only in the legacy
+# `status` (`invalid_api_key`, seen 2026-12-04), so behind this generic code `status` is read too.
+_GENERIC_CODE = "unauthorized"
 
 # Our key, its permissions or its empty balance, from elevenlabs.io/docs/eleven-api/resources/errors
 # (2026-11-25) and the help page "API - Error Code 400 or 401", whose `quota_exceeded` is "You have
@@ -320,6 +325,14 @@ def _map_error(resp: UpstreamResponse) -> UpstreamError:
     else:  # 401/402/403 are our key or plan; 5xx and the rest are the provider's
         mapped = ErrorCode.UPSTREAM_UNAVAILABLE
     retry = retry_after_seconds(resp.headers) if status == HTTPStatus.TOO_MANY_REQUESTS else None
-    return UpstreamError(
-        mapped, True, status, retry, message, code in _KEY_CODES, by_code_only=True
-    )
+    legacy = _legacy_status(resp.body) if code == _GENERIC_CODE else ""
+    fault = code in _KEY_CODES or legacy in _KEY_CODES
+    return UpstreamError(mapped, True, status, retry, message, fault, by_code_only=True)
+
+
+def _legacy_status(body: bytes) -> str:
+    """`detail.status`, the field the errors page calls legacy; empty when absent or not text."""
+    data = load_json(body)
+    detail = data.get("detail") if isinstance(data, Mapping) else None
+    found = detail.get("status") if isinstance(detail, Mapping) else None
+    return found if isinstance(found, str) else ""

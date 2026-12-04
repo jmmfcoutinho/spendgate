@@ -64,6 +64,20 @@ _OPERATOR_FAULTS = frozenset(
 # Our key, billing or model config, not the caller (protocol.md 4.2 rule 1): a Gemini API account
 # out of prepaid credit answers 402 RESOURCE_EXHAUSTED, whatever the status name says.
 _OPERATOR_STATUSES = frozenset({401, 402, 403, 404})
+# `ErrorInfo.reason` values that say our key, token, identity, project or billing is wrong, whatever
+# was sent, so the breaker counts them (ADR-0033, with the sources): googleapis
+# google/api/error_reason.proto, and the Gemini API's verification page for the last one. Any other
+# reason can answer a single request (RATE_LIMIT_EXCEEDED, SECURITY_POLICY_VIOLATED), or is unknown.
+_FAULT_REASONS = frozenset(
+    {
+        "API_KEY_INVALID", "API_KEY_SERVICE_BLOCKED", "API_KEY_HTTP_REFERRER_BLOCKED",
+        "API_KEY_IP_ADDRESS_BLOCKED", "API_KEY_ANDROID_APP_BLOCKED", "API_KEY_IOS_APP_BLOCKED",
+        "SERVICE_DISABLED", "BILLING_DISABLED", "CONSUMER_SUSPENDED", "CONSUMER_INVALID",
+        "GCP_SUSPENDED", "USER_PROJECT_DENIED", "RESOURCE_PROJECT_INVALID", "ACCOUNT_STATE_INVALID",
+        "ACCESS_TOKEN_EXPIRED", "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "ACCESS_TOKEN_TYPE_UNSUPPORTED",
+        "CREDENTIALS_MISSING", "IAM_PERMISSION_DENIED", "FREE_TIER_VERIFICATION_REQUIRED",
+    }
+)  # fmt: skip
 
 
 class GoogleProvider:
@@ -181,7 +195,7 @@ class GoogleProvider:
             code = ErrorCode.INVALID_REQUEST  # INVALID_ARGUMENT: the request itself was rejected
         text = as_text(dig(err, "message"))[:500]
         retry = retry_after_seconds(response.headers)
-        fault = _deployment_fault(status_name, reasons)
+        fault = _deployment_fault(response.status, status_name, reasons)
         return UpstreamError(code, True, response.status, retry, text, fault)
 
     @never_raises_least
@@ -199,15 +213,13 @@ class GoogleProvider:
         return billing.rejected(response, self.error(response), own=own, output=True, free=True)
 
 
-def _deployment_fault(status_name: str, reasons: tuple[str, ...]) -> bool:
+def _deployment_fault(status: int, status_name: str, reasons: tuple[str, ...]) -> bool:
     """Whether the answer fails for every caller, so the breaker counts it (ADR-0033).
 
-    A bad or blocked key (an `API_KEY_*` reason, even on a 400), a denial that names its reason
-    in an `ErrorInfo` (`SERVICE_DISABLED`, `IAM_PERMISSION_DENIED`, `CONSUMER_SUSPENDED`, ...), a
-    rejected token, or a missing model: the body names no other resource (media arrive inline).
+    A reason in `_FAULT_REASONS` (a bad key arrives as a 400), a 402 (out of prepaid credit: "every
+    API key linked to that billing account stops working"), a rejected token, or a missing model:
+    the body names no other resource (media arrive inline).
     """
-    if any(r.startswith("API_KEY") for r in reasons):
+    if status == HTTPStatus.PAYMENT_REQUIRED or not _FAULT_REASONS.isdisjoint(reasons):
         return True
-    if status_name == "PERMISSION_DENIED":
-        return any(reasons)
     return status_name in {"UNAUTHENTICATED", "NOT_FOUND"}

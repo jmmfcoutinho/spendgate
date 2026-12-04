@@ -200,11 +200,16 @@ class UpstreamRequest:
 
 @dataclass(frozen=True, slots=True)
 class UpstreamResponse:
-    """A complete (non-streamed) provider answer, or the head plus body of an error."""
+    """A complete (non-streamed) provider answer, or the head plus body of an error.
+
+    `path` is the URL path of the request it answers, without the query, when the transport knows
+    it; empty otherwise. An adapter whose codes mean something else on another path reads it.
+    """
 
     status: int
     headers: Mapping[str, str] = field(repr=False)
     body: bytes = field(repr=False)
+    path: str = ""
 
 
 @dataclass(frozen=True, slots=True)

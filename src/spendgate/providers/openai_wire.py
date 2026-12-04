@@ -102,4 +102,5 @@ class OpenAIWire:
         the hold."""
         own = billing.at_host(deployment.base_url, *billing.OPENAI)
         output = wire.may_have_output(response)
-        return billing.rejected(response, self.error(response), own=own, output=output)
+        ours = wire.error_code(response) in wire.FREE_CODES
+        return billing.rejected(response, self.error(response), own=own, output=output, ours=ours)

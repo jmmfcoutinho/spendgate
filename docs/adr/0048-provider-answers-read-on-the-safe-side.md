@@ -1,7 +1,8 @@
 # ADR-0048: A provider's usage and error codes are read on the safe side
 
 **Status:** Proposed (extends M-13, [ADR-0031](0031-transcription-output-ceiling.md) and
-[ADR-0033](0033-caller-caused-errors-do-not-open-the-breaker.md))
+[ADR-0033](0033-caller-caused-errors-do-not-open-the-breaker.md)); amended 2026-12-04: the legacy
+ElevenLabs `status` behind the code `unauthorized` (#147)
 **Date:** 2026-12-01
 
 ## Context
@@ -89,6 +90,15 @@ documentation allows. The pages were read on 2026-12-01.
   With the eleven codes of the table on six statuses that is 240 of 726 combinations, 120 each way. A quota code
   against another one also moves the client's error between `invalid_request` and
   `upstream_unavailable`.
+
+  Amended 2026-12-04 (#147): the live API answers a key that does not exist with
+  `{"type": "authentication_error", "code": "unauthorized", "status": "invalid_api_key"}`, so read
+  this way a wrong key never opened the breaker. Behind the generic code `unauthorized` the legacy
+  `status` is now read too: one of the four counted codes there counts towards the breaker. Being a
+  breaker fault, such an answer is also free on any status (M-28, ADR-0044: the answer says our key
+  is wrong). On a 401 that changes nothing, as a 401 with `unauthorized` was already free; on any
+  other status (a 403 with `unauthorized` and `invalid_api_key` or `missing_permissions`) it was
+  charged the hold and now costs nothing. The client's error is unchanged.
 
 - **An ElevenLabs 401 about the caller's text or voice ID format is charged the hold**, as the same code is on a 400,
   403, 404 or 422 (ADR-0044: ElevenLabs does not say what a rejection costs). Only five codes:

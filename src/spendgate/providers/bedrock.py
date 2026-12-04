@@ -80,32 +80,31 @@ _JSON_TYPE: Final = {"content-type": "application/json"}
 SNAPSHOT_SECONDS: Final = 30  # well inside botocore's 10-minute mandatory refresh window
 _SIGN_AT_MOST_SECONDS: Final = 300  # older means no `prepare` ran lately: `translate` asks inline
 _REVOKED = (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN)
-# Error types that mean our signing credentials, IAM grants or configured model are wrong, so the
-# breaker counts them (ADR-0033); the caller picks neither the model nor any other resource.
+# Error types that mean our signing credentials, AWS account or configured model are wrong, so the
+# breaker counts them (ADR-0033, with the sources); the caller picks neither the model nor any other
+# resource. Not AccessDeniedException: Converse and ConverseStream are separate IAM actions, and
+# the caller's `stream` picks one.
 _DEPLOYMENT_FAULTS: Final = frozenset(
     {
+        # Bedrock API reference, Common Error Types and Converse; the first and third seen live.
         "UnrecognizedClientException",
-        "InvalidSignatureException",
-        "IncompleteSignatureException",
-        "MissingAuthenticationTokenException",
         "ExpiredTokenException",
-        "AccessDeniedException",
-        "ResourceNotFoundException",
-    }
-)
-# More of our own signing, grant or account errors, from "Troubleshooting Amazon Bedrock API Error
-# Codes" (docs.aws.amazon.com/bedrock/latest/userguide/troubleshooting-api-error-codes.html). They
-# only decide the charge: the breaker keeps the shorter list above (ADR-0033).
-_OURS: Final = frozenset(
-    {
-        "FTUFormNotFilled",
         "IncompleteSignature",
+        "IncompleteSignatureException",
+        "OptInRequired",
+        "ResourceNotFoundException",
+        # Bedrock user guide, "Troubleshooting Amazon Bedrock API Error Codes".
         "InvalidClientTokenId",
-        "NotAuthorized",
-        "RequestExpired",
+        "FTUFormNotFilled",
         "MPAgreementBeingCreated",
+        # AWS-wide signature codes (aws-sdk-cpp CoreErrors), not on a Bedrock Runtime page.
+        "InvalidSignatureException",
+        "MissingAuthenticationTokenException",
     }
 )
+# More of our own grant or signing errors, from the same troubleshooting page. They only decide the
+# charge (nothing, ADR-0044): one may answer a single request, so the breaker does not count them.
+_OURS: Final = frozenset({"AccessDeniedException", "NotAuthorized", "RequestExpired"})
 _CHAIN: Final = "aws"  # one credential source per adapter: one lock key
 
 

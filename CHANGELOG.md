@@ -154,6 +154,29 @@ file:
   content coding, or a gzip stream cut short, is refused as a failed download (exit 5). No effect on
   money.
 
+- A wrong ElevenLabs key now opens the deployment's circuit breaker again, and traffic moves to the
+  next deployment. The API answers it with the generic code `unauthorized` and the reason only in
+  the legacy `status` (`invalid_api_key`), which was not read, so each call failed with `502
+  upstream_unavailable` and the breaker stayed closed. Such an answer is now free on any status, as
+  the other wrong-key answers are (M-28): on a 401 nothing changes, while on another status (a 403
+  with `unauthorized` and `invalid_api_key` or `missing_permissions`) it was charged the hold (#147,
+  ADR-0048).
+- The provider error codes that open a deployment's circuit breaker are now each confirmed by the
+  provider's documentation, its SDK or a live answer, with the source in ADR-0033; most had been
+  written from memory (#147). No longer counted, because a caller's request can cause them or no
+  source shows them: Bedrock `AccessDeniedException` (streaming is a separate IAM action), Azure
+  `PermissionDenied` and `AuthenticationTypeDisabled` (both documented as 401s, which still count)
+  and OpenAI's codes on Azure, OpenAI `unsupported_country_region_territory`, and a Google
+  `PERMISSION_DENIED` whose reason is not about a key, token, identity, project or billing. Azure
+  `DeploymentNotFound` counts only where the request path names the deployment (the classic chat,
+  embeddings and audio paths); on the classic Responses path and every v1 path the deployment is
+  named in the body and the caller picks the endpoint, so it no longer counts there. Now counted: a Google 402 (prepaid credit used up), Bedrock `InvalidClientTokenId`,
+  `IncompleteSignature`, `OptInRequired`, `MPAgreementBeingCreated` and `FTUFormNotFilled`. A
+  misconfiguration behind a code no longer counted (a Bedrock role without access to the model)
+  fails each call with `502 upstream_unavailable` and does not move traffic to the next deployment.
+  What these answers cost is unchanged, except Bedrock `OptInRequired`, now free like the other
+  account errors (M-28). A 401, 408, 5xx or connection failure counts as before.
+
 ### Security
 
 - Container image: OpenSSL (`libssl3t64`, `openssl`, `openssl-provider-legacy`) is upgraded to

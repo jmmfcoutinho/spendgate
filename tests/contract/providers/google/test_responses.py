@@ -306,6 +306,15 @@ def google_error(status: int, name: str, *reasons: str) -> UpstreamResponse:
         (google_error(403, "PERMISSION_DENIED", "API_KEY_SERVICE_BLOCKED"), True),
         (google_error(403, "PERMISSION_DENIED", "SERVICE_DISABLED"), True),
         (google_error(403, "PERMISSION_DENIED", "IAM_PERMISSION_DENIED"), True),
+        (google_error(403, "PERMISSION_DENIED", "BILLING_DISABLED"), True),
+        (google_error(403, "PERMISSION_DENIED", "FREE_TIER_VERIFICATION_REQUIRED"), True),
+        (google_error(402, "RESOURCE_EXHAUSTED"), True),  # no prepaid credit: every key stops
+        # A reason that can answer one request, or one we do not know, is not a fault.
+        (google_error(403, "PERMISSION_DENIED", "RATE_LIMIT_EXCEEDED"), False),
+        (google_error(403, "PERMISSION_DENIED", "SECURITY_POLICY_VIOLATED"), False),
+        (google_error(403, "PERMISSION_DENIED", "API_KEY_SOMETHING_NEW"), False),
+        (google_error(403, "PERMISSION_DENIED", "SOMETHING_NEW"), False),
+        (google_error(429, "RESOURCE_EXHAUSTED", "RATE_LIMIT_EXCEEDED"), False),
         (google_error(401, "UNAUTHENTICATED"), True),
         (google_error(404, "NOT_FOUND"), True),  # the configured model: media arrive inline
         (google_error(403, "PERMISSION_DENIED"), False),  # no ErrorInfo: may answer this request
