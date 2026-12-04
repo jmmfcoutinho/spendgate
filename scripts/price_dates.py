@@ -8,34 +8,38 @@ that wrote its block from it alone dropped the entry of every price that changed
 of past calls named an entry the catalog no longer had, and a lookup before the new date found no
 price at all (#172).
 
-`keep_unchanged_dates` merges a freshly rendered block with the bundled block it replaces:
+`keep_unchanged_dates` merges a freshly rendered block with the bundled block it replaces, one id
+at a time. It reads Regions as lookup does (`core/price_regions.py`, ADR-0028): a Region-scoped
+entry prices the Regions it lists and wins over every entry without `regions` whatever their
+dates; an entry without `regions` prices every other Region and a deployment without one ("any
+other Region" below). The Regions of an id are those any of its entries lists, old or new.
 
-1. Unchanged price, bundled date. An entry keeps the bundled `effective_from` when every bundled
-   entry of the same id that is current in one of its Regions (a Region-less entry prices them
-   all) has the same price, and at least one does. Everything an entry holds counts as its price
-   except the dates, the `note` (it counts Regions, which change without the price) and
-   `regions`: a changed meter, currency, mode, limit, retirement date or any field added later
-   takes the provider's date, as does a new id or a Region a bundled entry of the id priced
-   differently. A Region no bundled entry of the id priced joins the entry with its date. A
-   bundled entry is history, not current, in a Region a later bundled entry of its id prices in
-   the same tier (a Region-less entry: once a later Region-less entry exists).
-2. A new price never rewrites one already bundled. Any other entry is dated the later of the
-   provider's date and the day after the latest bundled entry of its id in the same tier that
-   prices one of its Regions (Region-less: the latest Region-less one). A provider that back-dates
-   a price to before the bundled one therefore gets it in force from the next day: the bundled
-   price stays what calls up to then were charged, and two entries of one id and date never share
-   a Region, which the catalog refuses.
-3. The bundled entry stays. A readable bundled entry is carried into the block unchanged (its
-   `checked_on` and `note` too), just before the first entry of its id, when it is still needed
-   for its dates and keeping it changes no current price: Region-scoped, every Region it lists is
-   listed by a new entry dated after it, or by one of its own date at its own price (that Region
-   is then taken out of the new entry, which is left out if no Region remains), and at least one
-   by a later entry; Region-less, the id has a Region-less new entry and every one is dated after
-   it. So a lookup before the new date still finds the old price, and the `price_id` of past calls
-   still names an entry. A bundled entry is dropped, as before, when one of its Regions is no
-   longer priced, or is now priced by a Region-less entry, or when its id is gone: keeping it would
-   price those calls at the old price forever (Region-scoped entries win over Region-less ones
-   whatever their dates; ADR-0028). Its history goes with it.
+1. Unchanged price, bundled date. A new entry keeps the bundled `effective_from` when, for every
+   Region it prices (an entry without `regions`: any other Region and each Region only bundled
+   entries list), the bundled entry lookup picks today has its price, and there is at least one.
+   It takes the latest of their dates. Everything an entry holds counts as its price except the
+   dates, the `note` (it counts Regions, which change without the price) and `regions`: a changed
+   meter, currency, mode, limit, retirement date or any field added later takes the provider's
+   date, as does a new id. A Region no bundled entry priced joins the entry with its date.
+2. A new price never rewrites one already bundled. Any other new entry is dated the later of the
+   provider's date and the day after the latest bundled entry lookup picks today for one of its
+   Regions. A provider that back-dates a price to on or before the bundled one therefore gets it
+   in force from the next day: the bundled price stays what calls up to then were charged.
+3. The bundled prices stay. For each Region (and any other Region) a new entry prices from date
+   D, every bundled entry lookup picked for it on a day before D is kept, so a lookup before D
+   finds the old price and from D the new one. A kept Region-scoped entry lists only the Regions
+   it is kept for (its other lines unchanged, so `<id>@<date>~<region>` still names it); a kept
+   entry without `regions` stays as it was when any other Region needs it, and gets a
+   Region-scoped copy (the same `<id>@<date>`) for each Region it priced before D that a
+   Region-scoped entry now prices, since an entry without `regions` cannot stop at D for one
+   Region. When a Region kept Region-scoped history but only the new entry without `regions`
+   prices it now, that entry also gets a Region-scoped copy at D for it, or the kept entry would
+   win over it for ever. Kept entries keep their `checked_on` and `note` and come just before the
+   first new entry of their id.
+4. What cannot be kept. A Region no new entry prices (no longer sold, or any other Region once
+   the id has no entry without `regions`), and an id that is gone, lose their bundled entries:
+   kept, they would go on charging the old price there, since an entry has no end date. The price
+   watch lists them (`scripts/price_watch.py`).
 
 Running it again on the same data changes nothing. `checked_on` is not decided here.
 
@@ -43,13 +47,13 @@ Standard library only, so the Azure importer stays free of dependencies. It read
 importers render it: `  - id: ` opens an entry, a field is one line indented four spaces, and a
 line indented deeper continues the field above it (a long `regions` list). Comment lines may
 follow an entry's last field (the block's end marker does). Any other line, a comment inside an
-entry or a Region that is not a plain name makes the entry unreadable, and an unreadable entry
-never keeps, gives or moves a date and is never kept: the provider's date stands, and an id with
-an unreadable new entry keeps no bundled entry.
+entry, a Region that is not a plain name or a missing date makes the entry unreadable. An id with
+an unreadable entry, old or new, or with two new entries without `regions`, is left as rendered:
+the provider's dates stand and no bundled entry of it is kept.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
 from typing import NamedTuple
 
@@ -60,8 +64,12 @@ _CONTINUED = re.compile(r"^     +[^\s#]")
 _REGION = re.compile(r"^[a-z0-9-]+$")
 _DAY = re.compile(r'^"(\d{4}-\d{2}-\d{2})"$')
 _DATE = re.compile(r'^    effective_from: "\d{4}-\d{2}-\d{2}"$')
+_CHECKED = re.compile(r'^    checked_on: "[0-9-]*"$', re.MULTILINE)
 _REGIONS = "    regions: ["
 _WIDTH = 118
+_TODAY_ON = "9999-12-31"  # a day after every date: what lookup picks from now on
+
+type Where = str | None  # a Region, or None: any other Region (the tier without `regions`)
 
 
 class Entry(NamedTuple):
@@ -73,153 +81,159 @@ class Entry(NamedTuple):
 
 class _Lines(NamedTuple):
     entry: Entry
-    lines: list[str]
+    lines: list[str]  # its own lines, without the comments after it
+    tail: list[str]  # the comments after it (the block's end marker)
 
 
 def keep_unchanged_dates(block: str, previous: str | None) -> str:
-    """`block` dated against `previous`, with the entries of `previous` still needed (see above)."""
+    """`block` dated against `previous`, with the bundled prices it replaces (see above)."""
     if not previous:
         return block
-    bundled = [_Lines(_entry(ls), _own(ls)) for ls in _entries(previous.splitlines(True))[1:]]
-    old = [b.entry for b in bundled]
+    old = [_split(ls) for ls in _entries(previous.splitlines(keepends=True))[1:]]
     head, *rendered = _entries(block.splitlines(keepends=True))
-    fresh = [_dated(_Lines(_entry(lines), lines), old) for lines in rendered]
-    kept = [b for b in bundled if _still_needed(b.entry, [f.entry for f in fresh])]
-    taken: dict[tuple[str, str], frozenset[str]] = {}
-    for k in kept:
-        key = (k.entry.id, k.entry.effective_from)
-        taken[key] = taken.get(key, frozenset()) | (k.entry.regions or frozenset())
-    out, placed = list(head), set()
+    fresh = [_split(ls) for ls in rendered]
+    plans = {
+        i: _plan([o for o in old if o.entry.id == i], [f for f in fresh if f.entry.id == i])
+        for i in dict.fromkeys(f.entry.id for f in fresh)
+    }
+    out, next_of = list(head), dict.fromkeys(plans, 0)
     for f in fresh:
-        if f.entry.id not in placed:
-            placed.add(f.entry.id)
-            out += [line for k in kept if k.entry.id == f.entry.id for line in k.lines]
-        gone = taken.get((f.entry.id, f.entry.effective_from), frozenset())
-        out += _without(f, gone)
+        history, outputs = plans[f.entry.id]
+        if next_of[f.entry.id] == 0:
+            out += history
+        out += outputs[next_of[f.entry.id]]
+        next_of[f.entry.id] += 1
     _check_no_overlap(out)
     return "".join(out)
 
 
 def history_keys(previous: str | None) -> set[tuple[str, str, frozenset[str] | None]]:
-    """(id, effective_from, regions) of the entries of `previous` that are history, not current."""
+    """(id, effective_from, regions) of the readable entries of `previous` lookup picks no more."""
     if not previous:
         return set()
     old = [_entry(lines) for lines in _entries(previous.splitlines())[1:]]
-    return {(e.id, e.effective_from, e.regions) for e in old if _superseded(e, old)}
+    found = set()
+    for id_ in dict.fromkeys(e.id for e in old):
+        mine = [e for e in old if e.id == id_ and _usable(e)]
+        now = {_pick(mine, r, _TODAY_ON) for r in [None, *_listed(mine)]}
+        found |= {(e.id, e.effective_from, e.regions) for e in mine if e not in now}
+    return found
 
 
-def kept_date(entry: Entry, bundled: Sequence[Entry]) -> str | None:
-    """The bundled date `entry` keeps, or None when it takes the provider's.
+def without_checked_on(block: str) -> str:
+    """`block` with every `checked_on` blanked, so `--check` ignores the day of each check."""
+    return _CHECKED.sub('    checked_on: ""', block)
 
-    Only the bundled entries current in a Region `entry` prices count: one that later bundled
-    entries replaced there is history, whatever its price.
-    """
-    if entry.price is None:
-        return None
-    same = [
-        b
-        for b in bundled
-        if b.id == entry.id
-        and _overlap(b.regions, entry.regions)
-        and not _superseded(b, bundled, entry.regions)
+
+def _plan(old: Sequence[_Lines], fresh: Sequence[_Lines]) -> tuple[list[str], list[list[str]]]:
+    """One id: the bundled lines to keep, then each new entry's lines (dated, with copies)."""
+    as_rendered = [f.lines + f.tail for f in fresh]
+    plain = [f for f in fresh if f.entry.regions is None]
+    if len(plain) > 1 or not all(_usable(x.entry) for x in (*old, *fresh)):
+        return [], as_rendered
+    bundled = [o.entry for o in old]
+    listed_new = _listed(f.entry for f in fresh)
+    others = sorted(_listed(bundled) - listed_new)  # priced now, if at all, without `regions`
+
+    def prices(entry: Entry) -> list[Where]:
+        if entry.regions is None:
+            return [None, *others]
+        listed: list[Where] = [r for r in sorted(entry.regions)]
+        return listed
+
+    dated = [_dated(f, [_pick(bundled, r, _TODAY_ON) for r in prices(f.entry)]) for f in fresh]
+    owner: dict[Where, _Lines] = {r: f for f in dated for r in prices(f.entry)}
+    keep: dict[int, set[str]] = {}  # bundled entry -> the Regions it is kept for
+    plain_kept: set[int] = set()  # bundled entries without `regions` kept as they are
+    copies: set[str] = set()  # Regions the new entry without `regions` gets a copy for
+    days = sorted({e.effective_from for e in bundled})
+    for region in [None, *sorted(_listed(bundled) | listed_new)]:
+        if (now := owner.get(region)) is None:
+            continue  # no longer priced: its history cannot be kept (point 4)
+        before = {_pick(bundled, region, t) for t in days if t < now.entry.effective_from} - {None}
+        indexes = {bundled.index(e) for e in before if e is not None}
+        if region is None:
+            plain_kept |= indexes
+        elif now.entry.regions is not None or any(bundled[i].regions for i in indexes):
+            for i in indexes:
+                keep.setdefault(i, set()).add(region)
+            if now.entry.regions is None:
+                copies.add(region)
+    history: list[str] = []
+    for i, o in enumerate(old):
+        if i in plain_kept:
+            history += o.lines
+        if i in keep:
+            history += _with_regions(o.lines, keep[i])
+    outputs = [
+        f.lines + (_with_regions(f.lines, copies) if copies and f.entry.regions is None else [])
+        for f in dated
     ]
-    if not same or any(b.price != entry.price or not b.effective_from for b in same):
-        return None
-    return max(b.effective_from for b in same)
+    return history, [lines + f.tail for lines, f in zip(outputs, dated, strict=True)]
 
 
-def after_bundled(entry: Entry, bundled: Sequence[Entry]) -> str | None:
-    """The provider's date, or the day after the latest bundled entry it would supersede."""
-    if entry.price is None or not entry.effective_from:
-        return None
-    before = [
-        b.effective_from
-        for b in bundled
-        if b.id == entry.id and b.price is not None and b.effective_from and _same_tier(b, entry)
-    ]
-    if not before:
-        return None
-    floor = (date.fromisoformat(max(before)) + timedelta(days=1)).isoformat()
-    return max(entry.effective_from, floor)
-
-
-def _dated(fresh: _Lines, old: Sequence[Entry]) -> _Lines:
-    day = kept_date(fresh.entry, old) or after_bundled(fresh.entry, old)
-    if day is None or day == fresh.entry.effective_from:
+def _dated(fresh: _Lines, now: Sequence[Entry | None]) -> _Lines:
+    """`fresh` with the bundled date it keeps (point 1) or a date after the bundled ones (2)."""
+    picked = [e for e in now if e is not None]
+    if not picked:
         return fresh
-    return _Lines(
-        fresh.entry._replace(effective_from=day), [_redated(line, day) for line in fresh.lines]
-    )
+    latest = max(e.effective_from for e in picked)
+    if all(e.price == fresh.entry.price for e in picked):
+        day = latest
+    else:
+        after = (date.fromisoformat(latest) + timedelta(days=1)).isoformat()
+        day = max(fresh.entry.effective_from, after)
+    if day == fresh.entry.effective_from:
+        return fresh
+    lines = [_redated(line, day) for line in fresh.lines]
+    return _Lines(fresh.entry._replace(effective_from=day), lines, fresh.tail)
 
 
-def _superseded(
-    entry: Entry, bundled: Sequence[Entry], within: frozenset[str] | None = None
-) -> bool:
-    """Whether later entries of `bundled` price every Region `entry` prices, in its tier.
-
-    With `within`, only the Regions `entry` prices among those (None: every Region).
-    """
-    if entry.price is None or not entry.effective_from:
-        return False
-    later = [
-        b
-        for b in bundled
-        if b.id == entry.id and b.price is not None and b.effective_from > entry.effective_from
-    ]
-    if entry.regions is None:
-        return any(b.regions is None for b in later)
-    shared = entry.regions if within is None else entry.regions & within
-    return all(any(b.regions is not None and r in b.regions for b in later) for r in shared)
+def _pick(entries: Sequence[Entry], region: Where, day: str) -> Entry | None:
+    """The entry lookup takes for `region` on `day` (`core/price_regions.pick`)."""
+    live = [e for e in entries if e.effective_from <= day]
+    if region is not None:
+        scoped = [e for e in live if e.regions is not None and region in e.regions]
+        if scoped:
+            return max(scoped, key=lambda e: e.effective_from)
+    plain = [e for e in live if e.regions is None]
+    return max(plain, key=lambda e: e.effective_from) if plain else None
 
 
-def _still_needed(entry: Entry, fresh: Sequence[Entry]) -> bool:
-    """Whether the bundled `entry` stays: needed for its dates, and changing no current price."""
-    mine = [f for f in fresh if f.id == entry.id]
-    if entry.price is None or not entry.effective_from or not mine:
-        return False
-    if any(f.price is None or not f.effective_from for f in mine):
-        return False
-    if entry.regions is None:
-        plain = [f for f in mine if f.regions is None]
-        return bool(plain) and all(f.effective_from > entry.effective_from for f in plain)
-    later = False
-    for region in entry.regions:
-        listing = [f for f in mine if f.regions is not None and region in f.regions]
-        if not listing:
-            return False  # no longer priced, or priced by a Region-less entry
-        for f in listing:
-            if f.effective_from > entry.effective_from:
-                later = True
-            elif f.effective_from < entry.effective_from or f.price != entry.price:
-                return False
-    return later
+def _listed(entries: Iterable[Entry]) -> set[str]:
+    return {r for e in entries for r in e.regions or ()}
 
 
-def _without(fresh: _Lines, gone: frozenset[str]) -> list[str]:
-    """`fresh`'s lines without the Regions a kept bundled entry of its id and date prices."""
-    if fresh.entry.regions is None or not gone & fresh.entry.regions:
-        return fresh.lines
-    names = _region_names(fresh.lines)
-    left = [r for r in names if r not in gone]
-    if not left:
-        return fresh.lines[len(_own(fresh.lines)) :]  # the comments after it (the end marker)
+def _usable(entry: Entry) -> bool:
+    return entry.price is not None and bool(entry.effective_from)
+
+
+def _with_regions(lines: Sequence[str], regions: set[str]) -> list[str]:
+    """`lines` listing only `regions`: the entry's own order kept, or added after the date."""
+    names = _region_names(lines)
+    if names is not None and set(names) == regions:
+        return list(lines)
+    wanted = [r for r in names if r in regions] if names is not None else sorted(regions)
     out: list[str] = []
     skipping = False
-    for line in fresh.lines:
+    for line in lines:
         if line.startswith(_REGIONS):
-            out += [f"{text}\n" for text in _region_lines(left)]
+            out += [f"{text}\n" for text in _region_lines(wanted)]
             skipping = True
-        elif skipping and _CONTINUED.match(line.rstrip("\n")):
             continue
-        else:
-            skipping = False
-            out.append(line)
+        if skipping and _CONTINUED.match(line.rstrip("\n")):
+            continue
+        skipping = False
+        out.append(line)
+        if names is None and _DATE.match(line.rstrip("\n")):
+            out += [f"{text}\n" for text in _region_lines(wanted)]
     return out
 
 
-def _region_names(lines: Sequence[str]) -> list[str]:
-    fields = _fields(lines[1:]) or {}
-    text = fields.get("regions", "")
+def _region_names(lines: Sequence[str]) -> list[str] | None:
+    text = (_fields(lines[1:]) or {}).get("regions")
+    if text is None:
+        return None
     return [r.strip() for r in text.removeprefix("[").removesuffix("]").split(",")]
 
 
@@ -253,16 +267,6 @@ def _check_no_overlap(lines: Sequence[str]) -> None:
             seen[key] |= e.regions
 
 
-def _overlap(a: frozenset[str] | None, b: frozenset[str] | None) -> bool:
-    return a is None or b is None or bool(a & b)
-
-
-def _same_tier(a: Entry, b: Entry) -> bool:
-    if a.regions is None or b.regions is None:
-        return a.regions is None and b.regions is None
-    return bool(a.regions & b.regions)
-
-
 def _entries(lines: Sequence[str]) -> list[list[str]]:
     """The lines before the first entry, then each entry's lines."""
     out: list[list[str]] = [[]]
@@ -273,12 +277,14 @@ def _entries(lines: Sequence[str]) -> list[list[str]]:
     return out
 
 
-def _own(lines: Sequence[str]) -> list[str]:
-    """An entry's lines without the comments after its last field (the block's end marker)."""
+def _split(lines: Sequence[str]) -> _Lines:
+    """An entry, its own lines and the comments after its last field (the block's end marker)."""
     body = list(lines)
+    tail: list[str] = []
     while body and body[-1].startswith("  #"):
-        body.pop()
-    return [line if line.endswith("\n") else line + "\n" for line in body]
+        tail.insert(0, body.pop())
+    own = [line if line.endswith("\n") else line + "\n" for line in body]
+    return _Lines(_entry(own), own, tail)
 
 
 def _entry(lines: Sequence[str]) -> Entry:

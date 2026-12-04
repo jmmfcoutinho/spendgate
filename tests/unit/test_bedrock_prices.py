@@ -423,6 +423,52 @@ def test_a_price_change_keeps_the_old_entry_and_adds_a_dated_one(
     assert catalog.read_text(encoding="utf-8") == written
 
 
+@pytest.mark.parametrize("change", ["made equal", "split"])
+def test_a_price_moving_between_one_and_several_entries_keeps_each_region_its_history(
+    tmp_path: Path, change: str
+) -> None:
+    """One entry without `regions` while every Region has one price, one per price otherwise."""
+    pl, models, catalog = copy_data(tmp_path), tmp_path / "models.yaml", tmp_path / "prices.yaml"
+    shutil.copy(DATA / "catalog.yaml", catalog)
+    table = (DATA / "models.yaml").read_text(encoding="utf-8")
+    models.write_text(table.replace("[eu-west-1, eu-west-2, us-east-1]", "[eu-west-2, us-east-1]"))
+    args = ["--from-dir", str(pl), "--models", str(models), "--catalog", str(catalog)]
+    london = pl / AB / "eu-west-2.json"
+    own = london.read_text("utf-8")
+    equal = own.replace('"0.0009610000"', '"0.0006200000"')
+    equal = equal.replace('"0.0028675000"', '"0.0018500000"')  # us-east-1's prices
+    first, then = (equal, own) if change == "split" else (own, equal)
+    london.write_text(first, "utf-8")
+    assert bp.main([*args, "--write", "--today", TODAY]) == 0
+    block = yaml.safe_load("models:\n" + bp.split_catalog(catalog.read_text("utf-8"))[1])
+    shapes = [e.get("regions") for e in block["models"] if e["id"] == "bedrock/deepseek.v3.2"]
+    assert shapes == ([None] if change == "split" else [["eu-west-2"], ["us-east-1"]])
+    london.write_text(then, "utf-8")
+    for path in pl.glob("*/*-*-*.json"):
+        text = path.read_text(encoding="utf-8").replace("2026-11-01T", "2026-12-01T")
+        path.write_text(text, "utf-8")
+    assert bp.main([*args, "--write", "--today", "2026-12-02"]) == 0
+    written = catalog.read_text(encoding="utf-8")
+    prices = parse([yaml.safe_load(written)], "0" * 64, ledger_currency="USD")
+
+    def deepseek(when: int, region: str) -> Decimal | None:
+        return prices.lookup("bedrock", "deepseek.v3.2", when, region).meters.input_per_mtok
+
+    before = "0.62" if change == "split" else "0.961"
+    after = "0.961" if change == "split" else "0.62"
+    assert [deepseek(NOV_1, r) for r in ("us-east-1", "eu-west-2")] == [
+        Decimal("0.62"),
+        Decimal(before),
+    ]
+    assert [deepseek(DEC_2, r) for r in ("us-east-1", "eu-west-2")] == [
+        Decimal("0.62"),
+        Decimal(after),
+    ]
+    assert bp.main([*args, "--check"]) == 0  # a second run proposes nothing
+    assert bp.main([*args, "--write", "--today", "2026-12-02"]) == 0
+    assert catalog.read_text(encoding="utf-8") == written
+
+
 def test_a_catalog_without_exactly_one_block_is_refused(tmp_path: Path) -> None:
     catalog = tmp_path / "prices.yaml"
     catalog.write_text("models: []\n", encoding="utf-8")

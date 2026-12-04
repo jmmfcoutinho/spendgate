@@ -11,13 +11,16 @@ prices.
 import re
 from datetime import datetime
 from decimal import Decimal
+from functools import cache
 from importlib import resources
 from typing import Any
 
+import bedrock_prices
 import pytest
 import yaml
+from price_dates import keep_unchanged_dates
 
-from spendgate.core.catalog import parse
+from spendgate.core.catalog import Catalog, parse
 
 GEOGRAPHIC = ("us", "ca", "eu", "au", "jp", "in")
 # Inference profiles on bedrock-runtime per AWS's model cards (2026-11-26); "" = bare id.
@@ -38,9 +41,12 @@ STANDARD = Decimal("1.1")  # geographic or in-Region over global, in every comme
 NOW_MS = 1_795_651_200_000  # 2026-11-26
 
 
-def bundled() -> list[dict[str, Any]]:
-    text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
-    models: list[dict[str, Any]] = yaml.safe_load(text)["models"]
+def shipped() -> str:
+    return (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
+
+
+def bundled(text: str | None = None) -> list[dict[str, Any]]:
+    models: list[dict[str, Any]] = yaml.safe_load(text or shipped())["models"]
     return [e for e in models if e["id"].startswith("bedrock/")]
 
 
@@ -50,21 +56,35 @@ def split(model_id: str) -> tuple[str, str]:
     return prefix.removesuffix("."), name
 
 
-def claude_5() -> list[dict[str, Any]]:
-    return [e for e in bundled() if CLAUDE_5.fullmatch(split(e["id"])[1])]
+def claude_5(text: str | None = None) -> list[dict[str, Any]]:
+    return [e for e in bundled(text) if CLAUDE_5.fullmatch(split(e["id"])[1])]
 
 
-def test_bedrock_claude_5_profiles_are_the_ones_aws_offers_per_model() -> None:
-    found: dict[str, set[str]] = {}
-    for entry in claude_5():
-        prefix, name = split(entry["id"])
-        found.setdefault(name, set()).add(prefix)
-    assert found == PROFILES
+def ms(day: str) -> int:
+    return int(datetime.fromisoformat(f"{day}T00:00:00+00:00").timestamp()) * 1000
 
 
-@pytest.mark.parametrize("name", sorted(PROFILES))
-def test_every_standard_bedrock_price_is_1_1x_the_global_price_meter_by_meter(name: str) -> None:
-    entries = [e for e in claude_5() if split(e["id"])[1] == name]
+@cache
+def catalog(text: str | None = None) -> Catalog:
+    return parse([yaml.safe_load(text or shipped())], "0" * 64, ledger_currency="USD")
+
+
+def current(entries: list[dict[str, Any]], text: str | None = None) -> list[dict[str, Any]]:
+    """The entries lookup takes once every bundled entry is in force: no older price kept (#172)."""
+    last = ms(max(e["effective_from"] for e in bundled(text)))
+    out = []
+    for e in entries:
+        model = e["id"].removeprefix("bedrock/")
+        found = [
+            catalog(text).lookup("bedrock", model, last, r) for r in e.get("regions") or [None]
+        ]
+        if any(f.price_id == f"{e['id']}@{e['effective_from']}" for f in found):
+            out.append(e)
+    return out
+
+
+def check_standard_is_1_1x_global(name: str, text: str | None = None) -> None:
+    entries = [e for e in current(claude_5(text), text) if split(e["id"])[1] == name]
     (world,) = [e for e in entries if split(e["id"])[0] == "global"]
     assert world["deployment_type"] == "global"
     for entry in entries:
@@ -79,6 +99,33 @@ def test_every_standard_bedrock_price_is_1_1x_the_global_price_meter_by_meter(na
             assert Decimal(value) == expected, (prefix, name, meter)
         assert entry.get("long_context") == world.get("long_context")
         assert entry["limits"] == world["limits"]
+
+
+def check_every_entry_resolves(text: str | None = None) -> None:
+    """Each entry from its own date; and its id from then on, today included once begun."""
+    for raw in bundled(text):
+        region = raw["regions"][0] if raw.get("regions") else None
+        model = raw["id"].removeprefix("bedrock/")
+        since = ms(raw["effective_from"])
+        entry = catalog(text).lookup("bedrock", model, since, region)
+        assert entry.price_id == f"{raw['id']}@{raw['effective_from']}"
+        assert entry.limits is not None
+        assert entry.limits.max_output_tokens == raw["limits"]["max_output_tokens"]
+        assert entry.meters.input_per_mtok == Decimal(raw["meters"]["input_per_mtok"])
+        assert catalog(text).lookup("bedrock", model, max(NOW_MS, since), region).id == raw["id"]
+
+
+def test_bedrock_claude_5_profiles_are_the_ones_aws_offers_per_model() -> None:
+    found: dict[str, set[str]] = {}
+    for entry in claude_5():
+        prefix, name = split(entry["id"])
+        found.setdefault(name, set()).add(prefix)
+    assert found == PROFILES
+
+
+@pytest.mark.parametrize("name", sorted(PROFILES))
+def test_every_standard_bedrock_price_is_1_1x_the_global_price_meter_by_meter(name: str) -> None:
+    check_standard_is_1_1x_global(name)
 
 
 def test_only_haiku_5_5_has_the_long_context_surcharge_among_bedrock_claude_models() -> None:
@@ -99,19 +146,36 @@ def test_only_haiku_5_5_has_the_long_context_surcharge_among_bedrock_claude_mode
 def test_every_bedrock_entry_resolves_from_its_date_and_its_id_today_in_a_region_it_prices() -> (
     None
 ):
-    """An entry kept for an older price (#172) resolves from its own date, not today."""
-    text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
-    catalog = parse([yaml.safe_load(text)], "0" * 64, ledger_currency="USD")
-    for raw in bundled():
-        region = raw["regions"][0] if raw.get("regions") else None
-        model = raw["id"].removeprefix("bedrock/")
-        since = datetime.fromisoformat(f"{raw['effective_from']}T00:00:00+00:00")
-        entry = catalog.lookup("bedrock", model, int(since.timestamp()) * 1000, region)
-        assert entry.price_id == f"{raw['id']}@{raw['effective_from']}"
-        assert entry.limits is not None
-        assert entry.limits.max_output_tokens == raw["limits"]["max_output_tokens"]
-        assert entry.meters.input_per_mtok == Decimal(raw["meters"]["input_per_mtok"])
-        assert catalog.lookup("bedrock", model, NOW_MS, region).id == raw["id"]  # priced today
+    check_every_entry_resolves()
+
+
+def repriced(day: str) -> str:
+    """The shipped catalog as the importer would write it after AWS doubles Claude Opus 5's
+    prices from `day` and adds a model priced from that day (#172): older entries kept."""
+    text = shipped()
+    before, block, after = bedrock_prices.split_catalog(text)
+    head, *entries = block.split("  - id: ")
+    fresh = [head]
+    for body in entries:
+        new = body
+        if body.split("\n", 1)[0].endswith("anthropic.claude-opus-5"):
+            new = re.sub(r'effective_from: "[0-9-]+"', f'effective_from: "{day}"', new)
+            new = re.sub(
+                r'(_per_mtok): "([0-9.]+)"', lambda m: f'{m[1]}: "{Decimal(m[2]) * 2}"', new
+            )
+            if new.startswith("bedrock/global."):
+                added = new.replace("anthropic.claude-opus-5\n", "zz.added-model\n", 1)
+                fresh.append(added.split(bedrock_prices.END)[0])
+        fresh.append(new)
+    return before + keep_unchanged_dates("  - id: ".join(fresh), block) + after
+
+
+def test_the_checks_hold_after_a_claude_5_price_change_and_a_model_added_later() -> None:
+    text = repriced("2026-12-10")
+    opus = [e for e in claude_5(text) if split(e["id"])[1] == "claude-opus-5"]
+    assert len(opus) == 2 * len(PROFILES["claude-opus-5"])  # the old prices kept
+    check_standard_is_1_1x_global("claude-opus-5", text)
+    check_every_entry_resolves(text)
 
 
 def test_claude_5_limits_on_bedrock_are_the_model_cards() -> None:

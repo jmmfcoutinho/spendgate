@@ -128,6 +128,18 @@ def test_a_new_price_beside_the_kept_old_entry_is_told_apart_from_a_change() -> 
     assert "- new price, older entries kept (1): `bedrock/model-a`" in body
 
 
+def test_a_bundled_price_no_entry_gives_any_more_is_listed_by_its_price_id() -> None:
+    after = CATALOG.replace(  # the Region-less bedrock entry became a us-east-1 one
+        '    meters: {input_per_mtok: "1"',
+        '    regions: [us-east-1]\n    meters: {input_per_mtok: "1"',
+    )
+    change = pw.compare(CATALOG, after)
+    assert change.dropped == ["bedrock/model-a@2026-11-01"]
+    body = pw.render_body({"bedrock_prices.py": change}, "", None)
+    assert "no entry prices their Region now (#172) (1): `bedrock/model-a@2026-11-01`" in body
+    assert not pw.compare(CATALOG, CATALOG).dropped
+
+
 def test_an_importer_in_date_is_checked_and_never_written(catalog: Path) -> None:
     run = FakeRun(catalog, checks={}, writes={})
     assert watch(catalog, run) == 0

@@ -609,8 +609,9 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
   it force-pushes one bot branch, `prices/daily-watch`, rebuilt from `main` with one commit, and opens
   or updates the one pull request from it, titled `prices: daily price watch YYYY-MM-DD`. Its
   description lists, per importer, the ids added, given a new price (their older entries kept),
-  changed or removed, the diff stat and the LiteLLM cross-check summary of the regenerated
-  catalog. When nothing changed, the run is green and pushes nothing. It never merges.
+  changed or removed, the price ids of older prices it could not keep, the diff stat and the
+  LiteLLM cross-check summary of the regenerated catalog. When nothing changed, the run is green
+  and pushes nothing. It never merges.
 - **A red run** means an importer refused its data (a meter it cannot classify, a new model without
   reviewed limits, a source format change), a download failed, an importer changed an id of a
   provider that is not its own, or the catalog would not load. Nothing was proposed, and
@@ -624,15 +625,20 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
   every entry but the older ones it keeps. An entry's `effective_from` moves only when its price
   changes: a provider that re-dates a price without changing it leaves the date as it was, and a
   Region newly listed at an unchanged price joins its entry under that older date. A changed price
-  is a new entry, dated by the provider, and the entry with the old price stays as it was (section
-  4), so the `price_id` of past calls still names an entry and a lookup before the new date still
-  finds the old price. A provider that dates a new price on or before the bundled entry's date gets
-  it from the day after: a bundled price is never rewritten. The old entry is dropped only when one
-  of its Regions is no longer sold, or is now priced by an entry without `regions`, or the model is
-  gone, because keeping it would go on charging the old price there. Read the LiteLLM summary, and
-  the full report in the run's `price-watch` artifact, as a second opinion, not a verdict (section
-  6). CI is started on the branch by the workflow, so the
-  pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
+  is a new entry, dated by the provider, and the entry with the old price stays (section 4), so
+  the `price_id` of past calls still names an entry and a lookup before the new date still finds
+  the old price, Region by Region. A provider that dates a new price on or before the bundled
+  entry's date gets it from the day after: a bundled price is never rewritten. A kept entry lists
+  only the Regions it is still needed for. When an id moves between one entry without `regions`
+  (every Region at one price) and one entry per Region, a Region-scoped copy of an entry, with the
+  same `<id>@<date>`, carries its price for a Region: an entry without `regions` never wins over a
+  Region-scoped one, whatever the dates. The price of a Region no entry prices any more (no longer
+  sold, or any Region not listed once the id has only Region-scoped entries) cannot be kept, since
+  an entry has no end date and keeping it would go on charging the old price there: the pull
+  request lists those price ids under "older prices dropped". The rule is in
+  [`scripts/price_dates.py`](../scripts/price_dates.py). Read the LiteLLM summary, and the full
+  report in the run's `price-watch` artifact, as a second opinion, not a verdict (section 6). CI is
+  started on the branch by the workflow, so the pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
   price change ships in a patch release ([releasing.md](releasing.md)). The next run rebuilds the
   branch from the new `main`, so leave edits to the branch to a separate pull request.
 - **The Pricing API key** is the `GOOGLE_PRICING_API_KEY` secret of the `price-watch` environment

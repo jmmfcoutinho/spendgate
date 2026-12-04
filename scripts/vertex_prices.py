@@ -41,8 +41,8 @@ Dates. `effective_from` and `checked_on` are the date of the SKUs' `effectiveTim
 snapshot; today when the data gives none). An entry whose content is unchanged keeps the dates it
 already has in the catalog, so the daily `--check` reports only real changes; one whose price is
 unchanged keeps its `effective_from` (`scripts/price_dates.py`, shared with the other importers).
-When a price changes, the bundled entry with the old price stays as it was, for history and
-replay, and the new price is a new entry (#172).
+When a price changes, the old price stays in the block for every Region still priced, for
+history and replay, and the new price is a new entry (#172).
 
 Limits, Regions not to price and lifecycle are hand-reviewed from the Vertex model pages
 (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/<model>, read
