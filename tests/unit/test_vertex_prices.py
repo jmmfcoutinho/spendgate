@@ -398,6 +398,52 @@ def test_unchanged_entries_keep_their_dates_and_a_changed_price_gets_the_snapsho
     assert neon["eu", "us"]["effective_from"] == "2026-11-01"
 
 
+def neon_global_input(units: str, nanos: int) -> Any:
+    """The recorded snapshot with another Gemini 4 Neon global input price (USD per 1M)."""
+    data = source()
+    prices = copy.deepcopy(data.prices)
+    prices["BD37-A5DA-7EB1"]["rate"]["tiers"][0]["listPrice"]["units"] = units
+    prices["BD37-A5DA-7EB1"]["rate"]["tiers"][0]["listPrice"]["nanos"] = nanos * 1000
+    skus = copy.deepcopy(data.skus)
+    sku = next(s for s in skus if s["skuId"] == "BD37-A5DA-7EB1")
+    sku["pricingInfo"][0]["pricingExpression"]["tieredRates"][0]["unitPrice"]["units"] = "0"
+    sku["pricingInfo"][0]["pricingExpression"]["tieredRates"][0]["unitPrice"]["nanos"] = (
+        int(units) * 1000 + nanos
+    )
+    return data._replace(skus=skus, prices=prices)
+
+
+def test_a_price_change_keeps_the_old_entry_and_a_price_that_comes_back_is_new_again() -> None:
+    once, _ = generated()
+    aged = once.replace('effective_from: "2026-11-26"', 'effective_from: "2026-11-01"')
+    aged = aged.replace('checked_on: "2026-11-26"', 'checked_on: "2026-11-01"')
+    changed, entries, _ = vp.generate(neon_global_input("4", 0), aged, SUBSET)
+    neon = [
+        (e["regions"], e["effective_from"], e["meters"]["input_per_mtok"])
+        for e in entries
+        if e["id"] == "google/gemini-4-neon" and e["regions"] == ["global"]
+    ]
+    old = [n for n in neon if n[1] == "2026-11-01"]
+    assert neon == [*old, (["global"], "2026-11-26", "4")] and old[0][2] != "4"
+    assert vp.generate(neon_global_input("4", 0), changed, SUBSET)[0] == changed  # idempotent
+    catalog = parse([yaml.safe_load(changed)], SHA, ledger_currency="USD")
+    when = [
+        catalog.lookup("google", "gemini-4-neon", ms(d), "global")
+        for d in ("2026-11-20", "2026-11-27")
+    ]
+    assert [str(e.meters.input_per_mtok) for e in when] == [old[0][2], "4"]
+    assert when[0].price_id == "google/gemini-4-neon@2026-11-01"
+    # The old price comes back on the same snapshot day: a third entry, the day after the second.
+    back, entries, _ = vp.generate(source(), changed, SUBSET)
+    last = [e for e in entries if e["id"] == "google/gemini-4-neon" and e["regions"] == ["global"]]
+    assert [(e["effective_from"], e["checked_on"]) for e in last] == [
+        ("2026-11-01", "2026-11-01"),
+        ("2026-11-26", "2026-11-26"),
+        ("2026-11-27", "2026-11-26"),
+    ]
+    assert vp.generate(source(), back, SUBSET)[0] == back
+
+
 def test_a_newly_listed_region_at_an_unchanged_price_keeps_the_bundled_effective_from() -> None:
     once, _ = generated()
     aged = once.replace('effective_from: "2026-11-26"', 'effective_from: "2026-11-01"')

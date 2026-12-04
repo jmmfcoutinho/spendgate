@@ -24,7 +24,8 @@ refused rather than charged another Region's price. A Region that lacks a meter 
 elsewhere (a cache-write or long-context meter, say) is left out the same way, and reported.
 `effective_from` is the latest start date of the entry's meters, but an entry whose price the
 catalog already bundles keeps the bundled date (`scripts/price_dates.py`): Azure re-dates meters
-without changing their price.
+without changing their price. When a price changes, the bundled entry with the old price stays as
+it was, for history and replay, and the new price is a new entry (#172).
 
 Priority processing. A Global or Data Zone deployment set to priority processing bills its own
 meters (`pp` in the name) and its answer says `service_tier: priority` (ADR-0053). Each such meter
@@ -888,8 +889,9 @@ def current_block(text: str) -> str | None:
 
 
 def block_checked_on(block: str) -> date | None:
-    found = re.search(r'checked_on: "(\d{4}-\d{2}-\d{2})"', block)
-    return date.fromisoformat(found.group(1)) if found else None
+    """The latest checked_on of the block: the last write's (a kept older entry keeps its own)."""
+    found = re.findall(r'checked_on: "(\d{4}-\d{2}-\d{2})"', block)
+    return date.fromisoformat(max(found)) if found else None
 
 
 def drift(text: str, built: Built) -> list[str]:

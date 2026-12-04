@@ -6,6 +6,20 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The daily price watch no longer deletes a price when a provider changes it (#172). The Azure,
+  Bedrock and Vertex importers wrote their block from the provider's current list only, so the
+  entry with the old price and its `effective_from` disappeared: the `price_id` of past calls named
+  an entry the catalog no longer had, and a lookup before the new date found no price
+  (`model_not_priced`), as the proposed Bedrock `gpt-5.6-sol` change of 2026-12-04 showed. The
+  bundled entry now stays as it was and the new price is a new entry with the provider's date, or
+  the day after the bundled entry when the provider dates it on or before that day, so a bundled
+  price is never rewritten. An old entry is dropped only when one of its Regions is no longer sold
+  or is now priced by an entry without `regions`, where keeping it would go on charging the old
+  price. The watch's pull request lists such ids as "new price" rather than "changed". No price
+  changes. Maintainer scripts only: the proxy fetches no prices at runtime.
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues

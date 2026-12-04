@@ -4,10 +4,12 @@ AWS's Price List (read 2026-11-26) has one global price per Claude 5.x model and
 for the geographic profiles and in-Region use, of exactly 1.1x it in every commercial Region. These
 tests hold the generated catalog to that structure, so a mapping slip in the importer shows up as a
 broken ratio, and to the profile ids AWS's model cards list, so a geography is neither dropped nor
-invented. Every Bedrock entry must also resolve, in a Region it prices.
+invented. Every Bedrock entry must also resolve from its date, and its id today, in a Region it
+prices.
 """
 
 import re
+from datetime import datetime
 from decimal import Decimal
 from importlib import resources
 from typing import Any
@@ -94,16 +96,22 @@ def test_only_haiku_5_5_has_the_long_context_surcharge_among_bedrock_claude_mode
             }
 
 
-def test_every_bedrock_entry_resolves_today_in_a_region_it_prices() -> None:
+def test_every_bedrock_entry_resolves_from_its_date_and_its_id_today_in_a_region_it_prices() -> (
+    None
+):
+    """An entry kept for an older price (#172) resolves from its own date, not today."""
     text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
     catalog = parse([yaml.safe_load(text)], "0" * 64, ledger_currency="USD")
     for raw in bundled():
         region = raw["regions"][0] if raw.get("regions") else None
         model = raw["id"].removeprefix("bedrock/")
-        entry = catalog.lookup("bedrock", model, NOW_MS, region)
+        since = datetime.fromisoformat(f"{raw['effective_from']}T00:00:00+00:00")
+        entry = catalog.lookup("bedrock", model, int(since.timestamp()) * 1000, region)
+        assert entry.price_id == f"{raw['id']}@{raw['effective_from']}"
         assert entry.limits is not None
         assert entry.limits.max_output_tokens == raw["limits"]["max_output_tokens"]
         assert entry.meters.input_per_mtok == Decimal(raw["meters"]["input_per_mtok"])
+        assert catalog.lookup("bedrock", model, NOW_MS, region).id == raw["id"]  # priced today
 
 
 def test_claude_5_limits_on_bedrock_are_the_model_cards() -> None:

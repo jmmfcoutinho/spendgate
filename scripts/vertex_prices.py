@@ -41,6 +41,8 @@ Dates. `effective_from` and `checked_on` are the date of the SKUs' `effectiveTim
 snapshot; today when the data gives none). An entry whose content is unchanged keeps the dates it
 already has in the catalog, so the daily `--check` reports only real changes; one whose price is
 unchanged keeps its `effective_from` (`scripts/price_dates.py`, shared with the other importers).
+When a price changes, the bundled entry with the old price stays as it was, for history and
+replay, and the new price is a new entry (#172).
 
 Limits, Regions not to price and lifecycle are hand-reviewed from the Vertex model pages
 (https://docs.cloud.google.com/gemini-enterprise-agent-platform/models/gemini/<model>, read
@@ -69,7 +71,7 @@ from typing import Any, NamedTuple
 
 import price_download
 import yaml
-from price_dates import keep_unchanged_dates
+from price_dates import history_keys, keep_unchanged_dates
 
 from spendgate.core.catalog import parse
 
@@ -593,8 +595,14 @@ def _after_gemini_api(lines: list[str]) -> int:
 
 
 def dated(entries: list[dict[str, Any]], previous: str | None, day: str) -> list[dict[str, Any]]:
-    """Fill in the dates: kept from an identical entry in the previous block, else the snapshot."""
-    old = yaml.safe_load("models:\n" + previous)["models"] if previous else []
+    """Fill in the dates: kept from an identical current entry of the previous block, else the
+    snapshot. A kept older price (`history_keys`) gives no date: a price that comes back is new."""
+    history = history_keys(previous)
+    old = [
+        p
+        for p in (yaml.safe_load("models:\n" + previous)["models"] if previous else [])
+        if (p["id"], str(p["effective_from"]), frozenset(p["regions"])) not in history
+    ]
     out = []
     for e in entries:
         same = next((p for p in old if _undated(p) == _undated(e)), None)

@@ -608,9 +608,9 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
   `--write` only where a generated block is out of date. When the catalog then differs from `main`'s,
   it force-pushes one bot branch, `prices/daily-watch`, rebuilt from `main` with one commit, and opens
   or updates the one pull request from it, titled `prices: daily price watch YYYY-MM-DD`. Its
-  description lists, per importer, the ids added, changed or removed, the diff stat and the LiteLLM
-  cross-check summary of the regenerated catalog. When nothing changed, the run is green and
-  pushes nothing. It never merges.
+  description lists, per importer, the ids added, given a new price (their older entries kept),
+  changed or removed, the diff stat and the LiteLLM cross-check summary of the regenerated
+  catalog. When nothing changed, the run is green and pushes nothing. It never merges.
 - **A red run** means an importer refused its data (a meter it cannot classify, a new model without
   reviewed limits, a source format change), a download failed, an importer changed an id of a
   provider that is not its own, or the catalog would not load. Nothing was proposed, and
@@ -621,10 +621,17 @@ pull request and a release ([ADR-0028](adr/0028-price-coverage-and-regional-pric
 - **Reviewing its pull request.** Treat it like a contributor's price change: open each provider's
   page for the ids listed and compare the prices (a new id also needs its limits read from the model
   card). The diff is larger than the price change: a block that changed gets today's `checked_on` on
-  every entry. An entry's `effective_from` moves only when its price changes: a provider that
-  re-dates a price without changing it leaves the date as it was, and a Region newly listed at an
-  unchanged price joins its entry under that older date. Read the LiteLLM summary, and the full report in the run's `price-watch` artifact, as
-  a second opinion, not a verdict (section 6). CI is started on the branch by the workflow, so the
+  every entry but the older ones it keeps. An entry's `effective_from` moves only when its price
+  changes: a provider that re-dates a price without changing it leaves the date as it was, and a
+  Region newly listed at an unchanged price joins its entry under that older date. A changed price
+  is a new entry, dated by the provider, and the entry with the old price stays as it was (section
+  4), so the `price_id` of past calls still names an entry and a lookup before the new date still
+  finds the old price. A provider that dates a new price on or before the bundled entry's date gets
+  it from the day after: a bundled price is never rewritten. The old entry is dropped only when one
+  of its Regions is no longer sold, or is now priced by an entry without `regions`, or the model is
+  gone, because keeping it would go on charging the old price there. Read the LiteLLM summary, and
+  the full report in the run's `price-watch` artifact, as a second opinion, not a verdict (section
+  6). CI is started on the branch by the workflow, so the
   pull request shows `CI gate` on its head commit. Squash-merge it only after checking; a merged
   price change ships in a patch release ([releasing.md](releasing.md)). The next run rebuilds the
   branch from the new `main`, so leave edits to the branch to a separate pull request.

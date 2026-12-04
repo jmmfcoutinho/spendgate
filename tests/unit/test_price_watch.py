@@ -116,6 +116,18 @@ def test_added_changed_and_removed_ids_are_told_apart() -> None:
     assert change.removed == ["azure_openai/global.model-b"]
 
 
+def test_a_new_price_beside_the_kept_old_entry_is_told_apart_from_a_change() -> None:
+    newer = CATALOG.split("  - id: azure_openai", maxsplit=1)[0].replace("2026-11-01", "2026-12-01")
+    after = CATALOG + newer.split("models:\n")[1].replace(
+        'input_per_mtok: "1"', 'input_per_mtok: "2"'
+    )
+    change = pw.compare(CATALOG, after)
+    assert change == pw.Change(repriced=["bedrock/model-a"])
+    body = pw.render_body({"bedrock_prices.py": change}, "", None)
+    assert "| `scripts/bedrock_prices.py` | AWS Price List | 1 new price |" in body
+    assert "- new price, older entries kept (1): `bedrock/model-a`" in body
+
+
 def test_an_importer_in_date_is_checked_and_never_written(catalog: Path) -> None:
     run = FakeRun(catalog, checks={}, writes={})
     assert watch(catalog, run) == 0

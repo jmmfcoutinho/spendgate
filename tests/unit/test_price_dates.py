@@ -1,4 +1,5 @@
-"""scripts/price_dates.py: a regenerated entry keeps its bundled date only at an unchanged price.
+"""scripts/price_dates.py: a regenerated entry keeps its bundled date only at an unchanged price,
+and the bundled entry of a price that changed stays for history (#172).
 
 The blocks are written as the importers render them. No network.
 """
@@ -7,7 +8,7 @@ import re
 
 import pytest
 import yaml
-from price_dates import keep_unchanged_dates
+from price_dates import history_keys, keep_unchanged_dates
 
 BEGIN = "  # >>> generated: do not edit by hand"
 END = "  # <<< end generated"
@@ -72,7 +73,9 @@ def test_a_redated_entry_with_an_unchanged_price_keeps_the_bundled_date() -> Non
         ("deprecation_date", '"2027-06-01"', '"2027-03-01"'),
     ],
 )
-def test_a_changed_price_takes_the_providers_date(field: str, old: str, new: str) -> None:
+def test_a_changed_price_takes_the_providers_date_and_the_old_entry_stays(
+    field: str, old: str, new: str
+) -> None:
     def priced(value: str, day: str) -> list[str]:
         lines = entry(day=day)
         if field in ("currency", "mode"):
@@ -81,14 +84,16 @@ def test_a_changed_price_takes_the_providers_date(field: str, old: str, new: str
             return entry(day=day, meters=value)
         return [*lines, f"    {field}: {value}"]
 
-    fresh = block(priced(new, NEW))
-    assert dates(keep_unchanged_dates(fresh, block(priced(old, OLD)))) == [NEW]
+    fresh, bundled = block(priced(new, NEW)), block(priced(old, OLD))
+    merged = keep_unchanged_dates(fresh, bundled)
+    assert dates(merged) == [OLD, NEW]
+    assert merged == block(priced(old, OLD), priced(new, NEW))  # the old entry, unchanged
 
 
 def test_a_new_meter_takes_the_providers_date() -> None:
     more = '{ input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }'
     fresh = block(entry(day=NEW, meters=more))
-    assert dates(keep_unchanged_dates(fresh, block(entry()))) == [NEW]
+    assert dates(keep_unchanged_dates(fresh, block(entry()))) == [OLD, NEW]
 
 
 def test_a_new_id_takes_the_providers_date() -> None:
@@ -106,7 +111,12 @@ def test_a_region_whose_price_changed_takes_the_providers_date() -> None:
         entry(day=NEW, regions="[eastus]"),
         entry(day=NEW, regions="[swedencentral, westus]", meters=cheap),
     )
-    assert dates(keep_unchanged_dates(fresh, before)) == [OLD, NEW]
+    # both bundled entries stay; eastus, still at its bundled price and date, is theirs
+    assert keep_unchanged_dates(fresh, before) == block(
+        entry(regions="[eastus, westus]"),
+        entry(regions="[swedencentral]", meters=cheap),
+        entry(day=NEW, regions="[swedencentral, westus]", meters=cheap),
+    )
 
 
 def test_one_price_replacing_regions_of_different_prices_takes_the_providers_date() -> None:
@@ -132,19 +142,23 @@ CHEAP = '{ input_per_mtok: "1", output_per_mtok: "8" }'
 def test_a_region_on_a_wrapped_line_priced_differently_before_takes_the_providers_date() -> None:
     before = block(entry(regions="[eastus, westus]"), entry(regions="[westus2]", meters=CHEAP))
     wrapped = "[eastus, westus,\n              westus2]"
-    assert dates(keep_unchanged_dates(block(entry(day=NEW, regions=wrapped)), before)) == [NEW]
+    merged = keep_unchanged_dates(block(entry(day=NEW, regions=wrapped)), before)
+    assert dates(merged) == [OLD, OLD, NEW]
 
 
 def test_a_regionless_bundled_entry_at_another_price_overlaps_every_region() -> None:
     before = block(entry(regions="[eastus]"), entry(meters=CHEAP))
     fresh = block(entry(day=NEW, regions="[eastus, westus]"))
-    assert dates(keep_unchanged_dates(fresh, before)) == [NEW]
+    # the eastus entry stays; the Region-less one would price every other Region forever
+    merged = keep_unchanged_dates(fresh, before)
+    assert merged == block(entry(regions="[eastus]"), entry(day=NEW, regions="[eastus, westus]"))
 
 
 def test_regions_merged_from_two_bundled_dates_keep_the_later_one() -> None:
     before = block(entry(day="2026-03-01", regions="[eastus]"), entry(regions="[westus]"))
     fresh = block(entry(day=NEW, regions="[eastus, westus]"))
-    assert dates(keep_unchanged_dates(fresh, before)) == [OLD]
+    # the earlier entry stays, so eastus keeps its price from 2026-03-01
+    assert dates(keep_unchanged_dates(fresh, before)) == ["2026-03-01", OLD]
 
 
 @pytest.mark.parametrize(
@@ -179,3 +193,110 @@ def test_without_a_bundled_block_every_entry_takes_the_providers_date() -> None:
     fresh = block(entry(day=NEW))
     assert keep_unchanged_dates(fresh, None) == fresh
     assert keep_unchanged_dates(fresh, block()) == fresh
+
+
+# --- a changed price keeps the bundled entry (#172) -----------------------------------------------
+
+
+@pytest.mark.parametrize("provider_day", [OLD, "2026-05-01"])
+def test_a_price_back_dated_to_or_before_the_bundled_one_starts_the_next_day(
+    provider_day: str,
+) -> None:
+    merged = keep_unchanged_dates(block(entry(day=provider_day, meters=CHEAP)), block(entry()))
+    assert merged == block(entry(), entry(day="2026-06-02", meters=CHEAP))
+
+
+def test_a_price_that_comes_back_is_a_new_entry_after_the_one_it_replaced() -> None:
+    before = block(entry(), entry(day=NEW, meters=CHEAP))
+    merged = keep_unchanged_dates(block(entry(day="2027-01-01")), before)
+    assert merged == block(entry(), entry(day=NEW, meters=CHEAP), entry(day="2027-01-01"))
+
+
+def test_a_region_no_longer_sold_drops_the_bundled_entry_that_priced_it() -> None:
+    before = block(entry(regions="[eastus, westus]"))
+    fresh = block(entry(day=NEW, regions="[eastus]", meters=CHEAP))
+    assert keep_unchanged_dates(fresh, before) == fresh  # kept, it would price westus forever
+
+
+def test_a_regionless_price_replacing_scoped_ones_drops_them() -> None:
+    before = block(entry(regions="[eastus]"), entry(regions="[westus]", meters=CHEAP))
+    fresh = block(entry(day=NEW))
+    assert keep_unchanged_dates(fresh, before) == fresh  # kept, they would win over it forever
+
+
+def test_a_scoped_price_replacing_a_regionless_one_drops_it() -> None:
+    fresh = block(entry(day=NEW, regions="[eastus]", meters=CHEAP))
+    assert keep_unchanged_dates(fresh, block(entry())) == fresh  # kept, it would price westus
+
+
+def test_an_unchanged_price_beside_a_changed_one_is_left_alone() -> None:
+    other = "azure_openai/global.gpt-y"
+    before = block(entry(), entry(other))
+    fresh = block(entry(day=NEW, meters=CHEAP), entry(other, day=NEW))
+    assert keep_unchanged_dates(fresh, before) == block(
+        entry(), entry(day=NEW, meters=CHEAP), entry(other)
+    )
+
+
+def test_the_end_marker_stays_when_the_last_new_entry_is_left_out() -> None:
+    before = block(entry(regions="[eastus, westus]"))
+    fresh = block(entry(day=NEW, regions="[westus]", meters=CHEAP), entry(regions="[eastus]"))
+    merged = keep_unchanged_dates(fresh, before)
+    assert merged == block(
+        entry(regions="[eastus, westus]"), entry(day=NEW, regions="[westus]", meters=CHEAP)
+    )
+    assert merged.endswith(END + "\n")
+
+
+def test_a_new_entry_loses_only_the_regions_a_kept_entry_of_its_date_prices() -> None:
+    before = block(entry(regions="[eastus, westus]"))
+    fresh = block(
+        entry(day=NEW, regions="[westus]", meters=CHEAP),
+        entry(day=NEW, regions="[centralus, eastus]"),  # centralus newly listed at eastus's price
+    )
+    assert keep_unchanged_dates(fresh, before) == block(
+        entry(regions="[eastus, westus]"),
+        entry(day=NEW, regions="[westus]", meters=CHEAP),
+        entry(regions="[centralus]"),
+    )
+
+
+SCENARIOS = {
+    "a price change": (block(entry()), block(entry(day=NEW, meters=CHEAP))),
+    "a back-dated price": (block(entry()), block(entry(day="2026-05-01", meters=CHEAP))),
+    "a Region regrouped": (
+        block(entry(regions="[eastus, westus]"), entry(regions="[swedencentral]", meters=CHEAP)),
+        block(
+            entry(day=NEW, regions="[eastus]"),
+            entry(day=NEW, regions="[swedencentral, westus]", meters=CHEAP),
+        ),
+    ),
+    "a price that comes back": (
+        block(entry(), entry(day=NEW, meters=CHEAP)),
+        block(entry(day="2027-01-01")),
+    ),
+    "dates merged": (
+        block(entry(day="2026-03-01", regions="[eastus]"), entry(regions="[westus]")),
+        block(entry(day=NEW, regions="[eastus, westus]")),
+    ),
+}
+
+
+@pytest.mark.parametrize("scenario", SCENARIOS)
+def test_a_second_run_on_the_same_data_changes_nothing(scenario: str) -> None:
+    before, fresh = SCENARIOS[scenario]
+    once = keep_unchanged_dates(fresh, before)
+    assert keep_unchanged_dates(fresh, once) == once
+    assert len(yaml.safe_load("models:\n" + once)["models"]) == once.count("  - id: ")
+
+
+def test_history_keys_name_the_kept_older_entries_only() -> None:
+    gpt_x = "azure_openai/global.gpt-x"
+    both = block(
+        entry(regions="[eastus, westus]"), entry(day=NEW, regions="[westus]", meters=CHEAP)
+    )
+    assert history_keys(both) == set()  # the older entry still prices eastus
+    one = block(entry(regions="[westus]"), entry(day=NEW, regions="[westus]", meters=CHEAP))
+    assert history_keys(one) == {(gpt_x, OLD, frozenset({"westus"}))}
+    assert history_keys(block(entry(), entry(day=NEW, meters=CHEAP))) == {(gpt_x, OLD, None)}
+    assert history_keys(None) == set()

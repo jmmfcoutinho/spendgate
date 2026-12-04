@@ -30,7 +30,8 @@ Each callable model id gets entries priced from the Region the call is made from
   has the long-context rows and the threshold is documented.
 - `effective_from` is the latest effective date of the entry's prices, but an entry whose price
   the catalog already bundles keeps the bundled date (`scripts/price_dates.py`): AWS re-dates
-  prices without changing them.
+  prices without changing them. When a price changes, the bundled entry with the old price stays
+  as it was, for history and replay, and the new price is a new entry (#172).
 
 It fails loudly: a usage type it cannot map, a model that is in neither list of the table, a
 model of the table without prices, or prices the catalog cannot express (a long-context ratio
@@ -752,9 +753,12 @@ def split_catalog(text: str) -> tuple[str, str, str]:
 
 
 def block_checked_on(block: str) -> str | None:
-    """The one checked_on date of an existing block, so --check ignores the day it runs."""
-    dates = set(re.findall(r'^    checked_on: "([0-9-]+)"$', block, re.M))
-    return dates.pop() if len(dates) == 1 else None
+    """The latest checked_on date of an existing block, so --check ignores the day it runs.
+
+    The last write gave it to every entry it rendered; a kept older entry keeps its own.
+    """
+    dates = re.findall(r'^    checked_on: "([0-9-]+)"$', block, re.M)
+    return max(dates) if dates else None
 
 
 # --- downloading -------------------------------------------------------------------------------
