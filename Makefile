@@ -28,10 +28,19 @@ COVERAGE_GATES := core:95 ledger:90 pipeline:90
 COVERAGE_POSTGRES_FLOOR := 90
 # Not `.coverage.*`: pytest-cov combines those into `.coverage`, which would mix the two runs.
 COVERAGE_POSTGRES_FILE := .coverage-postgres
+# COVERAGE=0 runs the same tests without measuring coverage or checking its floors. CI's Python 3.13
+# leg uses it: before 3.14, coverage measures branches with its slow C tracer (sys.monitoring cannot
+# yet), so the floors are checked on the 3.14 leg only.
+COVERAGE ?= 1
+TEST_MARKERS := not live and not load and not fuzz and not memory
 
 test:
-	uv run pytest -m "not live and not load and not fuzz and not memory" --cov --cov-fail-under=90
+ifeq ($(COVERAGE),0)
+	uv run pytest -m "$(TEST_MARKERS)"
+else
+	uv run pytest -m "$(TEST_MARKERS)" --cov --cov-fail-under=90
 	@$(MAKE) --no-print-directory coverage-gates
+endif
 
 # The rest of the peak-memory table (ADR-0049): minutes of tracemalloc, so not in `make test`, which
 # runs the plain variant of every shape and the emoji one where the body is converted.

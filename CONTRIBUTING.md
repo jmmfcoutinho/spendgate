@@ -38,7 +38,7 @@ Rules:
 - Injected clock; no `sleep` in tests. Time moves by `clock.advance(...)`.
 - A bug fix starts with a failing test.
 - Anyone (or any agent) testing a command that listens uses only a port the system assigns, and checks that the listener is their own process.
-- Coverage (line and branch, `make test`): >= 90% over all of `src/spendgate`, then per package >= 95% on `core/`, >= 90% on `ledger/` and >= 90% on `pipeline/`. Without a Postgres server the `ledger/` figure counts the Postgres backend at what the other tests reach; `make test-postgres` (CI's integration job) holds `ledger/postgres*.py` to >= 90% on the Postgres run alone. The floors are `COVERAGE_GATES` and `COVERAGE_POSTGRES_FLOOR` in the `Makefile`, compared at two decimals (`precision = 2` in `pyproject.toml`). They are checked on both CI Pythons (3.13 and 3.14); 3.14 reads slightly lower (`ledger/` about 91.9%).
+- Coverage (line and branch, `make test`): >= 90% over all of `src/spendgate`, then per package >= 95% on `core/`, >= 90% on `ledger/` and >= 90% on `pipeline/`. Without a Postgres server the `ledger/` figure counts the Postgres backend at what the other tests reach; `make test-postgres` (CI's integration job) holds `ledger/postgres*.py` to >= 90% on the Postgres run alone. The floors are `COVERAGE_GATES` and `COVERAGE_POSTGRES_FLOOR` in the `Makefile`, compared at two decimals (`precision = 2` in `pyproject.toml`). CI checks them on Python 3.14, which reads slightly lower than 3.13 (`ledger/` about 91.9%); its 3.13 leg runs the same tests with `make test COVERAGE=0` (no coverage, no floors), because before 3.14 branch coverage needs coverage's slow C tracer.
 - `make test-postgres` runs every `postgres`-marked test, including the Postgres load cases (`tests/load`, under coverage): CI has no separate load job, so the integration job is where they run in CI. Locally, `uv run pytest -m "postgres and not load" -q` is the quick Postgres gate and `make load` runs the load suite.
 - Fuzz (`tests/fuzz`, marker `fuzz`): `make fuzz` is the short mode and is not part of `make test`; the pinned regressions (`test_regression_*.py`) are. `.github/workflows/fuzz.yml` runs every target weekly in long mode (`SPENDGATE_FUZZ_SECONDS=60` each, a new seed per run) and uploads one JSON report per target. A failure there is a finding: pin a regression test with its seed, then fix.
 - Every money rule has an id `M-NN` in the money-rule table (section 7) and a test named for it.
@@ -64,7 +64,7 @@ All gates run locally and in CI with the same commands. None is added "later". C
 
 Coverage floors live in the `Makefile` (what is measured, in `pyproject.toml`); the pre-commit
 hooks (ruff, ruff-format, mypy, detect-secrets) live in `.pre-commit-config.yaml`;
-`uv run pre-commit run --all-files` runs the fast gates locally. Python 3.13 and 3.14 both run the test gate.
+`uv run pre-commit run --all-files` runs the fast gates locally. Python 3.13 and 3.14 both run the tests; coverage is measured on 3.14.
 
 ### Lightweight report
 
