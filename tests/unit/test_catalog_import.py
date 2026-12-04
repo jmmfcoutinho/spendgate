@@ -4,7 +4,10 @@ No network: the fixture copy in tests/data/litellm/ is read from disk, downloads
 fetcher or an httpx MockTransport, and the clock is passed in.
 """
 
+import gzip
 import json
+import tracemalloc
+import zlib
 from collections.abc import Callable
 from datetime import date
 from importlib import resources
@@ -229,8 +232,14 @@ def mock(
     return httpx.MockTransport(record), calls
 
 
+def streamed(body: bytes, coding: str = "") -> httpx.Response:
+    """An answer read from the wire: httpx reads a `bytes` content at once, expanded."""
+    headers = {"content-encoding": coding} if coding else {}
+    return httpx.Response(200, headers=headers, content=iter([body]))
+
+
 def test_fetch_reads_the_body_over_https_from_the_raw_host() -> None:
-    transport, calls = mock(lambda r: httpx.Response(200, content=b"{}"))
+    transport, calls = mock(lambda r: streamed(b"{}"))
     assert catalog.fetch(RAW, transport) == b"{}"
     assert [str(c.url) for c in calls] == [RAW]
 
@@ -261,10 +270,61 @@ def test_fetch_does_not_follow_a_redirect() -> None:
 
 def test_fetch_stops_reading_past_the_size_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(litellm, "MAX_BYTES", 4)
-    transport, _ = mock(lambda r: httpx.Response(200, content=b"0123456789"))
+    transport, _ = mock(lambda r: streamed(b"0123456789"))
     with pytest.raises(CliError) as exc:
         catalog.fetch(RAW, transport)
     assert exc.value.code == EXIT_CONFIG
+
+
+def gzipped(size: int) -> bytes:
+    """`size` zero bytes as gzip: about a thousandth of that, made without holding it whole."""
+    squeeze, block = zlib.compressobj(wbits=zlib.MAX_WBITS | 16), bytes(1024 * 1024)
+    parts = [squeeze.compress(block) for _ in range(size // len(block))]
+    return b"".join([*parts, squeeze.flush()])
+
+
+def test_fetch_counts_the_size_cap_on_the_bytes_as_they_are_expanded(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """64 KiB of gzip that expands to 64 MiB: expanded whole, it took 64 MiB before the cap."""
+    monkeypatch.setattr(litellm, "MAX_BYTES", 1024 * 1024)
+    body = gzipped(64 * 1024 * 1024)
+    transport, _ = mock(lambda r: streamed(body, "gzip"))
+    tracemalloc.start()
+    try:
+        with pytest.raises(CliError) as exc:
+            catalog.fetch(RAW, transport)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert exc.value.code == EXIT_CONFIG and "larger than" in str(exc.value)
+    assert peak < 8 * 1024 * 1024
+
+
+def test_fetch_asks_for_gzip_and_expands_it() -> None:
+    text = json.dumps({"m": "x" * 300_000}).encode()
+    packed = gzip.compress(text)
+    parts = [packed[:10], packed[10:-5], packed[-5:], b"after the end: not read"]
+    headers = {"content-encoding": "gzip"}
+    transport, calls = mock(lambda r: httpx.Response(200, headers=headers, content=iter(parts)))
+    assert catalog.fetch(RAW, transport) == text
+    assert calls[0].headers["accept-encoding"] == "gzip"
+
+
+@pytest.mark.parametrize("coding", ["br", "deflate", "gzip, gzip", "x-unknown"])
+def test_fetch_refuses_a_content_coding_it_did_not_ask_for(coding: str) -> None:
+    transport, _ = mock(lambda r: streamed(b"{}", coding))
+    with pytest.raises(CliError) as exc:
+        catalog.fetch(RAW, transport)
+    assert exc.value.code == EXIT_UNAVAILABLE
+
+
+@pytest.mark.parametrize("body", [b"{}", gzip.compress(b"{}")[:-3]])
+def test_a_body_that_is_not_gzip_or_is_cut_short_is_unavailable(body: bytes) -> None:
+    transport, _ = mock(lambda r: streamed(body, "gzip"))
+    with pytest.raises(CliError) as exc:
+        catalog.fetch(RAW, transport)
+    assert exc.value.code == EXIT_UNAVAILABLE
 
 
 def test_a_transport_error_is_unavailable() -> None:

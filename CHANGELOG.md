@@ -15,6 +15,12 @@ All notable changes to this project are documented here. The format follows
   a test process, resident memory grew by about 120 to 180 MB; it now grows by about 8 MB. The
   sessions share botocore's data loader; each replacement still reads the config files again and
   resolves the credentials from nothing. No effect on money.
+- `spendgate catalog import --from-litellm` checked its 32 MiB size cap only after httpx had expanded
+  each compressed chunk of the download whole, so a small gzip body could take far more memory than
+  the cap before it was refused. The download now asks for gzip only and expands it at most 64 KiB at
+  a time, the cap counts the expanded bytes as they come, and reading stops at the cap. Any other
+  content coding, or a gzip stream cut short, is refused as a failed download (exit 5). No effect on
+  money.
 
 ## [0.7.0] - 2026-12-03
 
