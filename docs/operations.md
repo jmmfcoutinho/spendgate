@@ -208,7 +208,9 @@ ledger cannot take the revoke; if it cannot open the ledger or find the key it s
 exits 5, or you interrupt it, the key is not known to be revoked: run it again until it answers. `rotate` and `expire` do not try again: if one fails, `revoke` the key first. `rotate` keeps the name, scopes and expiry; unlike `keys rotate` it
 leaves no grace period unless you ask for one. The new secret is printed only to a terminal (stderr),
 else written to `--secrets-file`, a new 0600 file; with neither it refuses before changing anything.
-An expiry is judged by each gateway's clock, so use `revoke` to stop a key now. On a key that expired
+Ctrl-C and SIGTERM to `rotate` act alike and exit 5. Before the new key is being made they end it,
+remove the empty file and change nothing; from then on they wait until the secret is written or
+printed, and the command then names the new key and where its secret went. An expiry is judged by each gateway's clock, so use `revoke` to stop a key now. On a key that expired
 or was replaced, the expiry can only be moved earlier.
 
 When one has leaked:

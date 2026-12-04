@@ -15,7 +15,7 @@ import sys
 from collections.abc import Awaitable, Callable
 
 from spendgate.cli import serve
-from spendgate.cli.bootstrap import SecretsFile, in_doubt
+from spendgate.cli.bootstrap import SecretsFile, Signals, in_doubt
 from spendgate.cli.client import (
     EXIT_OK,
     EXIT_REFUSED,
@@ -190,8 +190,9 @@ async def expire(rt: Runtime, a: argparse.Namespace) -> Output:
     return key_json(rec, rt.now()), f"{rec.id} ({rec.name}) expires at {iso(at)}, {_BY_CLOCK}"
 
 
-async def rotate(rt: Runtime, a: argparse.Namespace) -> Output:
-    """The place for the secret is settled before the old key is touched."""
+async def rotate(rt: Runtime, a: argparse.Namespace, signals: Signals | None = None) -> Output:
+    """The place for the secret is settled before the old key is touched. A signal before then
+    ends the command; from the secrets file on it is only noted until the secret is out (#170)."""
     if not 0 <= a.grace_seconds <= MAX_GRACE_SECONDS:
         raise CliError(EXIT_USAGE, f"--grace-seconds is 0 to {MAX_GRACE_SECONDS}")
     if a.secrets_file is None and not sys.stderr.isatty():
@@ -202,6 +203,21 @@ async def rotate(rt: Runtime, a: argparse.Namespace) -> Output:
         )
     old = await _live(rt, a.key)
     scope = await rt.ledger.get_scope(old.scope_id)
+    signals = signals or Signals()
+    with signals.noted() as stopped:
+        made = await _replace(rt, a, old, old.scope_id if scope is None else scope.path, stopped)
+    ended = _old_key(old, made.record.created_at, a.grace_seconds)
+    text = f"new admin key {made.record.id}; {ended}"
+    if a.secrets_file is not None:
+        text += f"\nwrote its secret to {a.secrets_file}"
+    if stopped():
+        raise CliError(EXIT_UNAVAILABLE, f"interrupted once the rotation was done: {text}")
+    return key_json(made.record, rt.now()), text
+
+
+async def _replace(
+    rt: Runtime, a: argparse.Namespace, old: KeyRecord, scope: str, stopped: Callable[[], bool]
+) -> NewKey:
     path = a.secrets_file
     sink = None if path is None else SecretsFile(path, refused=_NOTHING_CHANGED)
     made, now = None, rt.now()
@@ -211,6 +227,8 @@ async def rotate(rt: Runtime, a: argparse.Namespace) -> Output:
         return [k for k in keys if k.replaces_key_id == old.id and k.created_at == now]
 
     try:
+        if stopped():  # a signal as the file was made: the old key is not touched yet
+            raise CliError(EXIT_UNAVAILABLE, f"interrupted; {_NOTHING_CHANGED}")
         made = await rt.keys.rotate_key(
             old.id,
             grace_ms=a.grace_seconds * 1_000,
@@ -218,7 +236,7 @@ async def rotate(rt: Runtime, a: argparse.Namespace) -> Output:
             now=now,
             revoke_old=a.grace_seconds == 0,
         )
-        _hand_over(made, old.scope_id if scope is None else scope.path, sink)
+        _hand_over(made, scope, sink)
     except LedgerUnavailable as exc:
         doubt = await key_in_doubt(f"replacing {old.id}", KeyKind.ADMIN, replacement, str(exc))
         raise in_doubt(doubt, again="look with `spendgate admin-keys list --local`") from None
@@ -227,9 +245,7 @@ async def rotate(rt: Runtime, a: argparse.Namespace) -> Output:
     finally:
         if sink is not None:
             sink.close()
-    note = "" if sink is None else f"\nwrote its secret to {sink.path}"
-    text = f"new admin key {made.record.id}; {_old_key(old, now, a.grace_seconds)}{note}"
-    return key_json(made.record, rt.now()), text
+    return made
 
 
 def _hand_over(made: NewKey, scope: str, sink: SecretsFile | None) -> None:
@@ -277,8 +293,11 @@ def run(args: argparse.Namespace) -> int:
             "(it opens the ledger in --config directly)",
         )
     try:
-        settings = serve.load_settings(args.config)
-        return settings if isinstance(settings, int) else asyncio.run(_run(settings, args))
+        with Signals().handled() as signals:  # SIGTERM as SIGINT: no signal may look like success
+            settings = serve.load_settings(args.config)
+            if isinstance(settings, int):
+                return settings
+            return asyncio.run(_run(settings, args, signals))
     except KeyboardInterrupt:  # elsewhere a quiet exit 0; here it must not look like success
         raise CliError(
             EXIT_UNAVAILABLE,
@@ -287,10 +306,13 @@ def run(args: argparse.Namespace) -> int:
         ) from None
 
 
-async def _run(settings: Settings, args: argparse.Namespace) -> int:
+async def _run(settings: Settings, args: argparse.Namespace, signals: Signals) -> int:
     async with open_runtime(settings) as rt:
         try:
-            data, text = await COMMANDS[args.action](rt, args)
+            if args.action == "rotate":
+                data, text = await rotate(rt, args, signals)
+            else:
+                data, text = await COMMANDS[args.action](rt, args)
         except (ConflictError, NotFoundError) as exc:  # e.g. revoked by someone else meanwhile
             code = "conflict" if isinstance(exc, ConflictError) else "not_found"
             raise CliError(EXIT_REFUSED, f"{code}: {exc}; {_NOTHING_CHANGED}") from None

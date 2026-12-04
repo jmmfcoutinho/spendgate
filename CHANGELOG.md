@@ -8,6 +8,16 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- **SIGTERM during `spendgate admin-keys rotate` no longer leaves an empty secrets file or loses
+  the new secret.** The command had no SIGTERM handler, so a SIGTERM killed it at once: before the
+  ledger change it left the empty `--secrets-file`, which refused the next run into the same path;
+  after it, the old key was replaced (with the default `--grace-seconds 0`, revoked) and the new
+  key's secret was neither written nor printed, with no message. SIGTERM now acts as Ctrl-C, which
+  now also waits for the secret: before the new key is being made it ends the command, removes the
+  empty file and changes nothing; once the key is being made it is only noted until the secret is
+  written or printed, then the command exits 5 naming the new key and where its secret went, as
+  `migrate --bootstrap` does (#170, T-ADM-08). If it happened to you: `spendgate admin-keys list
+  --local`, then rotate the new key into a new path and delete the empty file.
 - **A key created or rotated is never refused for a second by a lookup that overlapped it.** A
   gateway remembers for up to 1 s that a key prefix is unknown. A lookup of the new key's prefix
   that read the ledger before a create through the same process committed could store that "not
