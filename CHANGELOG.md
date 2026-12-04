@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- **A key created or rotated is never refused for a second by a lookup that overlapped it.** A
+  gateway remembers for up to 1 s that a key prefix is unknown. A lookup of the new key's prefix
+  that read the ledger before a create through the same process committed could store that "not
+  found" after the create, and a rotation cleared the remembered prefixes before its write rather
+  than after it. The new key would then be refused with 401 by that process for up to 1 s. Now a
+  create or rotation counts as a change once the ledger call returns, as a revoke does. No caller in
+  0.7.0 could present a new key that early, so this was not seen in use. Refusals only: nothing is
+  charged or admitted differently (#171, T-ADM-23).
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
