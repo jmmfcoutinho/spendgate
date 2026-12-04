@@ -61,6 +61,8 @@ jobs:
       - run: make type
 
   test:
+    # Named by the Python version only, as before the coverage switch joined the matrix.
+    name: test (${{ matrix.python-version }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -69,6 +71,13 @@ jobs:
       fail-fast: false
       matrix:
         python-version: ["3.13", "3.14"]
+        # Coverage and its floors on 3.14 only: on 3.13 branch coverage needs coverage's slow C
+        # tracer (about 32 minutes against 12), so that leg runs the same tests without it.
+        include:
+          - python-version: "3.13"
+            coverage: "0"
+          - python-version: "3.14"
+            coverage: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -80,6 +89,8 @@ jobs:
           enable-cache: false
       - run: uv sync --frozen --all-extras --python ${{ matrix.python-version }}
       - run: make test
+        env:
+          COVERAGE: ${{ matrix.coverage }}
 
   integration:
     runs-on: ubuntu-24.04
