@@ -5,19 +5,23 @@ megabytes before a size limit sees them. The answer is therefore read raw and ex
 most `PIECE_BYTES` at a time: the buffered cap and the stream limits count the bytes as they are
 expanded, and the reader stops before the rest is.
 
-The upstream request asks for `ACCEPT_ENCODING` only. An answer in another coding (brotli and zstd
-have no bounded decoder in the base install) is a decoding error: sent, so charged (M-13).
+The upstream request asks for `identity` (`ACCEPT_ENCODING`), as the gateway always has. A provider
+that compresses anyway is read with one content coding at most, `gzip` or `deflate` (`identity`
+entries aside). Any other coding, or more than one, is a decoding error: sent, so charged (M-13).
+Once the compressed stream has ended, nothing more of the body is read: what follows it in the same
+chunk is ignored, as httpx does (so is a second gzip member).
 """
 
 import zlib
-from collections.abc import AsyncIterator, Iterable, Iterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Final
 
 import httpx
 
 PIECE_BYTES: Final = 64 * 1024
-ACCEPT_ENCODING: Final = "gzip, deflate"
+ACCEPT_ENCODING: Final = "identity"
 _IDENTITY: Final = frozenset({"", "identity"})
+_EXPANDED: Final = frozenset({"gzip", "deflate"})
 
 
 class _Inflate:
@@ -27,6 +31,10 @@ class _Inflate:
         self._gzip = coding == "gzip"
         self._first = not self._gzip
         self._zlib = zlib.decompressobj(zlib.MAX_WBITS | 16 if self._gzip else zlib.MAX_WBITS)
+
+    @property
+    def ended(self) -> bool:
+        return self._zlib.eof
 
     def feed(self, data: bytes) -> Iterator[bytes]:
         try:
@@ -39,7 +47,7 @@ class _Inflate:
             yield from self.feed(data)
 
     def _pieces(self, data: bytes) -> Iterator[bytes]:
-        while not self._zlib.eof:  # anything after the end is ignored, as httpx does
+        while not self._zlib.eof:
             piece = self._zlib.decompress(data, PIECE_BYTES)
             self._first = False
             if piece:
@@ -49,41 +57,29 @@ class _Inflate:
                 return
 
 
-def _codings(response: httpx.Response) -> list[_Inflate]:
-    """The decoders to apply, last coding first (RFC 9110 8.4: listed in the order applied)."""
+def _decoder(response: httpx.Response) -> _Inflate | None:
+    """The one content coding to undo, if any."""
     named = ",".join(response.headers.get_list("content-encoding")).lower()
     codings = [c.strip() for c in named.split(",") if c.strip() not in _IDENTITY]
-    for coding in codings:
-        if coding not in ("gzip", "deflate"):
-            raise httpx.DecodingError(f"content-encoding {coding!r} is not accepted")
-    return [_Inflate(coding) for coding in reversed(codings)]
+    if len(codings) > 1 or not set(codings) <= _EXPANDED:
+        raise httpx.DecodingError("only one content coding, gzip or deflate, is accepted")
+    return _Inflate(codings[0]) if codings else None
 
 
-def _fed(decoder: _Inflate, pieces: Iterable[bytes]) -> Iterator[bytes]:
-    for piece in pieces:
-        yield from decoder.feed(piece)
-
-
-def _through(decoders: list[_Inflate], chunk: bytes) -> Iterable[bytes]:
-    """Each stage pulls a piece from the one before only when it needs more: none expands ahead."""
-    pieces: Iterable[bytes] = (chunk,)
-    for decoder in decoders:
-        pieces = _fed(decoder, pieces)
-    return pieces
+def _sliced(data: bytes) -> Iterator[bytes]:
+    for start in range(0, len(data), PIECE_BYTES):
+        yield data[start : start + PIECE_BYTES]
 
 
 async def decoded(response: httpx.Response) -> AsyncIterator[bytes]:
-    """The answer's bytes after its content codings, in pieces of at most `PIECE_BYTES`."""
+    """The answer's bytes after its content coding, in pieces of at most `PIECE_BYTES`."""
     if response.is_stream_consumed:  # given whole (a mock transport): httpx expanded it already
-        content = response.content
-        for start in range(0, len(content), PIECE_BYTES):
-            yield content[start : start + PIECE_BYTES]
-        return
-    decoders = _codings(response)
-    async for chunk in response.aiter_raw():
-        if not decoders:
-            for start in range(0, len(chunk), PIECE_BYTES):
-                yield chunk[start : start + PIECE_BYTES]
-            continue
-        for piece in _through(decoders, chunk):
+        for piece in _sliced(response.content):
             yield piece
+        return
+    decoder = _decoder(response)
+    async for chunk in response.aiter_raw():
+        for piece in _sliced(chunk) if decoder is None else decoder.feed(chunk):
+            yield piece
+        if decoder is not None and decoder.ended:
+            return  # the rest of the body is not read

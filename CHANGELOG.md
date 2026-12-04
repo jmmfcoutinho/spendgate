@@ -27,10 +27,12 @@ All notable changes to this project are documented here. The format follows
   and expanded at most 64 KiB at a time, so the cap and the stream limits count the expanded bytes
   and stop before the rest is expanded: the 60 MiB answer now peaks at about 65 MiB, and a gzip bomb
   ends as `response_too_large` (buffered) or `stream_limit_exceeded` (streamed). A buffered answer
-  is also no longer copied once read. Requests to providers now name `Accept-Encoding: gzip,
-  deflate` themselves, which is what httpx sent without the optional `brotli` or `zstandard`
-  packages; an answer in any other coding is `decoding_error`, charged as before for an answer
-  that was sent (#155, T-PROV-04).
+  is also no longer copied once read. Requests to providers now say `Accept-Encoding: identity`
+  (they named no coding before, so nothing changes for a provider that did not compress). An answer
+  compressed anyway is read with one content coding at most, `gzip` or `deflate`, and nothing of the
+  body is read after its compressed stream ends. Any other coding, or more than one, is now
+  `decoding_error`, charged as an answer that was sent (M-13); that includes codings httpx used to
+  ignore and pass through, such as `none` or `utf-8` (#155, T-PROV-04).
 
 ## [0.7.0] - 2026-12-03
 

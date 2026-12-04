@@ -37,13 +37,15 @@ def bomb() -> bytes:
 
 
 class _Raw(httpx.AsyncByteStream):
-    """A body as a socket gives it: unread, in the chunks given."""
+    """A body as a socket gives it: unread, in the chunks given; counts the chunks taken."""
 
     def __init__(self, *chunks: bytes) -> None:
         self._chunks = chunks
+        self.taken = 0
 
     async def __aiter__(self) -> AsyncIterator[bytes]:
         for chunk in self._chunks:
+            self.taken += 1
             yield chunk
 
 
@@ -89,7 +91,7 @@ async def test_t_prov_04_an_accepted_compressed_answer_takes_little_more_than_it
         ("gzip", gzip.compress),
         ("deflate", zlib.compress),  # with the zlib header, as RFC 9110 says
         ("deflate", lambda b: zlib.compress(b)[2:-4]),  # raw, as some servers send it
-        ("gzip, deflate", lambda b: zlib.compress(gzip.compress(b))),
+        ("identity, gzip", gzip.compress),  # `identity` entries change nothing
         ("identity", lambda b: b),
         ("", lambda b: b),
     ],
@@ -106,7 +108,7 @@ async def test_t_prov_04_every_accepted_coding_reads_back_whole_in_bounded_piece
     assert max(map(len, pieces)) <= PIECE_BYTES
 
 
-@pytest.mark.parametrize("coding", ["br", "zstd", "compress", "gzip, br"])
+@pytest.mark.parametrize("coding", ["br", "zstd", "compress", "none", "utf-8"])
 @async_test
 async def test_t_prov_04_a_coding_that_was_not_asked_for_is_a_decoding_error(
     coding: str,
@@ -114,6 +116,29 @@ async def test_t_prov_04_a_coding_that_was_not_asked_for_is_a_decoding_error(
     refused, _ = await peak_of(lambda: read_body(answer(coding, b"anything"), max_bytes=MIB))
     assert isinstance(refused, SendError)
     assert refused.failure.code is AttemptError.DECODING_ERROR and refused.failure.sent
+
+
+@pytest.mark.parametrize("coding", ["gzip, gzip", "deflate, gzip", ", ".join(["gzip"] * 2000)])
+@async_test
+async def test_t_prov_04_only_one_content_coding_is_accepted(coding: str) -> None:
+    wire = gzip.compress(gzip.compress(b"{}"))
+    refused, _ = await peak_of(lambda: read_body(answer(coding, wire), max_bytes=MIB))
+    assert isinstance(refused, SendError)
+    assert refused.failure.code is AttemptError.DECODING_ERROR and refused.failure.sent
+
+
+@pytest.mark.parametrize("trailing", [b"", b"after the end"])
+@async_test
+async def test_t_prov_04_nothing_after_the_end_of_a_compressed_body_is_read(
+    trailing: bytes,
+) -> None:
+    """What follows the end in its chunk is ignored, as httpx does; the next chunk is not read."""
+    stream = _Raw(gzip.compress(b"{}") + trailing, b"x" * MIB, b"x" * MIB)
+    read = await read_body(
+        httpx.Response(200, headers={"content-encoding": "gzip"}, stream=stream), max_bytes=MIB
+    )
+    assert read.body == b"{}"
+    assert stream.taken == 1
 
 
 @async_test
@@ -146,7 +171,7 @@ async def test_t_prov_04_a_compressed_answer_reaches_the_caller_decoded(tmp_path
         again = await s.chat()
         assert again.status_code == 200
         assert again.json()["choices"] == plain["choices"]
-        assert s.fake.requests[-1].headers["accept-encoding"] == "gzip, deflate"
+        assert s.fake.requests[-1].headers["accept-encoding"] == "identity"
 
 
 @async_test

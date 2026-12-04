@@ -267,7 +267,7 @@ the code, decides the charge. Every other value is one of these:
 | `close_error` | closing the connection failed | yes |
 | `remote_protocol_error` | the provider broke the HTTP protocol | yes |
 | `local_protocol_error` | the client broke the HTTP protocol | yes |
-| `decoding_error` | the answer's content encoding could not be decoded, or is not one the request accepted (`gzip`, `deflate`) | yes |
+| `decoding_error` | the answer's content encoding could not be decoded, or is not one content coding the gateway reads (`gzip` or `deflate`; `identity` entries aside) | yes |
 | `too_many_redirects` | the provider redirected too often | yes |
 | `transport_error` | any other HTTP client error | yes |
 | `unexpected_error` | an exception that is not an HTTP client error, while sending or reading | yes |

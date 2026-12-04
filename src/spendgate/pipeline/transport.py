@@ -94,7 +94,7 @@ def error_code(exc: Exception) -> AttemptError:
 
 
 def build(up: UpstreamRequest) -> httpx.Request:
-    # Only the codings `encoding` expands a bounded piece at a time, whatever httpx could decode.
+    # No compression asked for (`encoding` still bounds an answer compressed anyway).
     headers = {k: v for k, v in up.headers.items() if k.lower() != "accept-encoding"}
     headers["Accept-Encoding"] = ACCEPT_ENCODING
     return httpx.Request(up.method, up.url, headers=headers, content=up.body)
