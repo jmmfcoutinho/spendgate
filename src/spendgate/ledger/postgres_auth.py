@@ -247,10 +247,21 @@ def rds_fetch(
     if not host or host.startswith("/"):
         raise ValueError("rds_iam needs the database host name in ledger.backend.dsn")
 
+    loader: list[object] = []  # botocore's data loader, from the first session made here
+
     def make() -> tuple[RdsClient, str | None]:
         import botocore.session  # noqa: PLC0415 - optional extra, checked by `db_tokens`
 
+        # Each client made anew is a new session: config files read again, credentials resolved
+        # from nothing. The sessions share one data loader, so botocore's service and endpoint
+        # files (RDS, and STS for a role or a web identity) are parsed once, not once per
+        # replacement: parsed again, they stayed in memory. As `providers.bedrock.Chain` does;
+        # fetches run one at a time (`DbTokens`), so the loader is never used by two at once.
         session = botocore.session.get_session()
+        if loader:
+            session.register_component("data_loader", loader[0])
+        else:
+            loader.append(session.get_component("data_loader"))
         rds = session.create_client("rds", region_name=region)
         found = session.get_credentials()  # where the chain found the credentials it signs with
         # The method is added at client creation.

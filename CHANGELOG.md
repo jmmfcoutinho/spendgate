@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- With `ledger.backend.auth` kind `rds_iam`, repeated failed database logins raised the gateway's
+  memory and it did not come back: after a failed login (at most once per 30 s) the next token was
+  signed by a new botocore session and RDS client, which parsed botocore's service and endpoint files
+  again (the RDS model, and STS for an assumed role or a web identity). Over 300 such replacements in
+  a test process, resident memory grew by about 120 to 180 MB; it now grows by about 8 MB. The
+  sessions share botocore's data loader; each replacement still reads the config files again and
+  resolves the credentials from nothing. No effect on money.
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
