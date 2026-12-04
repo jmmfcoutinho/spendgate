@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Container image: OpenSSL (`libssl3t64`, `openssl`, `openssl-provider-legacy`) is upgraded to
+  Debian's fix for CVE-2026-107494 and CVE-2026-124709 (denial of service in QUIC), which the pinned
+  `python:3.13-slim` digest predates. SpendGate does not use QUIC; the 0.7.0 images carry the old
+  version.
+
 ## [0.7.0] - 2026-12-03
 
 A security release. Everyone should upgrade, after the steps in the upgrade note below. Known issues
