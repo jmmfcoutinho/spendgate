@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from spendgate.cli.entry import build_parser
+from spendgate.core import estimate
 from spendgate.gateway.metrics import Histogram, Metrics
 from spendgate.ledger.usage import UsageFilters, UsageQuery
 from spendgate.providers.openai_shapes import TRANSCRIPTIONS, validate
@@ -222,3 +223,17 @@ def test_the_transcription_language_is_what_the_protocol_says() -> None:
         if not validate(TRANSCRIPTIONS, {"model": "m", "language": lang}, {"file": b"x"})
     }
     assert accepted == {"pt", "por"}
+
+
+def test_the_tokenizer_extra_is_described_as_having_no_effect_while_nothing_uses_it() -> None:
+    code = {p: p.read_text() for p in (REPO / "src" / "spendgate").rglob("*.py")}
+    uses = re.compile(r"^\s*(?:import|from)\s+tiktoken\b|\btokenizer=", re.MULTILINE)
+    assert [p.name for p, text in code.items() if uses.search(text)] == [], (
+        "a tokenizer is wired now: say what the `tokenizer` extra does, then change this test"
+    )
+    for where, text in (
+        ("local.md", LOCAL.read_text()),
+        ("pyproject.toml", (REPO / "pyproject.toml").read_text()),
+        ("core/estimate.py", estimate.__doc__ or ""),
+    ):
+        assert "no effect" in " ".join(text.lower().split()), where
