@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Docker tests (`pytest -m docker`) used fixed names (the Compose projects `sg-perim` and
+  `sg-guide`, the image tags `spendgate:core` and `spendgate:full`), so a run could replace your own
+  image of that tag or remove a Compose project of that name. Each run now names and labels its own
+  containers, networks, volumes and image tags, and removes only what it created; your own Docker
+  objects are never touched. The README and guide tests use only the loopback servers they started.
+  The local guide's Compose step, like the perimeter tests, now runs only with `-m docker`, so
+  `make test` starts no container. Tests only; the package and the documented commands are unchanged.
+
 ## [0.7.2] - 2026-12-05
 
 **Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:
@@ -881,9 +891,6 @@ else on 0.6.0 when convenient. Known issues that are not fixed here: #125, #126,
   sentence of SECURITY.md (an alert webhook or OTLP export you configure does send data) and stale
   versions and counts. Three tests hold commands quoted in the guides, quoted metrics and two
   admin responses to the code.
-- The Docker tests used fixed names: two checkouts running them at once could remove each other's
-  containers and test each other's image. Each run now has its own. Tests only; the package and the
-  documented commands are unchanged.
 
 ## [0.6.0] - 2026-11-30
 
