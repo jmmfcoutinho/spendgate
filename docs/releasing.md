@@ -38,6 +38,12 @@ scope of [SECURITY.md](../SECURITY.md) is not listed, counted or hinted at here.
   | #N | security-focused review | |
   | everything since the last tag | code review; security review | |
 
+  A **price-only** patch release needs no review rows. It is one whose only changes since the last tag
+  are price watch pull requests that change nothing but `src/spendgate/catalog/prices.yaml`, each
+  reviewed against the providers' pages before it merged ([price updates](#price-updates)), and the
+  release commit (version, `uv.lock`, CHANGELOG). A price edited by hand, another file in a price pull
+  request, or any other change since the last tag makes it a normal release, with its reviews.
+
 - [ ] **Price watch:** each of its pull requests since the last tag has its `Changed` line.
 - [ ] **Docs sweep:** the change table (CONTRIBUTING section 4) walked over the whole diff since the last
   tag; versions, counts and "not yet" statements in the pages it names still hold.
@@ -45,6 +51,8 @@ scope of [SECURITY.md](../SECURITY.md) is not listed, counted or hinted at here.
   something stop working, is either in it or needs nothing from anyone.
 - [ ] **Version:** the number fits what the section contains (SemVer, CONTRIBUTING section 4).
 - [ ] **CI** is green on the merged release commit on `main`.
+
+Releases 0.5.0 and 0.6.0 shipped without the reviews this list now requires.
 
 ### After the release
 
@@ -71,7 +79,8 @@ pull request from `prices/daily-watch`, authored by `github-actions[bot]`.
    pull request does not touch `CHANGELOG.md`, so that daily updates never conflict.
 3. **Ship it in a patch release** (a normal release, `X.Y.Z+1`): the release commit adds a `Changed`
    line to the CHANGELOG naming the price pull request and the ids whose prices changed. A merged
-   price change waits for no other work: until it is released, installs keep the old prices.
+   price change waits for no other work: until it is released, installs keep the old prices. With
+   nothing else in it, the release is [price-only](#before-the-tag) and needs no release review.
 
 ## Security release
 

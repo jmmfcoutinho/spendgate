@@ -1,5 +1,5 @@
-"""CONTRIBUTING.md section 4: every ADR is in the index, CHANGELOG.md is well formed, and CI runs
-the pull request check."""
+"""CONTRIBUTING.md section 4: every ADR is in the index, CHANGELOG.md is well formed, CI runs the
+pull request check, and a price-only release is what the price watch makes."""
 
 import re
 import tomllib
@@ -223,3 +223,15 @@ def test_ci_runs_the_check_exactly_so() -> None:
     assert 'if [ "$result" = success ]; then' in gate["steps"][0]["run"]
     assert "failed=1" in gate["steps"][0]["run"]
     assert gate["steps"][0]["run"].rstrip().endswith('exit "$failed"')
+
+
+def test_a_price_only_release_is_made_of_the_file_the_price_watch_changes() -> None:
+    releasing = " ".join((REPO / "docs/releasing.md").read_text("utf-8").split())
+    rule = re.search(
+        r"A \*\*price-only\*\* patch release .*? change nothing but `([^`]+)`", releasing
+    )
+    assert rule is not None, "releasing.md does not say what a price-only release is"
+    watch = (REPO / ".github/workflows/price-watch.yml").read_text("utf-8")
+    assert re.findall(r"^\s*git add (\S+)$", watch, re.M) == [rule[1]]
+    check = (REPO / "scripts/check_pull_request.py").read_text("utf-8")
+    assert f'PRICE_FILE = "{rule[1]}"' in check
