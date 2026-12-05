@@ -352,7 +352,7 @@ def test_fetch_refuses_a_content_coding_it_did_not_ask_for(coding: str) -> None:
     assert exc.value.code == EXIT_UNAVAILABLE
 
 
-@pytest.mark.parametrize("body", [b"{}", gzip.compress(b"{}")[:-3]])
+@pytest.mark.parametrize("body", [b"{}", gzip.compress(b"{}", mtime=0)[:-3]])
 def test_a_body_that_is_not_gzip_or_is_cut_short_is_unavailable(body: bytes) -> None:
     transport, _ = mock(lambda r: streamed(body, "gzip"))
     with pytest.raises(CliError) as exc:
