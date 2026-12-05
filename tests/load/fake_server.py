@@ -80,6 +80,8 @@ def main() -> None:
     config = uvicorn.Config(
         LoadUpstream().app, "127.0.0.1", port, log_level="critical", access_log=False,
         backlog=2048,
+        # Outlive httpx's 5 s pool expiry, so the gateway never writes into a closing connection.
+        timeout_keep_alive=75,
     )  # fmt: skip
     uvicorn.Server(config).run()
 

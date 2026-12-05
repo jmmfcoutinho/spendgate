@@ -27,7 +27,11 @@ SELECT i.budget_id, r.state, COUNT(*), SUM(i.held_nano), SUM(COALESCE(r.charged_
 FROM reservation_items i JOIN reservations r ON r.id = i.reservation_id
 GROUP BY i.budget_id, r.state"""
 OUTCOMES = "SELECT outcome, settled_by, COUNT(*), SUM(charged_nano) FROM calls GROUP BY 1, 2"
-ATTEMPTS_SENT = "SELECT COUNT(*) FROM calls WHERE outcome <> 'unreachable' AND settled_by = 'owner'"
+# Owner rows of attempts that may have reached the provider, by outcome and error code; their sum
+# is what the provider must have seen (the breakdown explains a mismatch).
+SENT_BY_OUTCOME = """
+SELECT outcome, COALESCE(error_code, ''), COUNT(*) FROM calls
+WHERE outcome <> 'unreachable' AND settled_by = 'owner' GROUP BY 1, 2 ORDER BY 1, 2"""
 MIN_MAX_HOLD = "SELECT MIN(held_nano), MAX(held_nano) FROM reservation_items WHERE held_nano > 0"
 PENDING = "SELECT COUNT(*) FROM reservations WHERE state = 'pending'"
 PENDING_BY_OWNER = "SELECT owner_instance, id FROM reservations WHERE state = 'pending'"
@@ -69,13 +73,15 @@ def read_facts(backend: str, location: str) -> dict[str, Any]:
     """Everything the checks need, as JSON-friendly lists."""
     conn = _connect(backend, location)
     try:
+        sent = _rows(conn, SENT_BY_OUTCOME)
         return {
             "budgets": [dict(zip(BUDGET_FIELDS, row, strict=True)) for row in _rows(conn, BUDGETS)],
             "grants": _rows(conn, GRANTS)[0][0],
             "reservations": _rows(conn, RESERVATIONS),
             "items": _rows(conn, ITEMS),
             "outcomes": _rows(conn, OUTCOMES),
-            "attempts_sent": _rows(conn, ATTEMPTS_SENT)[0][0],
+            "attempts_sent": sum(n for _outcome, _code, n in sent),
+            "sent_by_outcome": sent,
             "pending": _rows(conn, PENDING)[0][0],
             "hold_range": _rows(conn, MIN_MAX_HOLD)[0],
         }
