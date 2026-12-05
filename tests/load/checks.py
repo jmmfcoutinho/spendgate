@@ -99,11 +99,16 @@ def verify_exhaustion(report: dict[str, Any], *, expect_all: bool) -> None:
 
 def verify_upstream_matches_ledger(report: dict[str, Any], *, crashed: bool) -> None:
     """Every request the provider saw has an attempt row (the probe call included)."""
-    seen, rows = report["stats_mid"]["total"], report["facts_mid"]["attempts_sent"]
-    if crashed:
-        assert seen >= rows, (seen, rows)  # in-flight calls of the dead gateway have no owner row
+    mid = report["facts_mid"]
+    seen, rows = report["stats_mid"]["total"], mid["attempts_sent"]
+    by_outcome = {f"{o}/{c or '-'}": n for o, c, n in mid["sent_by_outcome"]}
+    if crashed:  # in-flight calls of the dead gateway have no owner row
+        assert seen >= rows, (seen, rows, by_outcome)
     else:
-        assert seen == rows, f"provider saw {seen} requests, ledger has {rows} attempts"
+        assert seen == rows, (
+            f"provider saw {seen} requests, ledger has {rows} attempts "
+            f"(owner rows by outcome/error_code: {by_outcome})"
+        )
 
 
 def verify(report: dict[str, Any], *, strict_clean: bool, crashed: bool = False) -> None:
