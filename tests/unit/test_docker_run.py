@@ -299,7 +299,7 @@ def test_remove_says_so_when_something_is_left(monkeypatch: pytest.MonkeyPatch) 
         assert remove("mine") is False, name
 
 
-def test_discard_takes_one_project_of_the_run_and_keeps_the_rest(
+def test_discard_takes_one_project_of_the_run_and_its_image_and_keeps_the_rest(
     runs: Runs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = runs.start()
@@ -309,6 +309,9 @@ def test_discard_takes_one_project_of_the_run_and_keeps_the_rest(
     monkeypatch.setattr(docker_run, "_out", daemon)
     run.discard("a")
     gone = {(noun, f"sg-test-{run.id}-a-{noun}") for noun in ("container", "network", "volume")}
+    # Its image too, by its own tag: the next stack of that kind builds the tag again, and a store
+    # that keeps a replaced image untagged would keep it out of reach of `remove`.
+    gone.add(("image", f"spendgate-test:{run.id}-a"))
     kept = {k: v for k, v in {**OTHERS, **mine, **copied}.items() if k not in gone}
     assert daemon.objects == kept
 

@@ -80,13 +80,20 @@ def docker_ready() -> bool:
     return True
 
 
-def remove(run_id: str, project: str | None = None) -> bool:
+def project_name(run_id: str, kind: str) -> str:
+    return f"sg-test-{run_id}-{kind}"
+
+
+def remove(run_id: str, kind: str | None = None) -> bool:
     """Remove what the run made; True when none of it is left: the containers with its label and
     name, the networks and volumes with its label, the images with its label and its own tag.
     Anything derived from them (a committed copy, a second tag) or untagged stays.
 
-    With `project`, only that Compose project's containers, networks and volumes.
+    With `kind`, only that stack: its Compose project's containers, networks and volumes, and its
+    image. The next stack of that kind builds the tag again; a store that keeps the replaced image
+    untagged (Docker's classic one) would otherwise leave it out of reach of the run's removal.
     """
+    project = None if kind is None else project_name(run_id, kind)
     left = False
     for noun, options, label in (
         ("container", ["--force", "--volumes"], RUN_LABEL),
@@ -99,7 +106,7 @@ def remove(run_id: str, project: str | None = None) -> bool:
             # By our own tag and without --force: an image made from ours has its labels.
             ls += [
                 "--filter",
-                f"reference={IMAGE}:{run_id}-*",
+                f"reference={IMAGE}:{run_id}-{kind or '*'}",
                 "--format",
                 "{{.Repository}}:{{.Tag}}",
             ]
@@ -107,9 +114,7 @@ def remove(run_id: str, project: str | None = None) -> bool:
             ls.append("-q")
         if noun == "container":
             ls += ["--all", "--filter", f"name=sg-test-{run_id}-"]
-        if project is not None:
-            if noun == "image":
-                continue
+        if project is not None and noun != "image":
             ls += ["--filter", f"label={PROJECT_LABEL}={project}"]
         if found := sorted(set(_out(*ls).split())):
             _out("docker", noun, "rm", *options, *found, check=False)
@@ -223,7 +228,7 @@ class DockerRun:
         self._sweep()
 
     def project(self, kind: str) -> str:
-        return f"sg-test-{self.id}-{kind}"
+        return project_name(self.id, kind)
 
     def image(self, kind: str) -> str:
         return f"{IMAGE}:{self.id}-{kind}"
@@ -270,8 +275,8 @@ class DockerRun:
         assert found == [], found
 
     def discard(self, kind: str) -> None:
-        """Remove one project of this run. Not `docker compose down`: that goes by names."""
-        remove(self.id, self.project(kind))
+        """Remove one stack of this run. Not `docker compose down`: that goes by names."""
+        remove(self.id, kind)
 
     def prove(self, kind: str) -> None:
         """Fail unless every container of the project runs an image this run built from this
