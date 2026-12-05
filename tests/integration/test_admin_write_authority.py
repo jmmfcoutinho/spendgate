@@ -188,6 +188,7 @@ async def test_t_adm_12_the_host_writes_without_a_key_and_is_dated_the_same(lab:
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_adm_12_a_write_waits_for_a_revoke_in_flight_and_is_then_refused(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -218,6 +219,7 @@ async def test_t_adm_12_a_write_waits_for_a_revoke_in_flight_and_is_then_refused
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_adm_12_a_revoke_waits_for_a_write_in_flight(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -393,6 +395,7 @@ async def _until_stopped(
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_adm_12_a_key_that_expires_while_its_write_waits_for_a_row_is_refused(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

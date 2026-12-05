@@ -272,6 +272,7 @@ _BLOCK = fx._ebml(b"\xa3", b"\x81\x00\x01\x80" + b"\x00" * 9)  # one valid block
 _INFO = b"\x15\x49\xa9\x66\x01\xff\xff\xff\xff\xff\xff\xff"  # Info, unknown size
 
 
+@pytest.mark.serial
 def test_t_aud_01_webm_with_a_huge_timecode_scale_is_rejected_fast() -> None:
     """SR-03: a several-MiB TimecodeScale element made the duration a multi-MiB integer."""
     info = _INFO + _big_element(b"\x2a\xd7\xb1", 4 * 1024 * 1024)
