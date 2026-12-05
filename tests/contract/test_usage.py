@@ -461,6 +461,7 @@ REPORT_MS = 500
 
 
 @pytest.mark.slow
+@pytest.mark.serial
 def test_a_seven_day_service_and_model_report_over_100k_calls_searches_by_finish_and_is_fast(
     tmp_path: Path,
 ) -> None:

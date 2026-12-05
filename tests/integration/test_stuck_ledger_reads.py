@@ -28,6 +28,7 @@ BODY: dict[str, object] = {
     "model": "alpha", "max_tokens": 100, "messages": [{"role": "user", "content": "hi"}],
 }  # fmt: skip
 KNOBS: dict[str, object] = {"hold_seconds": 0.05}
+pytestmark = pytest.mark.serial  # the 50 ms deadline above bounds real ledger work too
 GUARD_S = 5.0  # only turns a hang into a failure
 
 

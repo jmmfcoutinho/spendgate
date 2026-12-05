@@ -307,6 +307,7 @@ class Stalled(MoneyLedgerProxy):
         return await self.inner.hold(request)
 
 
+@pytest.mark.serial  # a 50 ms hold deadline
 def test_m12_a_hold_past_the_deadline_is_ledger_unavailable_and_released_when_it_lands(
     tmp_path: Path,
 ) -> None:

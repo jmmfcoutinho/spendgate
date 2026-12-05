@@ -74,6 +74,7 @@ def bundled_text() -> str:
     return (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
 
 
+@pytest.mark.serial
 def test_bundled_prices_parse_in_under_50_ms() -> None:
     text = bundled_text()
     loaded = yaml.safe_load(text)  # pure-Python loader, outside the clock: only our parse is timed
@@ -95,6 +96,7 @@ def test_bundled_prices_parse_in_under_50_ms() -> None:
 YAML_MS_PER_KIB = 1.0
 
 
+@pytest.mark.serial
 def test_bundled_catalog_parses_within_50_ms_and_its_yaml_loads_within_1_ms_per_kib() -> None:
     data = (resources.files("spendgate.catalog") / "prices.yaml").read_bytes()
     loads, parses = [], []

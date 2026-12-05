@@ -142,6 +142,7 @@ async def test_m12_a_failed_hold_counts_a_ledger_error_and_a_ledger_unavailable_
     assert metrics.ledger_latency.count(op="hold") == 1
 
 
+@pytest.mark.serial  # a 50 ms hold deadline
 @async_test
 async def test_m12_a_hold_past_its_deadline_counts_as_a_ledger_error(tmp_path: Path) -> None:
     metrics, obs = metered()
