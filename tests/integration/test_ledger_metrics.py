@@ -34,7 +34,8 @@ from tests.fakes import FakeUpstream
 from tests.fakes.ledger import MoneyLedgerProxy
 from tests.fakes.script import Script
 from tests.integration.harness import Stack, async_test, open_stack
-from tests.integration.test_gateway_refusals import Stalled
+from tests.integration.test_bounded_stop import DEADLINE_S
+from tests.integration.test_gateway_refusals import Stalled, past_the_hold_deadline
 from tests.integration.test_maintenance import Lines, Spy, logger_with
 
 LEASE_S = 60
@@ -151,12 +152,9 @@ async def test_m12_a_hold_past_its_deadline_counts_as_a_ledger_error(tmp_path: P
         stalled.append(Stalled(ledger))
         return stalled[0]
 
-    quick: dict[str, object] = {"hold_seconds": 0.05, "observer": obs}
-    async with open_stack(tmp_path, wrap_ledger=wrap, pipeline_kwargs=quick) as s:
-        try:
-            reply = await asyncio.wait_for(s.chat(), 5)
-        finally:
-            stalled[0].recover.set()
+    knobs: dict[str, object] = {"hold_seconds": DEADLINE_S, "observer": obs}
+    async with open_stack(tmp_path, wrap_ledger=wrap, pipeline_kwargs=knobs) as s:
+        reply = await past_the_hold_deadline(s, stalled[0])
         assert reply.json()["error"]["code"] == "ledger_unavailable"
         s.assert_no_contact()
         await s.pipeline.aclose()  # the late hold is given back (released), not a second error
