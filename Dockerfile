@@ -1,6 +1,7 @@
-# syntax=docker/dockerfile:1
-# Hardened, multi-stage image with two variants. All bases pinned by digest; the tag is recorded
-# beside each one.
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# Hardened, multi-stage image with two variants. All bases, and the Dockerfile frontend above
+# (docker/dockerfile:1.29.0; BuildKit runs it before any FROM), are pinned by digest; the tag is
+# recorded beside each one.
 #   docker build --target core -t spendgate:core .   base install (SQLite, OpenAI, Anthropic)
 #   docker build --target full -t spendgate:full .   core + postgres, bedrock, google, azure, tokenizer
 # A plain `docker build .` builds the last stage, `core`. The `openai` and `anthropic` SDK extras are
