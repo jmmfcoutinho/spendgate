@@ -3,6 +3,7 @@
 import json
 import struct
 import zlib
+from datetime import datetime
 from decimal import ROUND_CEILING, Decimal
 from functools import cache
 from importlib import resources
@@ -220,7 +221,19 @@ def bedrock_catalog_ids() -> list[tuple[str, str | None]]:
     text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
     entries = [e for e in yaml.safe_load(text)["models"] if e["id"].startswith("bedrock/")]
     pairs = {(e["id"].removeprefix("bedrock/"), (e.get("regions") or [None])[0]) for e in entries}
+    for e in entries:
+        pair = (e["id"].removeprefix("bedrock/"), (e.get("regions") or [None])[0])
+        FIRST[pair] = min(e["effective_from"], FIRST.get(pair, e["effective_from"]))
     return sorted(pairs, key=lambda p: (p[0], p[1] or ""))
+
+
+FIRST: dict[tuple[str, str | None], str] = {}  # (model, Region) -> its earliest effective_from
+
+
+def in_force(pair: tuple[str, str | None]) -> int:
+    """NOW_MS, or the entry's own date for a model added after it (Amazon Ergo 1.0)."""
+    first = datetime.fromisoformat(f"{FIRST[pair]}T00:00:00+00:00").timestamp() * 1000
+    return max(NOW_MS, int(first))
 
 
 @pytest.mark.parametrize(("model", "region"), bedrock_catalog_ids())
@@ -237,7 +250,7 @@ async def test_usage_prices_through_the_bundled_bedrock_catalog_entries(
         200,
         100,
     )
-    entry = catalog().lookup("bedrock", model, NOW_MS, region)
+    entry = catalog().lookup("bedrock", model, in_force((model, region)), region)
     cost = actual_cost(entry, usage)
     m = entry.meters
     assert m.input_per_mtok is not None and m.output_per_mtok is not None
