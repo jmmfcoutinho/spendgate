@@ -6,6 +6,25 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.2] - 2026-12-05
+
+**Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:
+
+- From 2026-12-15, a call to `gemini-4-argon` on the Gemini API is refused as past its deprecation
+  date (see Fixed). Route `gemini-4-carbon` instead; Google serves `gemini-4-argon` requests with it
+  from that day, at the same price. Vertex AI routes are not affected.
+- Bedrock `global.openai.gpt-5.6-sol` and `us.openai.gpt-5.6-sol` calls cost more from 2026-12-01,
+  as AWS now bills them (see Changed). Budgets sized on the old price run out sooner.
+
+### Changed
+
+- **Bundled prices (#168, price watch of 2026-12-05):** AWS's new prices for
+  `bedrock/global.openai.gpt-5.6-sol` (5 / 0.5 / 6.25 / 30 per million input, cached input, cache
+  write and output tokens; was 4 / 0.4 / 5 / 20) and `bedrock/us.openai.gpt-5.6-sol` (5.5 / 0.55 /
+  6.875 / 33; was 4.4 / 0.44 / 5.5 / 22), in force from 2026-12-01, as the AWS Price List gives
+  them. The older prices are kept with their dates. The other changed entries only have a new
+  `checked_on` date.
+
 ### Fixed
 
 - Google `gemini-4-argon` on the Gemini API is refused from 2026-12-15, the shutdown date on Google's

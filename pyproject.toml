@@ -1,6 +1,6 @@
 [project]
 name = "spendgate"
-version = "0.7.1"
+version = "0.7.2"
 description = "A small, auditable LLM spend guard: SDK and proxy with hard budgets"
 readme = "README.md"
 authors = [{ name = "jmmfcoutinho" }]
@@ -233,3 +233,6 @@ allow_indirect_imports = true
 # Supply-chain cooldown: ignore releases newer than this date when resolving (move it forward
 # deliberately, at least 7 days behind today, matching the Dependabot cooldown).
 exclude-newer = "2026-11-06T00:00:00Z"
+# A later cutoff for one package, only to take a security fix that is itself at least 7 days old:
+# filelock 4.3.x (dev only, through pre-commit and pip-audit) fixes the CVEs pip-audit reports on 4.2.9.
+exclude-newer-package = { filelock = "2026-11-28T00:00:00Z" }
