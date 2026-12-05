@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Bundled prices:** Amazon Ergo 1.0 on Bedrock, `bedrock/global.amazon.ergo-1.0` (1 / 0.03 / 1.25 /
+  3 per million input, cached input, cache write and output tokens) and `bedrock/us.amazon.ergo-1.0`
+  (1.1 / 0.033 / 1.375 / 3.3), in force from 2026-12-01. Calls to it were refused before
+  (`model_not_priced`). AWS's Price List gives this model only bedrock-mantle prices, while its model
+  card serves it on bedrock-runtime at the same prices; the Bedrock importer now reads those rows
+  for a model its table marks so (`mantle_prices` in `scripts/bedrock_models.yaml`), so the price
+  watch keeps these entries up to date. Every other model still reads only its bedrock-runtime rows.
+
 ## [0.7.2] - 2026-12-05
 
 **Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:

@@ -185,3 +185,30 @@ def test_claude_5_limits_on_bedrock_are_the_model_cards() -> None:
             "context_window": 1000000,
             "max_image_tokens": 6000,
         }, entry["id"]
+
+
+def test_amazon_ergo_1_0_has_its_model_card_prices_on_the_profiles_aws_offers() -> None:
+    """AWS lists Ergo 1.0 only under bedrock-mantle usage types; its model card (read 2026-12-05)
+    bills the bedrock-runtime profiles at those rates: global 1.00/3.00, US 1.10/3.30 per 1M
+    input/output tokens, cache read 0.03/0.033 and cache write (30 min) 1.25/1.375."""
+    day = ms("2026-12-02")
+    world = catalog().lookup("bedrock", "global.amazon.ergo-1.0", day, "eu-west-1").meters
+    assert (world.input_per_mtok, world.output_per_mtok) == (Decimal(1), Decimal(3))
+    assert (world.cached_input_per_mtok, world.cache_write_per_mtok) == (
+        Decimal("0.03"),
+        Decimal("1.25"),
+    )
+    for region in ("us-east-1", "us-east-2", "us-west-1", "us-west-2"):
+        us = catalog().lookup("bedrock", "us.amazon.ergo-1.0", day, region).meters
+        assert (us.input_per_mtok, us.output_per_mtok) == (Decimal("1.1"), Decimal("3.3"))
+        assert (us.cached_input_per_mtok, us.cache_write_per_mtok) == (
+            Decimal("0.033"),
+            Decimal("1.375"),
+        )
+    ergo = [e for e in bundled() if "ergo" in e["id"]]
+    assert sorted(e["id"] for e in ergo) == [
+        "bedrock/global.amazon.ergo-1.0",
+        "bedrock/us.amazon.ergo-1.0",  # no in-Region id: the card lists no in-Region use
+    ]
+    assert all(e["effective_from"] == "2026-12-01" for e in ergo)  # its launch day
+    assert all(e["limits"]["max_output_tokens"] == 131072 for e in ergo)

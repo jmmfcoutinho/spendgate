@@ -63,12 +63,19 @@ def copy_data(tmp_path: Path) -> Path:
     return tmp_path / "pl"
 
 
-def add_product(directory: Path, offer: str, region: str, attrs: dict[str, str], usd: str) -> None:
+def add_product(  # noqa: PLR0913, PLR0917
+    directory: Path,
+    offer: str,
+    region: str,
+    attrs: dict[str, str],
+    usd: str,
+    feature: str | None = "On-demand Inference",  # AWS gives bedrock-mantle rows none
+) -> None:
     """One more product with one on-demand price in a copied Region file."""
     path = directory / offer / f"{region}.json"
     data = json.loads(path.read_text(encoding="utf-8"))
     sku = "TESTSKU" + str(len(data["products"]))
-    attrs = {"regionCode": region, "feature": "On-demand Inference"} | attrs
+    attrs = {"regionCode": region} | ({"feature": feature} if feature else {}) | attrs
     data["products"][sku] = {"sku": sku, "attributes": attrs}
     unit = "1M tokens" if offer == FM else "1K tokens"
     data["terms"]["OnDemand"][sku] = {
@@ -129,6 +136,48 @@ def test_tiers_and_endpoints_the_adapter_never_uses_are_skipped_with_a_reason(
 ) -> None:
     what = bp.classify(offer, usagetype)
     assert isinstance(what, bp.Skip) and reason in what.reason
+
+
+MANTLE = "USE1-amazon.ergo-1.0-mantle-"
+
+
+@pytest.mark.parametrize(
+    ("usagetype", "meter", "scope"),
+    [
+        (MANTLE + "input-tokens-standard", "input", S),
+        (MANTLE + "output-tokens-global-standard", "output", G),
+        (MANTLE + "cache-read-tokens-standard", "cached_input", S),
+        (MANTLE + "cache-write-tokens-30m-global-standard", "cache_write_30m", G),
+        (MANTLE + "cache-write-tokens-1h-standard", "cache_write_1h", S),
+        (MANTLE + "cache-write-tokens-standard", "cache_write_5m", S),
+    ],
+)
+def test_a_model_billed_at_its_mantle_rows_maps_them_to_its_meters(
+    usagetype: str, meter: str, scope: str
+) -> None:
+    assert bp.classify(AB, usagetype, mantle=True) == bp.Meter(meter, scope, long=False)
+    assert isinstance(bp.classify(AB, usagetype), bp.Skip)  # any other model: skipped
+
+
+@pytest.mark.parametrize(
+    ("usagetype", "reason"),
+    [
+        (MANTLE + "input-tokens-flex", "Flex"),
+        (MANTLE + "output-tokens-global-priority", "Priority"),
+        (MANTLE + "cache-read-tokens-global-batch", "batch"),
+    ],
+)
+def test_the_mantle_tiers_the_adapter_never_uses_stay_skipped(usagetype: str, reason: str) -> None:
+    what = bp.classify(AB, usagetype, mantle=True)
+    assert isinstance(what, bp.Skip) and reason in what.reason
+
+
+@pytest.mark.parametrize(
+    "usagetype",
+    [MANTLE + "input-tokens-ultrafast", MANTLE + "reasoning-tokens-standard", MANTLE + "x"],
+)
+def test_an_unknown_mantle_usage_type_is_not_guessed(usagetype: str) -> None:
+    assert bp.classify(AB, usagetype, mantle=True) is None
 
 
 @pytest.mark.parametrize(
@@ -256,6 +305,92 @@ def test_a_zero_price_on_any_other_meter_is_refused(tmp_path: Path) -> None:
     add_product(pl, AB, "us-east-1", attrs, "0")
     with pytest.raises(bp.InputError, match=r"not positive|two different"):
         bp.generate(pl, table(), TODAY)
+
+
+ERGO_ROWS = {  # usage-type suffix -> price per 1K tokens, as AWS lists them (2026-12-01)
+    "input-tokens-standard": "0.0011",
+    "output-tokens-standard": "0.0033",
+    "cache-read-tokens-standard": "0.000033",
+    "cache-write-tokens-30m-standard": "0.001375",
+    "input-tokens-global-standard": "0.001",
+    "output-tokens-global-standard": "0.003",
+    "cache-read-tokens-global-standard": "0.00003",
+    "cache-write-tokens-30m-global-standard": "0.00125",
+    "input-tokens-flex": "0.0011",
+    "output-tokens-global-batch": "0.003",
+}
+
+
+def with_ergo(tmp_path: Path, mantle_prices: str | None) -> tuple[Path, Any]:
+    """The recording plus Ergo's bedrock-mantle rows, and a table that maps Ergo."""
+    pl = copy_data(tmp_path)
+    for suffix, usd in ERGO_ROWS.items():
+        usagetype = f"USE1-amazon.ergo-1.0-mantle-{suffix}"
+        attrs = {"provider": "Amazon", "model": "Amazon Ergo 1.0", "usagetype": usagetype}
+        add_product(pl, AB, "us-east-1", attrs, usd, feature=None)
+    models = yaml.safe_load((DATA / "models.yaml").read_text(encoding="utf-8"))
+    spec: dict[str, Any] = {
+        "id": "amazon.ergo-1.0",
+        "price": [AB, "Amazon", "Amazon Ergo 1.0"],
+        "card": "amazon-ergo-1-0",
+        "geo": {"us": ["us-east-1"]},
+        "global": ["us-east-1"],
+        "limits": {"max_output_tokens": 131072, "context_window": 1000000},
+    }
+    if mantle_prices is not None:
+        spec["mantle_prices"] = mantle_prices
+    models["models"].append(spec)
+    (tmp_path / "m.yaml").write_text(yaml.safe_dump(models), encoding="utf-8")
+    return pl, bp.load_table(tmp_path / "m.yaml")
+
+
+def test_a_model_the_card_bills_at_its_mantle_rows_gets_those_prices(tmp_path: Path) -> None:
+    pl, mapped = with_ergo(tmp_path, "The card bills bedrock-runtime at these rates.")
+    block, _ = bp.generate(pl, mapped, TODAY)
+    written = yaml.safe_load("models:\n" + block)["models"]
+    got = {e["id"]: e for e in written if "ergo" in e["id"]}
+    assert sorted(got) == ["bedrock/global.amazon.ergo-1.0", "bedrock/us.amazon.ergo-1.0"]
+    world, us = got["bedrock/global.amazon.ergo-1.0"], got["bedrock/us.amazon.ergo-1.0"]
+    assert meters(world) == {
+        "input_per_mtok": Decimal("1"),
+        "cached_input_per_mtok": Decimal("0.03"),
+        "cache_write_per_mtok": Decimal("1.25"),
+        "output_per_mtok": Decimal("3"),
+    }
+    assert meters(us) == {
+        "input_per_mtok": Decimal("1.1"),
+        "cached_input_per_mtok": Decimal("0.033"),
+        "cache_write_per_mtok": Decimal("1.375"),
+        "output_per_mtok": Decimal("3.3"),
+    }
+    for entry in (world, us):
+        assert entry["effective_from"] == "2026-11-01"  # the terms' effectiveDate
+        assert "bedrock-mantle" in entry["note"]
+        assert "The card bills bedrock-runtime at these rates." in entry["note"]
+    # Every other model still reads only its bedrock-runtime rows: the same entries as before.
+    plain = yaml.safe_load("models:\n" + bp.generate(DATA, table(), TODAY)[0])["models"]
+    assert [e for e in written if "ergo" not in e["id"]] == plain
+
+
+def test_mantle_rows_of_a_model_without_the_marker_are_not_read(tmp_path: Path) -> None:
+    pl, mapped = with_ergo(tmp_path, None)
+    with pytest.raises(bp.InputError, match="has no price"):
+        bp.generate(pl, mapped, TODAY)
+
+
+def test_a_bedrock_runtime_price_that_disagrees_with_the_mantle_row_is_refused(
+    tmp_path: Path,
+) -> None:
+    pl, mapped = with_ergo(tmp_path, "The card bills bedrock-runtime at these rates.")
+    attrs = {"provider": "Amazon", "model": "Amazon Ergo 1.0"}
+    add_product(pl, AB, "us-east-1", attrs | {"usagetype": "USE1-ergo-input-tokens"}, "0.0012")
+    with pytest.raises(bp.InputError, match="two different input prices"):
+        bp.generate(pl, mapped, TODAY)
+
+
+def test_the_mantle_marker_must_give_its_reason(tmp_path: Path) -> None:
+    with pytest.raises(bp.InputError, match="mantle_prices"):
+        with_ergo(tmp_path, "")
 
 
 # --- failing loudly --------------------------------------------------------------------------
