@@ -184,6 +184,7 @@ async def test_t_adm_14_patches_at_once_from_two_processes_lose_nothing(lab: Lab
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_adm_14_a_patch_waits_for_a_lowering_in_flight_and_keeps_it(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

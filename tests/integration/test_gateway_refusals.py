@@ -19,6 +19,8 @@ from spendgate.ledger.port import Held, HoldRequest, LedgerUnavailable, MoneyLed
 from tests.fakes import Script
 from tests.fakes.ledger import MoneyLedgerProxy
 from tests.integration.harness import NOW_MS, Stack, open_stack, usd, wait_until
+from tests.integration.test_bounded_stop import DEADLINE_S
+from tests.integration.test_unsettled_turns import LoopClock
 
 HOLD_FORMAT = re.compile(r"\d+\.\d{9} USD")  # the `details.remaining` money format
 
@@ -307,6 +309,21 @@ class Stalled(MoneyLedgerProxy):
         return await self.inner.hold(request)
 
 
+async def past_the_hold_deadline(s: Stack, stalled: Stalled) -> httpx.Response:
+    """A chat whose hold stalls, answered once the loop's clock passes the hold's deadline (30 s,
+    which a slow machine's holds stay well inside), not after a wait. Then the hold commits."""
+    call = asyncio.ensure_future(s.chat())
+    try:
+        with LoopClock() as clock:
+            await wait_until(lambda: bool(stalled.request_ids))  # the hold's deadline is armed
+            clock.ahead += DEADLINE_S + 1
+            return await asyncio.wait_for(call, 5)  # without the deadline: never answered
+    finally:
+        stalled.recover.set()  # the hold now commits, after the caller was refused
+        if not call.done():
+            call.cancel()
+
+
 def test_m12_a_hold_past_the_deadline_is_ledger_unavailable_and_released_when_it_lands(
     tmp_path: Path,
 ) -> None:
@@ -317,19 +334,15 @@ def test_m12_a_hold_past_the_deadline_is_ledger_unavailable_and_released_when_it
         return stalled[0]
 
     async def case(path: Path) -> None:
-        quick: dict[str, object] = {"hold_seconds": 0.05}
-        async with open_stack(path, wrap_ledger=wrap, max_concurrent=1, pipeline_kwargs=quick) as s:
-            try:
-                r = await asyncio.wait_for(s.chat(), 5)  # without the deadline: never answered
-            finally:
-                stalled[0].recover.set()  # the hold now commits, after the caller was refused
+        knobs: dict[str, object] = {"hold_seconds": DEADLINE_S}
+        async with open_stack(path, wrap_ledger=wrap, max_concurrent=1, pipeline_kwargs=knobs) as s:
+            r = await past_the_hold_deadline(s, stalled[0])
             assert r.status_code == 503 and error_of(r)["code"] == "ledger_unavailable"
             s.assert_no_contact()
             await s.pipeline.aclose()  # waits for the give-back
             reservation = await s.ledger.get_reservation(stalled[0].request_ids[0])
             assert reservation is not None and reservation.state is ReservationState.RELEASED
             assert await s.totals() == (0, 0)
-            s.pipeline._holder._hold_s = 3_600  # the deadline was for the stalled hold alone
             again = await s.chat()  # the concurrency slot came back exactly once
             assert again.status_code == 200, again.text
 

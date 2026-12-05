@@ -228,6 +228,7 @@ def wait_for_a_lock_waiter(location: str, deadline_s: float = 30.0) -> None:
 
 
 @pytest.mark.postgres
+@pytest.mark.serial  # waits for any advisory-lock waiter in the database
 def test_a_replica_that_starts_during_a_postgres_migrate_waits_for_the_last_step(
     postgres_url: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

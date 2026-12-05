@@ -2,6 +2,9 @@
 
 The money transitions have their own deadlines. What a call reads besides (the scope chain and the
 budget room of its headers) is best effort: it is cut off after the hold's deadline.
+
+The deadline is 30 s, so a slow machine's holds stay well inside it. The loop's clock is moved past
+it each time a read starts to wait (`ended_past_deadlines`), instead of waiting for it.
 """
 
 import asyncio
@@ -22,13 +25,13 @@ from spendgate.ledger.port import (
 )
 from tests.fakes.ledger import MoneyLedgerProxy
 from tests.integration.harness import CHAT, Stack, async_test, open_stack
+from tests.integration.test_bounded_stop import DEADLINE_S, ended_past_deadlines
 from tests.integration.two_ledgers import BOTH, open_on
 
 BODY: dict[str, object] = {
     "model": "alpha", "max_tokens": 100, "messages": [{"role": "user", "content": "hi"}],
 }  # fmt: skip
-KNOBS: dict[str, object] = {"hold_seconds": 0.05}
-GUARD_S = 5.0  # only turns a hang into a failure
+KNOBS: dict[str, object] = {"hold_seconds": DEADLINE_S}
 
 
 class Stuck(MoneyLedgerProxy):
@@ -36,17 +39,25 @@ class Stuck(MoneyLedgerProxy):
 
     def __init__(self, inner: MoneyLedger) -> None:
         super().__init__(inner)
-        self.waits = 0
+        self.waits, self.active = 0, 0  # reads that waited; those waiting now
         self.over = asyncio.Event()  # lets a call that does wait end after it failed the test
 
+    async def stuck(self) -> int:
+        return self.waits if self.active else 0
+
+    async def _wait(self) -> None:
+        self.waits, self.active = self.waits + 1, self.active + 1
+        try:
+            await self.over.wait()
+        finally:
+            self.active -= 1
+
     async def get_scope(self, scope_id: str) -> ScopeRow | None:
-        self.waits += 1
-        await self.over.wait()
+        await self._wait()
         raise LedgerUnavailable("gone")
 
     async def totals(self, scope_id: str, now: int) -> tuple[BudgetTotals, ...]:
-        self.waits += 1
-        await self.over.wait()
+        await self._wait()
         raise LedgerUnavailable("gone")
 
 
@@ -66,12 +77,12 @@ class StuckTotals(Stuck):
 async def answered(
     s: Stack, stream: bool, headers: dict[str, str] | None = None
 ) -> tuple[int, dict[str, str]]:
+    ledger = s.pipeline._ledger
+    assert isinstance(ledger, Stuck)
     call = asyncio.ensure_future(s.post(CHAT, BODY | {"stream": stream}, headers=headers))
-    done, _ = await asyncio.wait({call}, timeout=GUARD_S)
-    if isinstance(ledger := s.pipeline._ledger, Stuck):
-        ledger.over.set()
-    r = await call
-    assert done, "the call waited for a read that never answers"
+    ended = await ended_past_deadlines(call, ledger.stuck, ledger.over)
+    r = call.result()
+    assert ended, "the call waited for a read that never answers"
     return r.status_code, dict(r.headers)
 
 

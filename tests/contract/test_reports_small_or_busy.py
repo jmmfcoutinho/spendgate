@@ -180,6 +180,7 @@ def test_t_adm_18_a_report_connection_sqlite_cannot_open_costs_that_report_only(
     assert len(lite.run(ledger.list_scopes(kind=None, parent_id=None, after="", limit=9))) == 2
 
 
+@pytest.mark.serial  # a time limit on each hold
 def test_t_adm_18_a_reader_elsewhere_holds_up_neither_a_report_nor_a_call(lite: Rig) -> None:
     """Another connection keeps its snapshot (a `--local` report, a second process, a backup)
     while the log is past its limit. A checkpoint that waited for it held the writer's lock: every

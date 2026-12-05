@@ -361,6 +361,7 @@ def test_t_kil_07_m29_a_switch_on_a_session_beats_the_call_waiting_for_its_row(
 
 
 @pytest.mark.postgres
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_07_m30_a_switch_on_a_session_waits_for_the_call_that_restarts_it(
     pg: Rig, monkeypatch: pytest.MonkeyPatch, blocked: Blocked
 ) -> None:
@@ -396,6 +397,7 @@ def test_t_kil_07_m30_a_switch_on_a_session_waits_for_the_call_that_restarts_it(
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("kind", ["switch", "disable"])
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_07_m30_a_stop_between_the_switch_read_and_the_restart_waits_for_the_call(
     pg: Rig, monkeypatch: pytest.MonkeyPatch, blocked: Blocked, kind: str
 ) -> None:
@@ -438,6 +440,7 @@ def test_t_kil_07_m30_a_stop_between_the_switch_read_and_the_restart_waits_for_t
 
 
 @pytest.mark.postgres
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_07_m29_a_switch_that_takes_no_row_lock_stops_the_restart_it_races(
     pg: Rig, monkeypatch: pytest.MonkeyPatch, blocked: Blocked
 ) -> None:
@@ -497,6 +500,7 @@ def test_t_kil_08_m29_no_hold_commits_past_a_switch_that_is_about_to(
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_08_m29_a_stop_answers_only_after_the_holds_that_have_not_seen_it(
     pg: Rig, blocked: Blocked, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
@@ -730,6 +734,7 @@ def test_t_kil_08_m29_the_fence_is_taken_in_the_batch_that_commits(kind: str) ->
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("stop", ["switch", "disable"])
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_03_m29_a_stop_made_after_retention_listed_the_session_keeps_it(
     pg: Rig, blocked: Blocked, monkeypatch: pytest.MonkeyPatch, stop: str
 ) -> None:
