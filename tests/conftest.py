@@ -62,8 +62,14 @@ def postgres_url() -> str:
 
 
 @pytest.fixture(scope="session")
-def docker_run() -> Iterator[DockerRun]:
-    """This process's Docker names; everything that carries them is gone when the session ends."""
+def docker_run(request: pytest.FixtureRequest) -> Iterator[DockerRun]:
+    """This process's Docker names; everything that carries them is gone when the session ends.
+
+    An xdist worker is a process, so it has names of its own. The tests that use Docker build images
+    and start stacks, so they run only on request (`-m docker`), never in `make test`.
+    """
+    if "docker" not in str(request.config.getoption("-m")).replace("not docker", ""):
+        pytest.skip("run with -m docker to use Docker")
     if not docker_ready():
         pytest.skip("docker (with the compose plugin) is not available")
     run = DockerRun()

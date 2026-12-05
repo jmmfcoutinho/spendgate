@@ -109,10 +109,6 @@ def _make(docker: DockerRun, workdir: Path, kind: str, *, postgres: bool, admin:
 def _running(
     request: pytest.FixtureRequest, kind: str, *, postgres: bool = False, admin: bool = False
 ) -> Iterator[Stack]:
-    # `make test` also collects docker-marked tests; they build images, so they run only on request.
-    markexpr = str(request.config.getoption("-m"))
-    if "docker" not in markexpr.replace("not docker", ""):
-        pytest.skip("run with -m docker to start the Compose stack")
     docker: DockerRun = request.getfixturevalue("docker_run")
     tmp: pytest.TempPathFactory = request.getfixturevalue("tmp_path_factory")
     stack = _make(docker, tmp.mktemp(f"sg-{kind}"), kind, postgres=postgres, admin=admin)
