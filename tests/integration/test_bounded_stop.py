@@ -385,6 +385,7 @@ class Gate(Partial):
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_led_09_a_settle_waiting_for_a_postgres_row_lock_is_cut_and_swept_once(
     tmp_path: Path,
 ) -> None:

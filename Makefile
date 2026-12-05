@@ -33,12 +33,19 @@ COVERAGE_POSTGRES_FILE := .coverage-postgres
 # yet), so the floors are checked on the 3.14 leg only.
 COVERAGE ?= 1
 TEST_MARKERS := not live and not load and not fuzz and not memory
+# The tests run in parallel (pytest-xdist), one worker per CPU this process may use; then the
+# `serial` ones run alone, so a short deadline or a time limit never shares the CPUs with other
+# tests. TEST_WORKERS=0 runs everything in one process. The second run appends its coverage to the
+# first, which pytest-cov has already combined from the workers, and checks the floor on the sum.
+TEST_WORKERS ?= auto
 
 test:
 ifeq ($(COVERAGE),0)
-	uv run pytest -m "$(TEST_MARKERS)"
+	uv run pytest -m "($(TEST_MARKERS)) and not serial" -n $(TEST_WORKERS)
+	uv run pytest -m "($(TEST_MARKERS)) and serial"
 else
-	uv run pytest -m "$(TEST_MARKERS)" --cov --cov-fail-under=90
+	uv run pytest -m "($(TEST_MARKERS)) and not serial" -n $(TEST_WORKERS) --cov --cov-report=
+	uv run pytest -m "($(TEST_MARKERS)) and serial" --cov --cov-append --cov-fail-under=90
 	@$(MAKE) --no-print-directory coverage-gates
 endif
 
@@ -70,10 +77,14 @@ fuzz:
 	uv run pytest -m fuzz tests/fuzz -q -s
 
 # Needs SPENDGATE_TEST_POSTGRES_URL: without it every test skips and the gate would fail on an
-# empty run. Its coverage file is separate from the one `make test` writes.
+# empty run. Its coverage file is separate from the one `make test` writes. Each test has its own
+# schema, so the workers share the server; the load cases and the `serial` tests run alone after.
 test-postgres:
 	@test -n "$$SPENDGATE_TEST_POSTGRES_URL" || { echo "set SPENDGATE_TEST_POSTGRES_URL" >&2; exit 2; }
-	COVERAGE_FILE=$(COVERAGE_POSTGRES_FILE) uv run pytest -m postgres -q --cov --cov-report=
+	COVERAGE_FILE=$(COVERAGE_POSTGRES_FILE) uv run pytest -m "postgres and not load and not serial" \
+		-n $(TEST_WORKERS) -q --cov --cov-report=
+	COVERAGE_FILE=$(COVERAGE_POSTGRES_FILE) uv run pytest -m "postgres and (load or serial)" -q \
+		--cov --cov-append --cov-report=
 	@echo "coverage gate: spendgate.ledger.postgres* >= $(COVERAGE_POSTGRES_FLOOR)% (Postgres run)"
 	uv run coverage report --data-file=$(COVERAGE_POSTGRES_FILE) \
 		--include="src/spendgate/ledger/postgres*" --fail-under=$(COVERAGE_POSTGRES_FLOOR)

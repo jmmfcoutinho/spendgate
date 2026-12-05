@@ -310,6 +310,7 @@ async def test_t_adm_08_two_rotations_at_once_leave_one_replacement(lab: Lab) ->
 
 @pytest.mark.postgres
 @async_test
+@pytest.mark.serial  # counts lock waiters across the whole server
 async def test_t_adm_08_a_rotation_waits_for_a_revoke_in_flight_and_then_refuses(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

@@ -94,6 +94,7 @@ def test_bounds_and_tcp_options_the_dsn_sets_win(pg: Rig) -> None:
         pg.run(other.aclose())
 
 
+@pytest.mark.serial  # a time limit on the wait
 def test_m12_a_locked_budget_row_is_ledger_unavailable_within_the_lock_timeout(pg: Rig) -> None:
     """The row another session holds is waited on for `lock_timeout`, not retried, nothing held."""
     w = pg.world("100")
@@ -132,6 +133,7 @@ def test_m12_a_statement_over_the_timeout_is_ledger_unavailable_and_not_retried(
     assert other.stats.total == 0
 
 
+@pytest.mark.serial  # a time limit on the wait
 def test_renewal_skips_a_row_another_session_has_locked_and_renews_the_rest(pg: Rig) -> None:
     """A hold being settled elsewhere (its row locked) must not fail the whole heartbeat."""
     w = pg.world("100")
