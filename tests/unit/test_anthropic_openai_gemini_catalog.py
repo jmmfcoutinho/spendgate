@@ -277,7 +277,9 @@ def test_gemini_4_argon_is_refused_from_its_gemini_api_shutdown_date() -> None:
     assert catalog.lookup("google", "gemini-4-argon", december_14).verified
     with pytest.raises(ModelNotPriced, match="past its deprecation date"):
         catalog.lookup("google", "gemini-4-argon", december_15)
-    assert catalog.lookup("google", "gemini-4-argon", december_15, "global").verified
+    for region in ("global", "us"):  # Vertex routes resolve only entries that list their Region
+        vertex = catalog.lookup("google", "gemini-4-argon", december_15, region, listed_only=True)
+        assert vertex.verified and vertex.deprecation_date is None, region
 
 
 def test_every_new_entry_resolves_today_through_the_bundled_catalog() -> None:

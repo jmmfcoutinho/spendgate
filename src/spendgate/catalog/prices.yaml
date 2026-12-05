@@ -8381,8 +8381,9 @@ models:
   # date on aistudio.google.com/docs/deprecations (2026-11-26). For gemini-2.5-pro and gemini-2.5-flash that page gives
   # 2026-12-01, while the pricing page says requests to them are then routed to gemini-3.8-flash and gemini-3.5-flash-lite
   # and billed at those models' rates; the catalog refuses them from that date, so a caller picks the replacement model
-  # itself. Not encoded: gemini-3.5-flash and gemini-3.7-flash, which route to 3.6 Flash and 3.8 Flash and have no price
-  # of their own on the pricing page. Limits: aistudio.google.com/docs/models/<id> (2026-11-26): every model here has an
+  # itself. Likewise gemini-4-argon (deprecations page, read 2026-12-05): shutdown 2026-12-15, after which requests are
+  # routed to gemini-4-carbon; the catalog refuses it from that date. Not encoded: gemini-3.5-flash and gemini-3.7-flash,
+  # which route to 3.6 Flash and 3.8 Flash and have no price of their own on the pricing page. Limits: aistudio.google.com/docs/models/<id> (2026-11-26): every model here has an
   # output token limit of 65,536 (Gemini 4: "65,536 (default synchronous)"; long decode up to 1M is opt-in and the gateway
   # sends the catalog ceiling). max_image_tokens 1,400 only on Gemini 4 models, as for gemini-4-carbon (media-resolution page,
   # re-read 2026-11-26: 1,120 per image at the default and high resolution for Gemini 4 and Gemini 3). Not encoded: image
