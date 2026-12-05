@@ -121,7 +121,14 @@ async def past_deadlines(s: Stack, stuck: Stuck, over: asyncio.Event | None = No
     """Whether `aclose` ended. Each time it starts to wait on something that never answers
     (`stuck`), the loop's clock passes a deadline: the drain's, then the last round's. Then whatever
     stalls is let go (`over`), so a regression fails instead of hanging."""
-    closing = asyncio.ensure_future(s.pipeline.aclose())
+    return await ended_past_deadlines(asyncio.ensure_future(s.pipeline.aclose()), stuck, over)
+
+
+async def ended_past_deadlines[T](
+    closing: "asyncio.Future[T]", stuck: Stuck, over: asyncio.Event | None = None
+) -> bool:
+    """Whether `closing` (a close, or a call) ended, as `past_deadlines`: one jump of the loop's
+    clock past the deadline each time it starts to wait on something that never answers."""
     now: object = None
     passed: object = None
 
