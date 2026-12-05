@@ -6,6 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Documentation: `spendgate status` and `GET /admin/v1/status` show no deployment state (circuit
+  breaker or cooldown), and the operations guide now says so and what to watch instead. The admin
+  OpenAPI says that a usage `tag` filter without `=` is refused with `param` `by`. No behaviour
+  changes; a test holds that `param` and the transcription `language` format to the code.
+
 ## [0.7.2] - 2026-12-05
 
 **Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:

@@ -858,6 +858,10 @@ Each deployment has one circuit breaker, shared by every alias, key and org rout
 failures, it opens for `cooldown_seconds`: calls go to the alias's next deployment, or, when none
 is left, are refused `503 upstream_unavailable` without contacting the provider. One probe then
 goes through; a success closes it. A provider 429 only cools the deployment (ADR-0021).
+`spendgate status` and `GET /admin/v1/status` do not show whether a deployment's breaker is open or
+its cooldown runs: `spendgate_cooldowns_total{deployment}` counts the cooldowns that throttles (a 429)
+start, and the `calls` rows and `spendgate_requests_total` show the failures that open the breaker
+(below).
 
 A probe that ends without saying anything about the provider (it could not be translated, its client
 left, it met `max_request_seconds`) frees its place for the next call. While one does not end, one

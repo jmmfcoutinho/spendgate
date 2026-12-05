@@ -33,7 +33,7 @@ paths:
       tags: [status]
       operationId: getStatus
       summary: Gateway status
-      description: Version, ledger backend and health, catalog (entry count, newest effective date, expired or deprecated ids), active kill switches, budget alerts. Needs `usage:read`.
+      description: Version, ledger backend and health, catalog (entry count, newest effective date, expired or deprecated ids), active kill switches, budget alerts. No deployment state (circuit breaker or cooldown). Needs `usage:read`.
       x-required-scope: usage:read
       responses:
         '200':
@@ -440,7 +440,7 @@ paths:
         - {name: until, in: query, schema: {type: string}}
         - {name: scope_id, in: query, description: Restrict to a scope (id or path) and its descendants, schema: {type: string}}
         - {name: model, in: query, schema: {type: string}}
-        - {name: tag, in: query, description: 'One label as `name=value`; a tag from `X-Spendgate-Tags` is stored as `<tag>=1`', schema: {type: string}}
+        - {name: tag, in: query, description: 'One label as `name=value`; a tag from `X-Spendgate-Tags` is stored as `<tag>=1`. A value without `=` is `invalid_request` with `param` `by`, not `tag`', schema: {type: string}}
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Cursor'}
       responses:
