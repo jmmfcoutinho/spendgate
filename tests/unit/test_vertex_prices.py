@@ -10,6 +10,7 @@ that a Vertex deployment (always with a Region) takes it while the Gemini API ke
 import copy
 import importlib.util
 import json
+import shutil
 import sys
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -469,6 +470,31 @@ def test_check_exits_1_on_drift_and_0_once_written(
     written = catalog.read_text(encoding="utf-8")
     catalog.write_text(written.replace('"16.5"', '"1.65"'), encoding="utf-8")  # a hand edit
     assert vp.main([*args, "--check"]) == 1
+
+
+@pytest.mark.parametrize("skus", ["missing", [], {}])
+def test_a_snapshot_without_skus_is_refused_not_read_as_no_prices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, skus: Any
+) -> None:
+    """A cut-short download must stop the run, not propose removing the Vertex prices."""
+    monkeypatch.setattr(vp, "MODELS", SUBSET)
+    snap = tmp_path / "snap"
+    shutil.copytree(DATA, snap)
+    for name in ("vertex-skus.json", "gemini-api-skus.json"):
+        (snap / name).write_text(json.dumps({} if skus == "missing" else {"skus": skus}), "utf-8")
+        with pytest.raises(vp.InputError, match=f"{name}: no SKUs"):
+            vp.read_dir(snap)
+        shutil.copy(DATA / name, snap / name)
+    catalog = tmp_path / "prices.yaml"
+    catalog.write_text(CATALOG_HEAD, encoding="utf-8")
+    args = ["--from-dir", str(DATA), "--catalog", str(catalog)]
+    assert vp.main([*args, "--write"]) == 0
+    before = catalog.read_bytes()
+    (snap / "vertex-skus.json").write_text('{"skus": []}', "utf-8")
+    args = ["--from-dir", str(snap), "--catalog", str(catalog)]
+    assert vp.main([*args, "--check"]) == 2
+    assert vp.main([*args, "--write"]) == 2
+    assert catalog.read_bytes() == before
 
 
 def test_broken_block_markers_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

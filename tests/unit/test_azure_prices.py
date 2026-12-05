@@ -588,6 +588,27 @@ def test_bad_input_exits_2_without_touching_the_catalog(tmp_path: Path) -> None:
     assert prices.read_bytes() == before
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[]",
+        '{"Items": []}',
+        '{"Items": [{"productName": "Foundry Models Partner", "meterName": "x Inp Gl 1M Tokens"}]}',
+    ],
+)
+def test_a_price_list_without_azure_openai_items_is_refused_not_read_as_no_prices(
+    tmp_path: Path, content: str
+) -> None:
+    """A cut-short or empty download would otherwise propose removing every Azure price."""
+    prices = catalog_copy(tmp_path)
+    before = prices.read_bytes()
+    empty = tmp_path / "empty.json"
+    empty.write_text(content)
+    for mode in ("--write", "--check"):
+        assert run("--from-file", empty, mode, "--catalog", prices) == 2
+    assert prices.read_bytes() == before
+
+
 # --- downloading (no network: a fake opener) ---------------------------------------------------
 
 

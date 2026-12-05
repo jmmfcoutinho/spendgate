@@ -35,9 +35,10 @@ Each callable model id gets entries priced from the Region the call is made from
   prices without changing them. When a price changes, the old price stays in the block for
   every Region still priced, for history and replay, and the new price is a new entry (#172).
 
-It fails loudly: a usage type it cannot map, a model that is in neither list of the table, a
-model of the table without prices, or prices the catalog cannot express (a long-context ratio
-that differs between input meters, say) stop it with exit 2 and a message naming the item.
+It fails loudly: a Region file without products (a cut-short download), a usage type it cannot
+map, a model that is in neither list of the table, a model of the table without prices, or prices
+the catalog cannot express (a long-context ratio that differs between input meters, say) stop it
+with exit 2 and a message naming the item.
 
 Exit codes: 0 done (or no drift); 1 `--check` found the block differs from the data; 2 usage,
 input or mapping error; 5 a download failed.
@@ -315,8 +316,13 @@ def read_region(
     if not _VERSION.fullmatch(version):
         raise InputError(f"{offer}/{region}.json: version {version!r} is not a number")
     into.versions.setdefault(offer, version)
+    products = data.get("products")
+    if not isinstance(products, dict) or not products:
+        # A Region the index lists always has products: an empty file is a cut-short download,
+        # and reading it as "no prices" would drop every price of that Region from the block.
+        raise InputError(f"{offer}/{region}.json has no products; refusing it")
     terms = data.get("terms", {}).get("OnDemand", {})
-    for sku, product in sorted(data.get("products", {}).items()):
+    for sku, product in sorted(products.items()):
         attrs = product.get("attributes", {})
         key = _model_key(offer, attrs)
         usagetype = str(attrs.get("usagetype", ""))

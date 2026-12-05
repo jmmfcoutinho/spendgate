@@ -626,6 +626,9 @@ class Built:
 
 
 def build(read: Read) -> Built:
+    if not read.table:
+        # An empty or cut-short download, read as "no prices", would remove every Azure entry.
+        raise ImportFailure("the price list has no Azure OpenAI price; refusing it")
     entries: list[Entry] = []
     dropped: list[str] = []
     for model in MODELS:

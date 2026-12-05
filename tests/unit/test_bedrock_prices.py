@@ -408,6 +408,32 @@ def test_an_unknown_usage_type_of_a_mapped_model_is_refused(tmp_path: Path) -> N
         bp.generate(pl, table(), TODAY)
 
 
+@pytest.mark.parametrize("products", [None, {}, []])
+def test_a_region_file_without_products_is_refused_not_read_as_no_prices(
+    tmp_path: Path, products: Any
+) -> None:
+    """A cut-short download would otherwise drop every price of that Region from the block."""
+    pl = copy_data(tmp_path)
+    path = pl / AB / "eu-west-2.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if products is None:
+        del data["products"]
+    else:
+        data["products"] = products
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(bp.InputError, match=r"AmazonBedrock/eu-west-2\.json.*no products"):
+        bp.generate(pl, table(), TODAY)
+    catalog = tmp_path / "prices.yaml"
+    shutil.copy(DATA / "catalog.yaml", catalog)
+    assert run("--write", "--today", TODAY, catalog=catalog) == 0
+    before = catalog.read_bytes()
+    args = ["--from-dir", str(pl), "--models", str(DATA / "models.yaml")]
+    args += ["--catalog", str(catalog)]
+    assert bp.main([*args, "--check"]) == bp.EXIT_INPUT
+    assert bp.main([*args, "--write"]) == bp.EXIT_INPUT
+    assert catalog.read_bytes() == before
+
+
 def test_a_model_in_neither_list_of_the_table_is_refused(tmp_path: Path) -> None:
     pl = copy_data(tmp_path)
     attrs = {"provider": "Acme", "model": "Acme 1", "usagetype": "USE1-Acme1-input-tokens"}
