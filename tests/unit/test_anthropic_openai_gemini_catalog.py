@@ -266,6 +266,20 @@ def test_deprecated_gemini_2_5_models_are_refused_from_their_shutdown_date() -> 
             catalog.lookup("google", model, december_1)
 
 
+def test_gemini_4_argon_is_refused_from_its_gemini_api_shutdown_date() -> None:
+    # aistudio.google.com/docs/deprecations (read 2026-12-05): shutdown 2026-12-15, after which
+    # requests route to gemini-4-carbon. Vertex AI's model page says "October 13, 2027 or later",
+    # so the Region-scoped Vertex entries keep no date.
+    text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
+    everything = yaml.safe_load(text)["models"]
+    catalog = parse([{"catalog_version": 1, "models": everything}], "0" * 64, ledger_currency="USD")
+    december_14, december_15 = NOW_MS + 18 * 86_400_000, NOW_MS + 19 * 86_400_000
+    assert catalog.lookup("google", "gemini-4-argon", december_14).verified
+    with pytest.raises(ModelNotPriced, match="past its deprecation date"):
+        catalog.lookup("google", "gemini-4-argon", december_15)
+    assert catalog.lookup("google", "gemini-4-argon", december_15, "global").verified
+
+
 def test_every_new_entry_resolves_today_through_the_bundled_catalog() -> None:
     catalog = parse([{"catalog_version": 1, "models": bundled()}], "0" * 64, ledger_currency="USD")
     for provider in ("anthropic", "openai", "google"):

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Google `gemini-4-argon` on the Gemini API is refused from 2026-12-15, the shutdown date on Google's
+  deprecations page (read 2026-12-05); from that day Google routes its requests to `gemini-4-carbon`,
+  at the same price, so route `gemini-4-carbon` instead. Before this the bundled catalog carried no
+  date and would have charged calls that Google then served with another model. On Vertex AI it stays
+  priced: Google's Vertex model page gives "October 13, 2027 or later".
+
 ## [0.7.1] - 2026-12-04
 
 **Upgrading from 0.7.0:** no migration and no config change is needed. Things that can be noticed:

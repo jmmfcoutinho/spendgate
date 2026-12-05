@@ -8405,9 +8405,10 @@ models:
     source_url: https://ai.google.dev/gemini-api/docs/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Announced price from 2026-12-01 ($4 input, $0.20 cached, $20 output)."
+    note: "Announced price from 2026-12-01 ($4 input, $0.20 cached, $20 output). Deprecated; shutdown 2026-12-15 (deprecations page, read 2026-12-05), after which Google routes it to gemini-4-carbon."
     meters: { input_per_mtok: "4", cached_input_per_mtok: "0.2", output_per_mtok: "20" }
     limits: { max_output_tokens: 65536, context_window: 1048576, max_image_tokens: 1400 }
+    deprecation_date: "2026-12-15"
   - id: google/gemini-4-neon
     mode: chat
     currency: USD
