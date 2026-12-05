@@ -1424,7 +1424,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     meters: { input_per_mtok: "8", cached_input_per_mtok: "0.4", cache_write_per_mtok: "10", output_per_mtok: "40" }
@@ -1436,7 +1436,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 17 of the 26 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, francecentral, germanywestcentral, indonesiacentral, italynorth, japaneast, koreacentral,
@@ -1451,7 +1451,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 26 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westcentralus, westus, westus2, westus3]
@@ -1464,7 +1464,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
@@ -1476,7 +1476,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 17 of the 26 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, francecentral, germanywestcentral, indonesiacentral, italynorth, japaneast, koreacentral,
@@ -1491,7 +1491,7 @@ models:
     effective_from: "2026-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 26 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westcentralus, westus, westus2, westus3]
@@ -1504,7 +1504,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
@@ -1517,7 +1517,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 12 of the 19 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, francecentral, germanywestcentral, italynorth, japaneast, norwayeast, polandcentral,
@@ -1532,7 +1532,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 7 of the 19 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -1546,7 +1546,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions."
     deployment_type: global
     meters: { input_per_mtok: "1", cached_input_per_mtok: "0.05", cache_write_per_mtok: "1.25", output_per_mtok: "5" }
@@ -1559,7 +1559,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 7 of the 13 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -1573,7 +1573,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 6 of the 13 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [francecentral, germanywestcentral, polandcentral, spaincentral, swedencentral, westeurope]
@@ -1587,7 +1587,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "10", cached_input_per_mtok: "1", cache_write_per_mtok: "12.5", output_per_mtok: "50" }
@@ -1600,7 +1600,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 14 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, francecentral, germanywestcentral, italynorth, japaneast, koreacentral, norwayeast,
@@ -1615,7 +1615,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 8 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus2, westus3]
@@ -1629,7 +1629,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1643,7 +1643,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 8 of the 17 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus2, westus3]
@@ -1658,7 +1658,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 17 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [francecentral, germanywestcentral, italynorth, norwayeast, polandcentral, spaincentral, swedencentral,
@@ -1674,7 +1674,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.1", cached_input_per_mtok: "0.01", cache_write_per_mtok: "0.125", output_per_mtok: "0.5" }
@@ -1687,7 +1687,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 8 of the 17 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus2, westus3]
@@ -1701,7 +1701,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 17 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [francecentral, germanywestcentral, italynorth, norwayeast, polandcentral, spaincentral, swedencentral,
@@ -1710,13 +1710,74 @@ models:
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
     deprecation_date: "2028-03-11"
+  - id: azure_openai/global.gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://prices.azure.com/api/retail/prices
+    verified: true
+    checked_on: "2026-12-05"
+    note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
+    deployment_type: global
+    service_tiers: { priority: "2" }
+    meters: { input_per_mtok: "4", cached_input_per_mtok: "0.4", cache_write_per_mtok: "5", output_per_mtok: "20" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+    deprecation_date: "2028-01-11"
+  - id: azure_openai/datazone.gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://prices.azure.com/api/retail/prices
+    verified: true
+    checked_on: "2026-12-05"
+    note: "Azure Retail Prices API, Data Zone Standard: 5 of the 26 Regions Azure lists it in."
+    deployment_type: data_zone
+    regions: [australiaeast, japaneast, japanwest, koreacentral, southindia]
+    service_tiers: { priority: "2" }
+    meters: { input_per_mtok: "4.8", cached_input_per_mtok: "0.48", cache_write_per_mtok: "6", output_per_mtok: "24" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+    deprecation_date: "2028-01-11"
+  - id: azure_openai/datazone.gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://prices.azure.com/api/retail/prices
+    verified: true
+    checked_on: "2026-12-05"
+    note: "Azure Retail Prices API, Data Zone Standard: 18 of the 26 Regions Azure lists it in."
+    deployment_type: data_zone
+    regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, norwayeast,
+              polandcentral, southcentralus, spaincentral, swedencentral, switzerlandnorth, westcentralus, westeurope,
+              westus, westus2, westus3]
+    service_tiers: { priority: "2" }
+    meters: { input_per_mtok: "4.4", cached_input_per_mtok: "0.44", cache_write_per_mtok: "5.5", output_per_mtok: "22" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+    deprecation_date: "2028-01-11"
+  - id: azure_openai/datazone.gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://prices.azure.com/api/retail/prices
+    verified: true
+    checked_on: "2026-12-05"
+    note: "Azure Retail Prices API, Data Zone Standard: 1 of the 26 Regions Azure lists it in."
+    deployment_type: data_zone
+    regions: [southeastasia]
+    service_tiers: { priority: "2" }
+    meters: { input_per_mtok: "4.4", cached_input_per_mtok: "0.44", cache_write_per_mtok: "5.5", output_per_mtok: "24" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+    deprecation_date: "2028-01-11"
   - id: azure_openai/global.gpt-5.6-terra
     mode: responses
     currency: USD
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1730,7 +1791,7 @@ models:
     effective_from: "2026-08-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 18 of the 20 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, norwayeast,
@@ -1747,7 +1808,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1761,7 +1822,7 @@ models:
     effective_from: "2026-08-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 18 of the 20 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, norwayeast,
@@ -1778,7 +1839,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     service_tiers: { priority: "2.5" }
@@ -1792,7 +1853,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -1808,7 +1869,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 19 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
@@ -1825,7 +1886,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1839,7 +1900,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -1855,7 +1916,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 19 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
@@ -1872,7 +1933,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "30", output_per_mtok: "180" }
@@ -1885,7 +1946,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "33", output_per_mtok: "198" }
@@ -1898,7 +1959,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1911,7 +1972,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -1926,7 +1987,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 19 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
@@ -1942,7 +2003,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.2", cached_input_per_mtok: "0.02", output_per_mtok: "1.25" }
@@ -1954,7 +2015,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 25 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -1968,7 +2029,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 16 of the 25 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope,
@@ -1983,7 +2044,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -1996,7 +2057,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 23 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -2011,7 +2072,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 14 of the 23 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope,
@@ -2026,7 +2087,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -2039,7 +2100,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 24 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -2054,7 +2115,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 15 of the 24 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, polandcentral,
@@ -2069,7 +2130,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "1.75", cached_input_per_mtok: "0.175", output_per_mtok: "14" }
@@ -2081,7 +2142,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.925", cached_input_per_mtok: "0.1925", output_per_mtok: "15.4" }
@@ -2093,7 +2154,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -2106,7 +2167,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -2121,7 +2182,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 17 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope, norwayeast,
@@ -2137,7 +2198,7 @@ models:
     effective_from: "2026-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 28 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
@@ -2151,7 +2212,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
@@ -2163,7 +2224,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.375", cached_input_per_mtok: "0.1375", output_per_mtok: "11" }
@@ -2175,7 +2236,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.25", cached_input_per_mtok: "0.025", output_per_mtok: "2" }
@@ -2187,7 +2248,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "0.275", cached_input_per_mtok: "0.0275", output_per_mtok: "2.2" }
@@ -2199,7 +2260,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 28 Regions."
     deployment_type: global
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
@@ -2211,7 +2272,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.375", cached_input_per_mtok: "0.1375", output_per_mtok: "11" }
@@ -2223,7 +2284,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     service_tiers: { priority: "2" }
@@ -2236,7 +2297,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     service_tiers: { priority: "2" }
@@ -2249,7 +2310,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     service_tiers: { priority: "1.8" }
@@ -2262,7 +2323,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     service_tiers: { priority: "1.8" }
@@ -2275,7 +2336,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.05", cached_input_per_mtok: "0.005", output_per_mtok: "0.4" }
@@ -2287,7 +2348,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "0.055", cached_input_per_mtok: "0.0055", output_per_mtok: "0.44" }
@@ -2299,7 +2360,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "1.25", cached_input_per_mtok: "0.125", output_per_mtok: "10" }
@@ -2311,7 +2372,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.375", cached_input_per_mtok: "0.138", output_per_mtok: "11" }
@@ -2323,7 +2384,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "15", output_per_mtok: "120" }
@@ -2335,7 +2396,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "16.5", output_per_mtok: "132" }
@@ -2347,7 +2408,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 33 Regions."
     deployment_type: global
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
@@ -2359,7 +2420,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 7 of the 13 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -2372,7 +2433,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 6 of the 13 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [francecentral, germanywestcentral, polandcentral, spaincentral, swedencentral, westeurope]
@@ -2385,7 +2446,7 @@ models:
     effective_from: "2026-08-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 32 Regions."
     deployment_type: global
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
@@ -2397,7 +2458,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "5.5", cached_input_per_mtok: "0.55", output_per_mtok: "33" }
@@ -2409,7 +2470,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 31 Regions."
     deployment_type: global
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", output_per_mtok: "30" }
@@ -2421,7 +2482,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     service_tiers: { priority: "1.75" }
@@ -2434,7 +2495,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     service_tiers: { priority: "1.751" }
@@ -2447,7 +2508,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 9 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westcentralus, westus, westus2, westus3]
@@ -2460,7 +2521,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, westeurope]
@@ -2473,7 +2534,7 @@ models:
     effective_from: "2025-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 4 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [norwayeast, polandcentral, swedencentral, switzerlandnorth]
@@ -2486,7 +2547,7 @@ models:
     effective_from: "2026-01-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona, usgovvirginia]
@@ -2499,7 +2560,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     service_tiers: { priority: "1.75" }
@@ -2512,7 +2573,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 18 of the 20 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
@@ -2528,7 +2589,7 @@ models:
     effective_from: "2026-01-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 20 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
@@ -2542,7 +2603,7 @@ models:
     effective_from: "2025-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 11 of the 23 Regions Azure lists it in."
     deployment_type: regional
     regions: [australiaeast, centralus, eastus, eastus2, northcentralus, southcentralus, southindia, westcentralus,
@@ -2556,7 +2617,7 @@ models:
     effective_from: "2025-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 8 of the 23 Regions Azure lists it in."
     deployment_type: regional
     regions: [canadaeast, francecentral, japaneast, norwayeast, polandcentral, swedencentral, switzerlandnorth,
@@ -2570,7 +2631,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 23 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, westeurope]
@@ -2583,7 +2644,7 @@ models:
     effective_from: "2026-01-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 23 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona, usgovvirginia]
@@ -2596,7 +2657,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.1", cached_input_per_mtok: "0.025", output_per_mtok: "0.4" }
@@ -2608,7 +2669,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "0.11", cached_input_per_mtok: "0.028", output_per_mtok: "0.44" }
@@ -2620,7 +2681,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -2633,7 +2694,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope]
@@ -2646,7 +2707,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in."
     deployment_type: regional
     regions: [swedencentral]
@@ -2659,7 +2720,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "2.5", cached_input_per_mtok: "1.25", output_per_mtok: "10" }
@@ -2671,7 +2732,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 19 of the 21 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, japaneast, northcentralus,
@@ -2686,7 +2747,7 @@ models:
     effective_from: "2025-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 21 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
@@ -2699,7 +2760,7 @@ models:
     effective_from: "2025-11-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 11 of the 25 Regions Azure lists it in."
     deployment_type: regional
     regions: [australiaeast, centralus, eastus, eastus2, northcentralus, southcentralus, southindia, westcentralus,
@@ -2713,7 +2774,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 10 of the 25 Regions Azure lists it in."
     deployment_type: regional
     regions: [canadaeast, francecentral, japaneast, norwayeast, polandcentral, southafricanorth, swedencentral,
@@ -2727,7 +2788,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 25 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, westeurope]
@@ -2740,7 +2801,7 @@ models:
     effective_from: "2025-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 25 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona, usgovvirginia]
@@ -2753,7 +2814,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "2.5", cached_input_per_mtok: "1.25", output_per_mtok: "10" }
@@ -2765,7 +2826,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 19 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "2.75", cached_input_per_mtok: "1.375", output_per_mtok: "11" }
@@ -2777,7 +2838,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 7 of the 10 Regions Azure lists it in."
     deployment_type: regional
     regions: [centralus, eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -2790,7 +2851,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 10 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, southeastasia]
@@ -2803,7 +2864,7 @@ models:
     effective_from: "2024-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 10 Regions Azure lists it in."
     deployment_type: regional
     regions: [swedencentral]
@@ -2816,7 +2877,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 29 Regions."
     deployment_type: global
     meters: { input_per_mtok: "5", output_per_mtok: "15" }
@@ -2828,7 +2889,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 18 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "5.5", output_per_mtok: "16.5" }
@@ -2840,7 +2901,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 30 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.15", cached_input_per_mtok: "0.075", output_per_mtok: "0.6" }
@@ -2852,7 +2913,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 19 of the 21 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, italynorth, northcentralus, northeurope,
@@ -2867,7 +2928,7 @@ models:
     effective_from: "2025-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 2 of the 21 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [usgovarizona, usgovvirginia]
@@ -2880,7 +2941,7 @@ models:
     effective_from: "2025-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 8 of the 12 Regions Azure lists it in."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westcentralus, westus, westus2, westus3]
@@ -2893,7 +2954,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 12 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, southeastasia]
@@ -2906,7 +2967,7 @@ models:
     effective_from: "2024-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 12 Regions Azure lists it in."
     deployment_type: regional
     regions: [swedencentral]
@@ -2919,7 +2980,7 @@ models:
     effective_from: "2024-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 12 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona]
@@ -2932,7 +2993,7 @@ models:
     effective_from: "2026-07-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: 38 of the 40 Regions Azure lists it in."
     deployment_type: global
     regions: [australiaeast, australiasoutheast, brazilsouth, canadacentral, canadaeast, centralindia, centralus,
@@ -2950,7 +3011,7 @@ models:
     effective_from: "2026-03-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: 2 of the 40 Regions Azure lists it in."
     deployment_type: global
     regions: [usgovarizona, usgovvirginia]
@@ -2963,7 +3024,7 @@ models:
     effective_from: "2026-07-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 20 Regions."
     deployment_type: data_zone
     meters: { input_per_mtok: "0.165", output_per_mtok: "0.66" }
@@ -2975,7 +3036,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 18 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.13" }
@@ -2986,7 +3047,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -2999,7 +3060,7 @@ models:
     effective_from: "2026-02-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 13 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, polandcentral,
@@ -3012,7 +3073,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 5 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [australiaeast, eastus, eastus2, northcentralus, southcentralus]
@@ -3024,7 +3085,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 8 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [canadaeast, francecentral, japaneast, norwayeast, qatarcentral, swedencentral, switzerlandnorth,
@@ -3037,7 +3098,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 3 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, southeastasia, westeurope]
@@ -3049,7 +3110,7 @@ models:
     effective_from: "2024-12-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona]
@@ -3061,7 +3122,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 18 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.02" }
@@ -3072,7 +3133,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -3085,7 +3146,7 @@ models:
     effective_from: "2026-02-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 13 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [centralus, eastus, eastus2, francecentral, germanywestcentral, northcentralus, polandcentral,
@@ -3098,7 +3159,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 6 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [australiaeast, eastus, eastus2, northcentralus, southcentralus, westus]
@@ -3110,7 +3171,7 @@ models:
     effective_from: "2026-10-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 9 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [canadaeast, francecentral, japaneast, norwayeast, qatarcentral, swedencentral, switzerlandnorth,
@@ -3123,7 +3184,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 17 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope, westeurope]
@@ -3135,7 +3196,7 @@ models:
     effective_from: "2026-08-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 28 Regions."
     deployment_type: global
     meters: { input_per_mtok: "0.1" }
@@ -3146,7 +3207,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 9 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [australiaeast, centralindia, eastasia, japaneast, japanwest, jioindiawest, koreacentral, southeastasia,
@@ -3159,7 +3220,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: 13 of the 22 Regions Azure lists it in."
     deployment_type: data_zone
     regions: [eastus, eastus2, francecentral, germanywestcentral, northcentralus, northeurope, polandcentral,
@@ -3172,7 +3233,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 7 of the 16 Regions Azure lists it in."
     deployment_type: regional
     regions: [australiaeast, eastus, eastus2, northcentralus, southcentralus, southindia, westus2]
@@ -3184,7 +3245,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 6 of the 16 Regions Azure lists it in."
     deployment_type: regional
     regions: [canadaeast, francecentral, japaneast, swedencentral, switzerlandnorth, uksouth]
@@ -3196,7 +3257,7 @@ models:
     effective_from: "2024-05-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 2 of the 16 Regions Azure lists it in."
     deployment_type: regional
     regions: [usgovarizona, usgovvirginia]
@@ -3208,7 +3269,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 16 Regions Azure lists it in."
     deployment_type: regional
     regions: [westeurope]
@@ -3220,7 +3281,7 @@ models:
     effective_from: "2026-08-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions."
     deployment_type: global
     meters: { audio_input_per_minute: "0.0045" }
@@ -3231,7 +3292,7 @@ models:
     effective_from: "2026-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions."
     deployment_type: data_zone
     meters: { audio_input_per_minute: "0.00495" }
@@ -3242,7 +3303,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 24 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "2.5", output_per_mtok: "10", audio_input_per_mtok: "6" }
@@ -3254,7 +3315,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "2.75", output_per_mtok: "11", audio_input_per_mtok: "6.6" }
@@ -3266,7 +3327,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -3279,7 +3340,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [northeurope]
@@ -3292,7 +3353,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [swedencentral]
@@ -3305,7 +3366,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "1.25", output_per_mtok: "5", audio_input_per_mtok: "3" }
@@ -3317,7 +3378,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 14 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "1.375", output_per_mtok: "5.5", audio_input_per_mtok: "3.3" }
@@ -3329,7 +3390,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 6 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [eastus, eastus2, northcentralus, southcentralus, westus, westus3]
@@ -3342,7 +3403,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [northeurope]
@@ -3355,7 +3416,7 @@ models:
     effective_from: "2025-04-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 8 Regions Azure lists it in. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-mini-transcribe, read 2026-12-01."
     deployment_type: regional
     regions: [swedencentral]
@@ -3368,7 +3429,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 25 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: global
     meters: { input_per_mtok: "2.5", output_per_mtok: "10", audio_input_per_mtok: "6" }
@@ -3380,7 +3441,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Data Zone Standard: the same price in all 13 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: data_zone
     meters: { input_per_mtok: "2.75", output_per_mtok: "11", audio_input_per_mtok: "6.6" }
@@ -3392,7 +3453,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: the same price in all 1 Regions. max_output_tokens: ai.azure.com/catalog/models/gpt-4o-transcribe-diarize, read 2026-12-01."
     deployment_type: regional
     meters: { input_per_mtok: "3.3", output_per_mtok: "13.2", audio_input_per_mtok: "7.92" }
@@ -3404,7 +3465,7 @@ models:
     effective_from: "2024-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 2 Regions."
     deployment_type: global
     meters: { per_1k_characters: "0.015" }
@@ -3415,7 +3476,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: the same price in all 3 Regions."
     deployment_type: regional
     meters: { per_1k_characters: "0.015" }
@@ -3426,7 +3487,7 @@ models:
     effective_from: "2024-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Global Standard: the same price in all 2 Regions."
     deployment_type: global
     meters: { per_1k_characters: "0.03" }
@@ -3437,7 +3498,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 3 Regions Azure lists it in."
     deployment_type: regional
     regions: [northcentralus]
@@ -3449,7 +3510,7 @@ models:
     effective_from: "2026-06-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 3 Regions Azure lists it in."
     deployment_type: regional
     regions: [northeurope]
@@ -3461,7 +3522,7 @@ models:
     effective_from: "2025-09-01"
     source_url: https://prices.azure.com/api/retail/prices
     verified: true
-    checked_on: "2026-12-02"
+    checked_on: "2026-12-05"
     note: "Azure Retail Prices API, Regional Standard: 1 of the 3 Regions Azure lists it in."
     deployment_type: regional
     regions: [swedencentral]

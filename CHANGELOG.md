@@ -15,6 +15,15 @@ All notable changes to this project are documented here. The format follows
   card serves it on bedrock-runtime at the same prices; the Bedrock importer now reads those rows
   for a model its table marks so (`mantle_prices` in `scripts/bedrock_models.yaml`), so the price
   watch keeps these entries up to date. Every other model still reads only its bedrock-runtime rows.
+- **Bundled prices:** `gpt-5.6-sol` on Azure OpenAI, `azure_openai/global.gpt-5.6-sol` (4 / 0.4 / 5
+  / 20 per million input, cached input, cache write and output tokens) and
+  `azure_openai/datazone.gpt-5.6-sol` (4.4 / 0.44 / 5.5 / 22 in the US and EU Data Zone Regions,
+  4.8 / 0.48 / 6 / 24 in the Asia Pacific ones), with Azure's long-context prices over 272,000
+  input tokens, in force from 2026-12-01, as the Azure Retail Prices API lists them. The Azure
+  importer left this model out while OpenAI's own price for it was promotional (until 2026-11-30);
+  that period is over, so it is imported like the other GPT-5.6 models. Calls to it were refused
+  before (`model_not_priced`). Regional Standard and the US Government Regions stay unpriced: Azure
+  lists no long-context or cache-write price there.
 
 ## [0.7.2] - 2026-12-05
 
