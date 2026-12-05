@@ -53,6 +53,7 @@ def test_t_kil_03_t_adm_21_one_whose_switch_was_lifted_is_deleted(rig: Rig) -> N
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("stop", ["switch", "disable"])
+@pytest.mark.serial  # advisory lock ids every test on the server shares
 def test_t_kil_03_t_adm_21_a_stop_made_after_the_list_was_read_keeps_it(
     pg: Rig,  # noqa: F811 - fixture
     blocked: Blocked,  # noqa: F811 - fixture

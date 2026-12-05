@@ -118,7 +118,7 @@ pythonpath = ["scripts"]  # the maintainer scripts share modules, as when run di
 addopts = "--strict-markers --strict-config -m 'not live'"
 markers = [
     "slow: long-running test",
-    "serial: timed by the wall clock (a short deadline or a time limit); make test and make test-postgres run these alone, after the parallel run",
+    "serial: timed by the wall clock (a short deadline or a time limit), or uses Postgres state the whole server shares (fixed advisory lock ids, lock waiters counted in pg_locks or pg_stat_activity); make test and make test-postgres run these alone, after the parallel run",
     "memory: the rest of the peak-memory table (make test-memory); excluded from make test",
     "postgres: needs a Postgres server (SPENDGATE_TEST_POSTGRES_URL); loopback allowed",
     "docker: needs Docker; loopback allowed",
