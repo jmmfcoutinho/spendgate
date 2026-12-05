@@ -40,6 +40,25 @@ print(json.dumps(out))
 """
 
 
+# Runs as root in a throwaway container, so every directory is readable. Walks the root filesystem
+# only (not /proc, /sys or /dev): regular files with a setuid or setgid bit, or writable by anyone.
+_MODES = """
+import json, os, stat
+root, found = os.stat("/").st_dev, {"setid": [], "world_writable": []}
+for top, dirs, files in os.walk("/"):
+    dirs[:] = [d for d in dirs if os.lstat(os.path.join(top, d)).st_dev == root]
+    for name in files:
+        st = os.lstat(path := os.path.join(top, name))
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        if st.st_mode & (stat.S_ISUID | stat.S_ISGID):
+            found["setid"].append(path)
+        if st.st_mode & stat.S_IWOTH:
+            found["world_writable"].append(path)
+print(json.dumps(found))
+"""
+
+
 def _guard(stack: Stack) -> dict[str, object]:
     """`docker inspect` of the long-running guard container (not a one-off `run`)."""
     found = [
@@ -84,3 +103,16 @@ def test_t_ctr_02_the_guard_runs_read_only_with_no_capabilities(sqlite_stack: St
     writes = guard["writes"]
     assert writes.pop("/data/probe") == "ok"  # the ledger volume is the one writable place
     assert set(writes.values()) <= {"OSError", "PermissionError"}, writes  # EROFS or EACCES
+
+
+def test_t_ctr_03_the_image_has_no_setuid_setgid_or_world_writable_file(
+    sqlite_stack: Stack,
+) -> None:
+    """Nothing in the image can raise a process's privileges, and no file is writable by anyone."""
+    del sqlite_stack  # builds the image
+    out = subprocess.run(
+        ["docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "python",
+         IMAGE, "-c", _MODES],
+        capture_output=True, text=True, check=True, timeout=120,
+    ).stdout  # fmt: skip
+    assert json.loads(out) == {"setid": [], "world_writable": []}

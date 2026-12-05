@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+
+- Container image: no file keeps a setuid or setgid bit (`su`, `mount`, `passwd` and the other
+  account tools of the base image), and the venv's lock file is no longer writable by anyone, so
+  nothing in the image can raise a process's privileges or be changed by another user (T-CTR-03).
+- Release build: the Dockerfile frontend (`# syntax=`), and the QEMU (`tonistiigi/binfmt`) and
+  BuildKit (`moby/buildkit`) images the release job runs to build the arm64 image, are pinned by
+  digest instead of floating tags, and the QEMU image is pulled fresh rather than restored from the
+  Actions cache. A test fails on any of them left unpinned (T-SUP-01).
+
 ## [0.7.2] - 2026-12-05
 
 **Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:
