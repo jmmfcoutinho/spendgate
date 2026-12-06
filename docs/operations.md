@@ -155,18 +155,23 @@ rollback-safe ships at most one migration, and marks it compatible.
   run `migrate --bootstrap` on every deploy and needs the file only the first time.
 - **Update** limits or the model list: `spendgate keys update KEY_ID --rpm 60 --models gpt-6-luna`.
   Limits you do not name keep their value; `--models` replaces the list.
-- **Rotate** with no downtime: `spendgate keys rotate KEY_ID --grace-seconds 3600`. It issues a
-  replacement with the same settings; the old key keeps working for the grace period (default one
-  hour, at most seven days), so you can roll the new one out first. A key kill switch on the old
-  key also stops the replacement (see [kill switch](#kill-switch)). Rotating a key that already
-  has a live replacement (again during its grace period, or several times at once) issues one more
-  replacement each time, which copies the old key's expiry, the end of its grace period: until then
-  several keys work, so revoke the replacements you do not use.
+- **Rotate** gives the key a new secret and keeps everything else: id, name, scope, limits, models,
+  counters, expiry and history ([ADR-0056](adr/0056-key-rotation-in-place.md)). `spendgate keys
+  rotate KEY_ID` stops the old secret at once: use it when a secret leaked. For no downtime, pass a
+  grace, `--grace-seconds 3600` (at most seven days, never past the key's own expiry): the old secret
+  keeps working until then, so you can roll the new one out first. Rotating again is always allowed;
+  a secret still in its grace keeps its own deadline, but a rotation without a grace ends every
+  older secret at once, so only the newest works. A revoke, an expiry or a key kill switch applies
+  to every secret of the key. Other gateway processes stop accepting an ended secret within the key
+  cache TTL (5 s), as for a revoke, and accept the new one at once (within a second if a wrong
+  secret on that key was tried there just before). Keys rotated before 0.8.0 were
+  replaced by a new key; the old one keeps working until its expiry, and a key kill switch on it
+  still stops its replacement (see [kill switch](#kill-switch)).
 - **Expiry** is set, moved or cleared with `PATCH /admin/v1/keys/{key_id}` (`expires_at`, `null`
-  clears it). On a key that a rotation replaced, or one that has already expired, the expiry can
-  only be moved earlier: clearing or extending it is refused (`conflict`, 409), so a rotation done
-  because a secret leaked cannot be undone by mistake. Issue a new key, or rotate the current one,
-  instead.
+  clears it). On a key that has already expired, or one that a rotation before 0.8.0 replaced by a
+  new key, the expiry can only be moved earlier: clearing or extending it is refused (`conflict`,
+  409), so an old secret cannot work again by mistake. Issue a new key, or rotate the current one,
+  instead. A key rotated in place is not replaced: its expiry is edited like any key's.
 - **Session limits and admin scopes.** An admin key with `keys:write` may create and change keys,
   but setting, raising or clearing a key's session budget (`session_defaults.budget_nano`), raising
   `max_new_sessions_per_hour` or setting it to `null`, or dropping `session_required`, also needs
@@ -766,15 +771,15 @@ with a 502. Raise it when your balancer keeps idle connections longer.
 
 ## Request size and memory
 
-**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 4 MiB);
-transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger body is
+**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 1 MiB;
+4 MiB before 0.8.0); transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger body is
 refused with 413 `request_too_large`, whose `details.max_body_bytes` is the cap, before it is read
 when its `Content-Length` says so, and as soon as the read passes the cap otherwise.
 
-0.8.0 lowers the default to 1 MiB (ADR-0055). From then on these are refused unless you raise the
+0.8.0 lowered the default from 4 MiB to 1 MiB (ADR-0055). These are refused unless you raise the
 cap: an inline image over about 750 KB (base64 is a third larger than the image), an agent or chat
 client's request once its history is long (200,000 tokens is about 0.8 to 1 MB of JSON), a long
-document in one request, a large embedding batch. To keep today's cap, set it:
+document in one request, a large embedding batch. To keep the cap of 0.7.3 and earlier, set it:
 
 ```yaml
 server:
@@ -795,11 +800,11 @@ What a cap costs:
   the container about the gate's memory plus 128 MiB. The factor is measured on the shapes the
   tests name, not proven for every body, so keep headroom.
 - **Requests at once.** One key may hold a quarter of the gate (96 MiB by default), and can always
-  have one request in flight. At the 4 MiB cap a maximum-size body takes 224 of the 384 MiB, so one
-  fits in the process at a time, where three did before 0.7.1; requests that do not fit meanwhile
-  get 429. A body over about 1.7 MiB (96 MiB / 56; it was about 3 MiB) is admitted only when its
-  key has nothing else in flight. A 1 MiB body weighs 56 MiB: one per key at a time, where three
-  fitted. Smaller bodies weigh in proportion: a 20 KiB chat request about 1.1 MiB.
+  have one request in flight. At the default 1 MiB cap a maximum-size body weighs 56 MiB: about six
+  fit in the process at once, and one per key at a time. At a 4 MiB cap a maximum-size body takes
+  224 of the 384 MiB, so one fits in the process at a time; requests that do not fit meanwhile get
+  429. A body over about 1.7 MiB (96 MiB / 56) is admitted only when its key has nothing else in
+  flight. Smaller bodies weigh in proportion: a 20 KiB chat request about 1.1 MiB.
 
 ## ElevenLabs voices
 

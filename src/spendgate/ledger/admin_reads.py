@@ -107,7 +107,8 @@ def set_key_expiry_flow(
 ) -> Flow[KeyRecord]:
     """Set or clear a key's expiry (the policy flow leaves it alone); one audit row.
 
-    On a key a rotation replaced, or one already expired, the expiry may only move earlier:
+    On a key a rotation before 0.8.0 replaced by a new key (a virtual key now rotates in place,
+    ADR-0056; admin keys still do), or one already expired, the expiry may only move earlier:
     clearing or extending it would let an old secret spend again. The key row is
     locked first, so a rotation running at the same time is seen.
     """

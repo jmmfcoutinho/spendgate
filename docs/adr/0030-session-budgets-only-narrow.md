@@ -1,7 +1,8 @@
 # ADR-0030: Session budgets only narrow, and `keys:write` cannot hand out spend room
 
 **Status:** Accepted (amended by [ADR-0041](0041-the-whole-scope-chain.md): clearing a session budget, dropping
-`session_required` and keys on session scopes)
+`session_required` and keys on session scopes; amended by [ADR-0056](0056-key-rotation-in-place.md): a
+virtual key rotates in place from 0.8.0, so only keys rotated before then have a lineage)
 **Date:** 2026-11-27
 
 ## Context

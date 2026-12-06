@@ -6,6 +6,51 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
+**Upgrading from 0.7.3:** one ledger migration, 0005 (additive: a `key_retired_secrets` table,
+marked compatible, so 0.7.3 keeps running on the migrated schema). On SQLite it runs at start; on
+Postgres run `spendgate migrate` first (or `serve --migrate`, or set `ledger.auto_migrate: true`),
+or 0.8.0 refuses to start with the schema behind. Two defaults change, and both can be noticed:
+
+- **JSON request bodies over 1 MiB are refused by default.** The default of
+  `server.max_json_body_bytes` is now 1 MiB (1048576 bytes); it was 4 MiB (see Changed). A larger
+  JSON body gets HTTP 413 with error code `request_too_large` and `details.max_body_bytes: 1048576`,
+  before the body is read when its `Content-Length` says so, and once the read passes 1 MiB
+  otherwise; nothing is held or sent upstream. Most likely affected: agent and chat clients with long
+  histories (200,000 tokens is about 0.8 to 1 MB of JSON), inline images over about 750 KB (a
+  base64 data URL is a third larger than the image), long documents pasted into one request, and
+  large embedding batches. To keep the old cap, set `server.max_json_body_bytes: 4194304` (4 MiB),
+  or any larger value. Transcription uploads keep their own cap, `server.max_body_bytes` (25 MiB).
+- **Rotating a virtual key keeps the key and stops the old secret at once.** `spendgate keys
+  rotate` and `POST /admin/v1/keys/{key_id}/rotate` now give the key a new secret and keep its id;
+  scripts that read a new key id from the answer should keep using the old one. The old secret
+  stops at once unless you pass a grace (`--grace-seconds`, `grace_seconds`); it used to keep
+  working for one hour, so pass `--grace-seconds 3600` to keep that overlap. Rotating a key again
+  is always allowed. Keys rotated before the upgrade keep working until their expiry, and a key
+  kill switch on them still stops their replacement. Admin keys are unchanged.
+
+### Changed
+
+- The default JSON request body cap, `server.max_json_body_bytes`, is 1 MiB, down from 4 MiB, as
+  [ADR-0055](docs/adr/0055-json-body-cap-and-gate-charge.md) decided for this release. A JSON body
+  is parsed and rendered on the one event loop and takes up to about 50 times its size in memory
+  before it is sent: at the default cap a maximum-size body now weighs 56 MiB in the request memory
+  gate (224 MiB at 4 MiB), so about six fit in a process at once instead of one, and the worst
+  bodies measured hold the event loop for about half a second instead of about two. The setting
+  still raises the cap, with no other upper bound. Money is unchanged: a refused body is never
+  sent and holds nothing, and admitted calls are held and charged as before (T-DOS-03).
+- **Breaking: a virtual key rotates in place** ([ADR-0056](docs/adr/0056-key-rotation-in-place.md)).
+  `spendgate keys rotate` and `POST /admin/v1/keys/{key_id}/rotate` give the key a new secret and
+  keep its id, name, scope, limits, allowed models, counters, expiry and history; the answer names
+  the same key id with the new secret. The old secret now stops at once unless a grace is given
+  (`--grace-seconds`, `grace_seconds`, at most seven days, never past the key's expiry); it was one
+  hour. Rotating again is always allowed: a secret still in its grace keeps its deadline, and a
+  rotation without a grace ends every older secret of the key at once. Revoke, expiry and a key
+  kill switch apply to every secret. One `key.rotate` audit row, no `key.create`. Admin keys
+  (`spendgate admin-keys rotate`) are unchanged. Migration 0005 adds the `key_retired_secrets`
+  table (hashes only). Tests: `tests/contract/test_key_rotation_in_place.py`.
+
 ## [0.7.3] - 2026-12-06
 
 **Upgrading from 0.7.2:** no migration and no config change is needed. Things that can be noticed:
