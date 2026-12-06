@@ -13,9 +13,13 @@ import pytest
 from spendgate.core.errors import ErrorCode
 from spendgate.core.policy import KillSwitch, KillTarget
 from spendgate.ledger.key_types import AdminScope, KeyKind, NewKey
+from spendgate.ledger.keys import KeyService
 from spendgate.ledger.port import ConflictError
 from tests.contract.rig import T0, Rig
 from tests.contract.test_keys import (
+    PEPPER,
+    TTL_MS,
+    CountingLedger,
     admin_key,
     api_key,
     make_scope,
@@ -204,3 +208,54 @@ def test_the_migration_applies_to_an_existing_ledger(rig: Rig) -> None:
     fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="admin", now=T0))
     principal(rig.run(svc.verify_api(made.secret, T0)))
     principal(rig.run(svc.verify_api(fresh.secret, T0)))
+
+
+def test_an_admitted_call_whose_secret_was_rotated_out_is_no_longer_active(rig: Rig) -> None:
+    """`still_active` (the check after a body upload) needs the secret that authenticated the call
+    to be still live: a rotation without grace ends it, whether the key is cached or not."""
+    svc = service(rig)
+    made = api_key(rig, svc, make_scope(rig))
+    who = principal(rig.run(svc.verify_api(made.secret, T0)))  # cached
+    assert rig.run(svc.still_active(who, T0))
+    fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=0, actor="admin", now=T0))
+    assert not rig.run(svc.still_active(who, T0))
+    assert rig.run(svc.still_active(principal(rig.run(svc.verify_api(fresh.secret, T0))), T0))
+
+
+def test_still_active_reads_a_rotated_out_secret_when_the_prefix_was_pushed_out(rig: Rig) -> None:
+    here, elsewhere = service(rig, max_entries=1), service(rig)
+    scope = make_scope(rig)
+    made, other = api_key(rig, here, scope), api_key(rig, here, scope)
+    who = principal(rig.run(here.verify_api(made.secret, T0)))
+    principal(rig.run(here.verify_api(other.secret, T0)))  # pushes `made` out of the cache
+    assert who.key_id not in here._prefixes
+    rig.run(elsewhere.rotate_key(made.record.id, grace_ms=0, actor="admin", now=T0))
+    assert not rig.run(here.still_active(who, T0))
+
+
+def test_a_retired_secret_stays_active_until_its_grace_ends(rig: Rig) -> None:
+    svc = service(rig, ttl_ms=10 * GRACE_MS)
+    made = api_key(rig, svc, make_scope(rig))
+    who = principal(rig.run(svc.verify_api(made.secret, T0)))
+    rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="admin", now=T0))
+    assert rig.run(svc.still_active(who, T0 + GRACE_MS - 1))
+    assert not rig.run(svc.still_active(who, T0 + GRACE_MS))
+
+
+def test_wrong_secrets_on_a_known_key_cost_one_ledger_read_a_second(rig: Rig) -> None:
+    """A mismatch on a cached key reads it again (a rotation elsewhere), at most once a second
+    per prefix, so retrying a wrong secret cannot turn every request into a ledger read."""
+    counting = CountingLedger(rig.ledger)
+    svc = KeyService(counting, PEPPER, ttl_ms=TTL_MS)  # type: ignore[arg-type]
+    made = api_key(rig, service(rig), make_scope(rig))
+    principal(rig.run(svc.verify_api(made.secret, T0)))
+    assert counting.reads == 1
+    prefix = made.secret.split("-")[1]
+    wrong = f"sg-{prefix}-{'0' * 48}"
+    for at in range(T0, T0 + 1_000, 10):
+        refused(rig.run(svc.verify_api(wrong, at)))
+    assert counting.reads == 2  # one re-read for 100 wrong secrets within the second
+    refused(rig.run(svc.verify_api(wrong, T0 + 1_000)))
+    assert counting.reads == 3  # the next second: one more
+    principal(rig.run(svc.verify_api(made.secret, T0 + 1_001)))  # the right one still served
+    assert counting.reads == 3

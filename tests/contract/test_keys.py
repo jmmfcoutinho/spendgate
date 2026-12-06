@@ -451,7 +451,7 @@ def test_admin_key_spec_rules(new_id: Callable[[], str]) -> None:
         KeySpec("s", "x", KeyKind.API, admin_scopes=frozenset({AdminScope.KEYS_WRITE}))
 
 
-class _CountingLedger:
+class CountingLedger:
     """Counts `find_key` reads and forwards everything else (a stand-in for ledger load)."""
 
     def __init__(self, inner: object) -> None:
@@ -468,7 +468,7 @@ class _CountingLedger:
 
 def test_t_auth_05_a_repeated_unknown_key_costs_one_ledger_read_per_window(rig: Rig) -> None:
     """SR-11: bogus well-formed keys used to cost one ledger read each, forever."""
-    counting = _CountingLedger(rig.ledger)
+    counting = CountingLedger(rig.ledger)
     svc = KeyService(counting, PEPPER, ttl_ms=TTL_MS)  # type: ignore[arg-type]
     bogus = f"sg-{'a' * 12}-{'b' * 48}"
     for _ in range(50):
