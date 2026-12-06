@@ -6,6 +6,29 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.7.3:** no migration is needed. Things that can be noticed:
+
+- **JSON request bodies over 1 MiB are refused by default.** The default of
+  `server.max_json_body_bytes` is now 1 MiB (1048576 bytes); it was 4 MiB (see Changed). A larger
+  JSON body gets HTTP 413 with error code `request_too_large` and `details.max_body_bytes: 1048576`,
+  before the body is read when its `Content-Length` says so, and once the read passes 1 MiB
+  otherwise; nothing is held or sent upstream. Most likely affected: agent and chat clients with long
+  histories (200,000 tokens is about 0.8 to 1 MB of JSON), inline images over about 750 KB (a
+  base64 data URL is a third larger than the image), long documents pasted into one request, and
+  large embedding batches. To keep the old cap, set `server.max_json_body_bytes: 4194304` (4 MiB),
+  or any larger value. Transcription uploads keep their own cap, `server.max_body_bytes` (25 MiB).
+
+### Changed
+
+- The default JSON request body cap, `server.max_json_body_bytes`, is 1 MiB, down from 4 MiB, as
+  [ADR-0055](docs/adr/0055-json-body-cap-and-gate-charge.md) decided for this release. A JSON body
+  is parsed and rendered on the one event loop and takes up to about 50 times its size in memory
+  before it is sent: at the default cap a maximum-size body now weighs 56 MiB in the request memory
+  gate (224 MiB at 4 MiB), so about six fit in a process at once instead of one, and the worst
+  bodies measured hold the event loop for about half a second instead of about two. The setting
+  still raises the cap, with no other upper bound. Money is unchanged: a refused body is never
+  sent and holds nothing, and admitted calls are held and charged as before (T-DOS-03).
+
 ## [0.7.3] - 2026-12-06
 
 **Upgrading from 0.7.2:** no migration and no config change is needed. Things that can be noticed:
