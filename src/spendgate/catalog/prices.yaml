@@ -71,13 +71,14 @@ models:
   # Prices: developers.openai.com/api/docs/pricing, Standard tier; limits, deprecation flags and per-model rules:
   # developers.openai.com/api/docs/models/<id>; shutdown dates: developers.openai.com/api/docs/deprecations. All read
   # 2026-11-26. Cache write is the 30-minute price: the 12-hour price needs `prompt_cache_retention`, which the gateway
-  # refuses. Models whose pricing page lists no cache-write or cached-input price have no such meter (the cost falls back
-  # to the input price, never lower). Long context (over 272K input: 2x input, cached and cache write, 1.5x output) only
-  # where the pricing page lists long-context prices. Not encoded: gpt-5.6-sol (its price is promotional "until November
-  # 30, 2026" and the page gives no later price), the Cyber, Rosalind, Law and Healthcare models (trusted access or
-  # promotional prices, and no model page or no long-context cache-write price), gpt-5-search-api (search tool), image,
-  # Realtime, audio and GPT-Live models (not served), gpt-4o-mini-tts (billed per audio token; the speech adapter reports
-  # only characters). max_image_tokens stays at the estimator default: the vision guide covers only gpt-6-astra.
+  # refuses. Models whose pricing page lists no cache-write or cached-input price have no such meter (the cost falls
+  # back to the input price, never lower). Long context (over 272K input: 2x input, cached and cache write, 1.5x output)
+  # only where the pricing page lists long-context prices. gpt-5.6-sol read 2026-12-06: its promotional price ran "until
+  # November 30, 2026" and is not encoded, so it is priced from 2026-12-01. Not encoded: the Cyber, Rosalind, Law and
+  # Healthcare models (trusted access or promotional prices, and no model page or no long-context cache-write price),
+  # gpt-5-search-api (search tool), image, Realtime, audio and GPT-Live models (not served), gpt-4o-mini-tts (billed per
+  # audio token; the speech adapter reports only characters). max_image_tokens stays at the estimator default: the
+  # vision guide covers only gpt-6-astra.
   - id: openai/gpt-6.2-astra
     mode: responses
     currency: USD
@@ -167,6 +168,19 @@ models:
     deployment_type: standard
     service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://developers.openai.com/api/docs/models/gpt-5.6-sol
+    verified: true
+    checked_on: "2026-12-06"
+    note: "5 / 0.50 cached / 6.25 cache write (30m, 1.25x input) / 30. From the day after the promotional price ended (\"until November 30, 2026\"), which is not encoded."
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "6.25", output_per_mtok: "30" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
   - id: openai/gpt-5.6-terra
@@ -682,6 +696,21 @@ models:
     deployment_type: standard
     service_tiers: { fast: "2", priority: "2", flex: "0.5" }
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "2.5", output_per_mtok: "10" }
+    long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
+    limits: { max_output_tokens: 128000, context_window: 1050000 }
+  - id: openai/gpt-5.6-sol
+    mode: responses
+    currency: USD
+    effective_from: "2026-12-01"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-06"
+    note: "10% uplift: no dated snapshot shows a release before 2026-03-05, so the higher rate; FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    deployment_type: standard
+    service_tiers: { fast: "2", priority: "2", flex: "0.5" }
+    meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "6.25", output_per_mtok: "30" }
     long_context: { threshold_input_tokens: 272000, input_multiplier: "2", output_multiplier: "1.5" }
     limits: { max_output_tokens: 128000, context_window: 1050000 }
   - id: openai/gpt-5.6-terra

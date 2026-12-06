@@ -24,6 +24,11 @@ All notable changes to this project are documented here. The format follows
   it was promotional (until 2026-11-30); that period is over, so it is imported like the other
   GPT-5.6 models. Calls to it were refused before (`model_not_priced`). Regional Standard and the US
   Government Regions stay unpriced: Azure lists no long-context or cache-write price there.
+- **Bundled prices:** `openai/gpt-5.6-sol` on the OpenAI API (5 / 0.5 / 6.25 / 30 per million
+  input, cached input, cache write and output tokens; 10 / 1 / 12.5 / 45 over 272,000 input tokens),
+  with the Fast, Priority and Flex tiers and the 10% data residency and FedRAMP uplift like the other
+  GPT-5.6 models, in force from 2026-12-01, the day after OpenAI's promotional price ended. Calls to
+  it were refused before (`model_not_priced`).
 
 ### Fixed
 
