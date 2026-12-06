@@ -1,6 +1,6 @@
 # Same commands as CONTRIBUTING.md section 3; CI calls these targets.
-.PHONY: check lint format-check format type arch test test-memory coverage-gates test-postgres load fuzz \
-	secrets audit size price-watch
+.PHONY: check lint format-check format type arch test test-memory coverage-gates test-postgres \
+	test-docker load fuzz secrets audit size price-watch
 
 check: lint format-check type arch test secrets audit size
 
@@ -88,6 +88,13 @@ test-postgres:
 	@echo "coverage gate: spendgate.ledger.postgres* >= $(COVERAGE_POSTGRES_FLOOR)% (Postgres run)"
 	uv run coverage report --data-file=$(COVERAGE_POSTGRES_FILE) \
 		--include="src/spendgate/ledger/postgres*" --fail-under=$(COVERAGE_POSTGRES_FLOOR)
+
+# The Docker tests (CI's docker job): the Compose perimeter and the local guide's Compose step. They
+# build their own image and run in one process; a run names its Docker objects after itself and
+# removes only those (tests/docker_run.py). `make test` skips them. Here a missing Docker fails the
+# tests instead of skipping them, so a run of nothing but skips cannot pass.
+test-docker:
+	SPENDGATE_TEST_REQUIRE_DOCKER=1 uv run pytest -m docker tests/perimeter tests/docs -q
 
 secrets:
 	git ls-files -z | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline  # pragma: allowlist secret

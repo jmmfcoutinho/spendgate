@@ -14,6 +14,9 @@
 #   long_context.threshold_input_tokens  only where the card documents it
 #   deprecation_date  the card's EOL date for a Legacy model
 #   keep_bare   a bare id with no in-Region use that stays priced, and why
+#   mantle_prices  why the model's bedrock-mantle rows price its bedrock-runtime calls: only for a
+#               model the Price List lists under bedrock-mantle usage types alone, whose model card
+#               gives the same prices for bedrock-runtime
 # A model the Price List names must be under `models` or `skip` (with the reason it is left out);
 # the script refuses any other. Change this file by re-reading the card, never by guessing.
 
@@ -590,6 +593,14 @@ models:
     card: zai-glm-5
     in_region: [ap-northeast-1, ap-northeast-2, ap-south-1, ap-southeast-1, ap-southeast-2, ap-southeast-3, ap-southeast-4, eu-north-1, eu-west-2, sa-east-1, us-east-1, us-east-2, us-west-2]
     limits: { max_output_tokens: 128000, context_window: 200000 }
+  - id: amazon.ergo-1.0
+    price: [AmazonBedrock, Amazon, "Amazon Ergo 1.0"]
+    card: amazon-ergo-1-0
+    mantle_prices: "the only rows AWS lists for it; its model card bills bedrock-runtime the same."
+    geo:
+      us: [us-east-1, us-east-2, us-west-1, us-west-2]
+    global: *global_31
+    limits: { max_output_tokens: 131072, context_window: 1000000 }  # card: 128K tokens (131,072)
   - id: amazon.nova-2-lite-v1:0
     price: [AmazonBedrock, "", "Nova 2.0 Lite"]
     card: amazon-nova-2-lite
@@ -714,8 +725,6 @@ skip:
     reason: "Video understanding; no Converse (model card)"
   - price: [AmazonBedrockFoundationModels, "TwelveLabs", "TwelveLabs Pegasus 1.5"]
     reason: "Video understanding; no Converse (model card)"
-  - price: [AmazonBedrock, "Amazon", "Amazon Ergo 1.0"]
-    reason: "Priced only under bedrock-mantle usage types, though its model card serves it on bedrock-runtime"
   - price: [AmazonBedrock, "Anthropic", "Claude 2.0"]
     reason: "Anthropic prices are read from AmazonBedrockFoundationModels; no model card"
   - price: [AmazonBedrock, "Anthropic", "Claude 2.1"]

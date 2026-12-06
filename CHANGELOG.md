@@ -6,6 +6,78 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-06
+
+**Upgrading from 0.7.2:** no migration and no config change is needed. Things that can be noticed:
+
+- Calls to Amazon Ergo 1.0 on Bedrock and to `gpt-5.6-sol` on Azure OpenAI and on the OpenAI API
+  were refused as `model_not_priced`; they are now admitted and charged at the prices below (see
+  Added). Budgets that route those models start spending.
+- The container images no longer carry setuid or setgid files, so `su`, `passwd` and the like do
+  nothing inside them (see Security). The gateway itself never used them.
+- For contributors: the Docker tests run only with `make test-docker` (or `pytest -m docker`), and
+  that target fails instead of skipping when Docker is missing (see Changed).
+
+### Added
+
+- **Bundled prices:** Amazon Ergo 1.0 on Bedrock, `bedrock/global.amazon.ergo-1.0` (1 / 0.03 / 1.25 /
+  3 per million input, cached input, cache write and output tokens) and `bedrock/us.amazon.ergo-1.0`
+  (1.1 / 0.033 / 1.375 / 3.3), in force from 2026-12-01. Calls to it were refused before
+  (`model_not_priced`). AWS's Price List gives this model only bedrock-mantle prices, while its model
+  card serves it on bedrock-runtime at the same prices; the Bedrock importer now reads those rows
+  for a model its table marks so (`mantle_prices` in `scripts/bedrock_models.yaml`), so the price
+  watch keeps these entries up to date. Every other model still reads only its bedrock-runtime rows.
+- **Bundled prices:** `gpt-5.6-sol` on Azure OpenAI, `azure_openai/global.gpt-5.6-sol` (4 / 0.4 / 5
+  / 20 per million input, cached input, cache write and output tokens) and
+  `azure_openai/datazone.gpt-5.6-sol` (4.4 / 0.44 / 5.5 / 22 in the US and EU Data Zone Regions,
+  4.8 / 0.48 / 6 / 24 in the Asia Pacific ones, 4.4 / 0.44 / 5.5 / 24 in southeastasia), with
+  Azure's long-context prices over 272,000 input tokens, in force from 2026-12-01, as the Azure
+  Retail Prices API lists them. The Azure importer left this model out while OpenAI's own price for
+  it was promotional (until 2026-11-30); that period is over, so it is imported like the other
+  GPT-5.6 models. Calls to it were refused before (`model_not_priced`). Regional Standard and the US
+  Government Regions stay unpriced: Azure lists no long-context or cache-write price there.
+- **Bundled prices:** `openai/gpt-5.6-sol` on the OpenAI API (5 / 0.5 / 6.25 / 30 per million
+  input, cached input, cache write and output tokens; 10 / 1 / 12.5 / 45 over 272,000 input tokens),
+  with the Fast, Priority and Flex tiers and the 10% data residency and FedRAMP uplift like the other
+  GPT-5.6 models, in force from 2026-12-01, the day after OpenAI's promotional price ended. Calls to
+  it were refused before (`model_not_priced`).
+
+### Changed
+
+- The Docker tests (`pytest -m docker`) used fixed names (the Compose projects `sg-perim` and
+  `sg-guide`, the image tags `spendgate:core` and `spendgate:full`), so a run could replace your own
+  image of that tag or remove a Compose project of that name. Each run now names and labels its own
+  containers, networks, volumes and image tags, and removes only what it created; your own Docker
+  objects are never touched. The README and guide tests use only the loopback servers they started.
+  The local guide's Compose step, like the perimeter tests, now runs only with `-m docker`, so
+  `make test` starts no container. Tests only; the package and the documented commands are unchanged.
+
+### Fixed
+
+- The price importers no longer read an empty or cut-short price file as "no prices". A Bedrock
+  Region file without products, an Azure price list without any Azure OpenAI price and a Vertex
+  snapshot without SKUs were read as a provider that had dropped those prices, so the price watch
+  would have proposed removing them (for Azure, every entry). Each is now refused with an error
+  naming the file, exit code 2 and no change to the catalog. The LiteLLM cross-check likewise
+  refuses a file that lists no model of our providers, which it used to pass with nothing compared.
+  Maintainer scripts only: the proxy fetches no prices at runtime.
+- Documentation: `spendgate status` and `GET /admin/v1/status` show no deployment state (circuit
+  breaker or cooldown), and the operations guide now says so and what to watch instead. The admin
+  OpenAPI says that a usage `tag` filter without `=` is refused with `param` `by`. No behaviour
+  changes; a test holds that `param` and the transcription `language` format to the code.
+- A transcription `language` that is refused now says what is accepted (two or three lower-case
+  letters) instead of "an ISO 639-1 code", which three-letter codes are not.
+
+### Security
+
+- Container image: no file keeps a setuid or setgid bit (`su`, `mount`, `passwd` and the other
+  setuid tools of the base image), and the venv's lock file is no longer world-writable, so
+  nothing in the image can raise a process's privileges or be changed by another user (T-CTR-03).
+- Release build: the Dockerfile frontend (`# syntax=`), and the QEMU (`tonistiigi/binfmt`) and
+  BuildKit (`moby/buildkit`) images the release job runs to build the arm64 image, are pinned by
+  digest instead of floating tags, and the QEMU image is pulled fresh rather than restored from the
+  Actions cache. A test fails on any of them left unpinned (T-SUP-01).
+
 ## [0.7.2] - 2026-12-05
 
 **Upgrading from 0.7.1:** no migration and no config change is needed. Things that can be noticed:

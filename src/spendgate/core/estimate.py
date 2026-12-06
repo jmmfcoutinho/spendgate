@@ -4,11 +4,11 @@ The hold is sized from this, so every rule errs high. Nothing here trusts the ca
 is measured from the bytes, images are counted per part, and the output ceiling is resolved from
 the request, the key and the catalog (protocol.md section 2.1). Pure: no I/O, no clock.
 
-Text input is counted by an injected `tokenizer` (the optional `tokenizer` extra wires tiktoken in
-the caller) or, without one, by `heuristic_tokens` (core/heuristic.py). Both get the per-message
-overhead and the `safety` percentage, because the provider's own tokenizer can differ from the one
-we hold. Neither is a proof, so the estimate also carries a hard bound, one token per UTF-8 byte,
-from which `worst_case` chooses a long-context tier (M-14).
+Text input is counted by an injected `tokenizer` or, without one, by `heuristic_tokens`
+(core/heuristic.py). No caller passes a tokenizer yet, so the optional `tokenizer` extra has no
+effect. Both get the per-message overhead and the `safety` percentage, because the provider's own
+tokenizer can differ from the one we hold. Neither is a proof, so the estimate also carries a hard
+bound, one token per UTF-8 byte, from which `worst_case` chooses a long-context tier (M-14).
 """
 
 import base64

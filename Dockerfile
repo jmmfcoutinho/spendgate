@@ -1,6 +1,7 @@
-# syntax=docker/dockerfile:1
-# Hardened, multi-stage image with two variants. All bases pinned by digest; the tag is recorded
-# beside each one.
+# syntax=docker/dockerfile:1.29.0@sha256:572cebbc2b15e6f84c077742952674889cb63cd5e9b80abdffcbe587b6f19183
+# Hardened, multi-stage image with two variants. All bases, and the Dockerfile frontend above
+# (docker/dockerfile:1.29.0; BuildKit runs it before any FROM), are pinned by digest; the tag is
+# recorded beside each one.
 #   docker build --target core -t spendgate:core .   base install (SQLite, OpenAI, Anthropic)
 #   docker build --target full -t spendgate:full .   core + postgres, bedrock, google, azure, tokenizer
 # A plain `docker build .` builds the last stage, `core`. The `openai` and `anthropic` SDK extras are
@@ -18,20 +19,25 @@ WORKDIR /app
 COPY pyproject.toml uv.lock README.md LICENSE ./
 COPY src ./src
 
+# uv leaves its lock file in the venv writable by anyone: no file in the image is.
 FROM build AS build-core
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --frozen --no-dev --no-editable
+    uv sync --frozen --no-dev --no-editable \
+    && chmod -R o-w /app/.venv
 
 FROM build AS build-full
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable \
-    --extra postgres --extra bedrock --extra google --extra azure --extra tokenizer
+    --extra postgres --extra bedrock --extra google --extra azure --extra tokenizer \
+    && chmod -R o-w /app/.venv
 
 # python:3.13-slim
 FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf1070bc106ee9ed90 AS stripped
 # Patch, then strip what a running service does not need. pip, the package managers, perl and
 # bash go (pip's vendored libraries carry HIGH CVEs; there is nothing to install at runtime), and so
 # do the stdlib test suite, IDLE and Tk. /var/lib/dpkg/status stays so scanners see the OS packages.
+# No file keeps a setuid or setgid bit (su, mount, passwd and the like): nothing in the image can
+# gain privileges by running one.
 # zlib1g, libzstd1 (CVE-2026-124851), glibc's libc6 and libc-bin (CVE-2026-18374, -19499, -19542,
 # -5435) and OpenSSL's libssl3t64, openssl and openssl-provider-legacy (CVE-2026-107494, -124709) are
 # upgraded to the Debian security fixes the pinned base digest predates; drop each once
@@ -49,6 +55,7 @@ RUN apt-get update \
        /usr/lib/apt /usr/share/doc /usr/share/man /usr/share/info /usr/share/perl* \
     && rm -f /usr/bin/apt* /usr/bin/dpkg* /usr/bin/perl* /usr/bin/sqv /usr/bin/openssl \
        /usr/bin/bash /bin/bash /usr/bin/rbash \
+    && find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
     && groupadd --system --gid 10001 spendgate \
     && useradd --system --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin spendgate \
     && mkdir /data && chown 10001:10001 /data && chmod 0700 /data

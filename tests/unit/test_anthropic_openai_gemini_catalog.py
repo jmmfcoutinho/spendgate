@@ -3,6 +3,7 @@ providers' pricing pages state (read 2026-11-26), so a typo in one meter shows u
 ratio rather than as a wrong charge.
 """
 
+from datetime import datetime
 from decimal import Decimal
 from importlib import resources
 from typing import Any
@@ -113,8 +114,8 @@ def test_anthropic_limits_follow_the_models_overview() -> None:
 # The pricing page's "Long context (>272K)" table, and every model with a 1.05M context window.
 OPENAI_LONG_CONTEXT = {
     "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna",
-    "gpt-6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.5-pro", "gpt-5.4",
-    "gpt-5.4-pro",
+    "gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.5", "gpt-5.5-pro",
+    "gpt-5.4", "gpt-5.4-pro",
 }  # fmt: skip
 # Model pages: "Cached input tokens are priced at 5% (10%) of the uncached input token rate".
 OPENAI_CACHED_SHARE = {
@@ -176,6 +177,36 @@ def test_openai_speech_models_bill_per_character_as_the_adapter_counts() -> None
         "tts-1": {"per_1k_characters": "0.015"},  # $15 per 1M characters
         "tts-1-hd": {"per_1k_characters": "0.03"},  # $30 per 1M characters
     }
+
+
+def test_openai_gpt_5_6_sol_bills_its_list_price_from_the_day_after_the_promotion() -> None:
+    """Pricing page and model page, read 2026-12-06: Standard 5 / 0.50 cached / 6.25 30m write /
+    30, long context 10 / 45; Fast 10 / 60 and Flex 2.50 / 15. The promotional price ran "until
+    November 30, 2026" and is not encoded, so nothing resolves before December 1."""
+    catalog = parse([{"catalog_version": 1, "models": bundled()}], "0" * 64, ledger_currency="USD")
+    december_1 = NOW_MS + 5 * 86_400_000
+    entry = catalog.lookup("openai", "gpt-5.6-sol", december_1)
+    assert entry.effective_from.isoformat() == "2026-12-01" and entry.verified
+    meters = entry.meters
+    assert (
+        meters.input_per_mtok,
+        meters.cached_input_per_mtok,
+        meters.cache_write_per_mtok,
+        meters.output_per_mtok,
+    ) == (Decimal(5), Decimal("0.5"), Decimal("6.25"), Decimal(30))
+    assert entry.service_tiers == {
+        "fast": Decimal(2),
+        "priority": Decimal(2),
+        "flex": Decimal("0.5"),
+    }
+    assert entry.limits is not None
+    assert (entry.limits.max_output_tokens, entry.limits.context_window) == (128000, 1050000)
+    text = (resources.files("spendgate.catalog") / "prices.yaml").read_text(encoding="utf-8")
+    everything = parse([yaml.safe_load(text)], "0" * 64, ledger_currency="USD")
+    regional = everything.lookup("openai", "gpt-5.6-sol", december_1, "eu", listed_only=True)
+    assert regional.price_multiplier == Decimal("1.1")  # no dated snapshot: the higher rate
+    with pytest.raises(ModelNotPriced):
+        catalog.lookup("openai", "gpt-5.6-sol", december_1 - 1)
 
 
 # --- Gemini API: aistudio.google.com/docs/pricing (Standard, Paid tier) ---------------------------
@@ -285,6 +316,12 @@ def test_gemini_4_argon_is_refused_from_its_gemini_api_shutdown_date() -> None:
 def test_every_new_entry_resolves_today_through_the_bundled_catalog() -> None:
     catalog = parse([{"catalog_version": 1, "models": bundled()}], "0" * 64, ledger_currency="USD")
     for provider in ("anthropic", "openai", "google"):
-        for model in entries(provider):
-            entry = catalog.lookup(provider, model, NOW_MS)
+        for model, newest in entries(provider).items():
+            # An entry that starts later than NOW_MS with nothing before it resolves from its date.
+            first = min(
+                str(e["effective_from"]) for e in bundled() if e["id"] == f"{provider}/{model}"
+            )
+            since = int(datetime.fromisoformat(f"{first}T00:00:00+00:00").timestamp() * 1000)
+            entry = catalog.lookup(provider, model, max(NOW_MS, since))
+            assert newest["id"] == entry.id
             assert entry.verified, entry.id

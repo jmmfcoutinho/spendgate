@@ -9,6 +9,7 @@ the bundled block to that structure and to the recorded API items in tests/data/
 import importlib.util
 import sys
 from collections import defaultdict
+from datetime import datetime
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
@@ -79,21 +80,23 @@ def prices(entry: Any) -> dict[str, str]:
 @pytest.mark.parametrize("model", sorted(GENERATED))
 def test_every_generated_entry_resolves_for_each_region_it_lists(model: str) -> None:
     entries = GENERATED[model]
+    latest = max(e["effective_from"] for e in entries)  # a model added after NOW_MS
+    when = max(NOW_MS, int(datetime.fromisoformat(f"{latest}T00:00:00+00:00").timestamp()) * 1000)
     scoped = [e for e in entries if "regions" in e]
     for e in scoped:
         for region in e["regions"]:
-            found = CATALOG.lookup("azure_openai", model, NOW_MS, region)
+            found = CATALOG.lookup("azure_openai", model, when, region)
             assert found.regions is not None and region in found.regions
             assert prices(found) == e["meters"]
     if scoped:  # prices differ by Region: no Region-less entry, so an unknown Region is refused
         assert len(scoped) == len(entries)
         with pytest.raises(ModelNotPriced):
-            CATALOG.lookup("azure_openai", model, NOW_MS)
+            CATALOG.lookup("azure_openai", model, when)
         with pytest.raises(ModelNotPriced):
-            CATALOG.lookup("azure_openai", model, NOW_MS, "nowhere")
+            CATALOG.lookup("azure_openai", model, when, "nowhere")
     else:
         (only,) = entries
-        found = CATALOG.lookup("azure_openai", model, NOW_MS, "eastus")
+        found = CATALOG.lookup("azure_openai", model, when, "eastus")
         assert found.regions is None and found.effective_from.isoformat() == only["effective_from"]
 
 
@@ -180,3 +183,26 @@ def test_m19_an_azure_transcript_is_held_at_the_limit_microsoft_documents(
     rows = [m for m in DOC["models"] if m["id"] in names and "output_per_mtok" in m["meters"]]
     assert len(rows) >= 2
     assert {m["limits"]["max_output_tokens"] for m in rows} == {limit}
+
+
+def test_gpt_5_6_sol_has_the_prices_azure_lists_from_december_2026() -> None:
+    """Azure Retail Prices API and the Azure OpenAI pricing page, read 2026-12-05."""
+    dec_2 = 1_796_169_600_000
+    world = CATALOG.lookup("azure_openai", "global.gpt-5.6-sol", dec_2, "eastus")
+    assert prices(world) == {
+        "input_per_mtok": "4",
+        "cached_input_per_mtok": "0.4",
+        "cache_write_per_mtok": "5",
+        "output_per_mtok": "20",
+    }
+    assert world.long_context is not None
+    assert world.long_context.output_multiplier == Decimal("1.5")
+    sweden = CATALOG.lookup("azure_openai", "datazone.gpt-5.6-sol", dec_2, "swedencentral")
+    assert sweden.meters.input_per_mtok == Decimal("4.4")
+    assert sweden.meters.output_per_mtok == Decimal("22")
+    japan = CATALOG.lookup("azure_openai", "datazone.gpt-5.6-sol", dec_2, "japaneast")
+    assert japan.meters.input_per_mtok == Decimal("4.8")
+    with pytest.raises(ModelNotPriced):  # no long-context price listed for Regional Standard
+        CATALOG.lookup("azure_openai", "regional.gpt-5.6-sol", dec_2, "australiaeast")
+    with pytest.raises(ModelNotPriced):  # before the entries' date
+        CATALOG.lookup("azure_openai", "global.gpt-5.6-sol", NOW_MS, "eastus")

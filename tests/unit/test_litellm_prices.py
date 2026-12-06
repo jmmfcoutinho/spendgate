@@ -103,6 +103,18 @@ def test_a_non_json_file_is_an_input_error() -> None:
         lp.parse_litellm(b"[1, 2]")
 
 
+@pytest.mark.parametrize("content", ["{}", '{"sample_spec": {}, "acme/x": {"mode": "chat"}}'])
+def test_a_file_with_no_model_of_our_providers_is_refused_not_compared_as_empty(
+    tmp_path: Path, content: str
+) -> None:
+    """Otherwise a cut-short file passes the cross-check with nothing compared."""
+    empty = tmp_path / "empty.json"
+    empty.write_text(content, encoding="utf-8")
+    catalog = str(DATA / "catalog.yaml")
+    for command in ("diff", "override"):
+        assert lp.main([command, "--file", str(empty), "--catalog", catalog]) == 2
+
+
 def test_commit_must_be_a_full_sha() -> None:
     assert lp.raw_url(COMMIT).startswith("https://raw.githubusercontent.com/BerriAI/litellm/aaaa")
     for bad in ("main", "abc123", "../x", COMMIT.upper()):

@@ -1,4 +1,5 @@
-"""What the published docs quote exists: CLI commands, metric series and two admin API bodies."""
+"""What the published docs quote exists: CLI commands, metric series, two admin API bodies and
+the errors and request fields the docs describe."""
 
 import argparse
 import re
@@ -11,8 +12,10 @@ from typing import Any
 import pytest
 
 from spendgate.cli.entry import build_parser
+from spendgate.core import estimate
 from spendgate.gateway.metrics import Histogram, Metrics
 from spendgate.ledger.usage import UsageFilters, UsageQuery
+from spendgate.providers.openai_shapes import TRANSCRIPTIONS, validate
 from tests.docs.test_docs_links import PAGES, REPO
 from tests.fakes import ABSURD_USAGE, FakeUpstream, Script
 from tests.integration.harness import async_test
@@ -29,6 +32,7 @@ SERIES = re.compile(r"\b(spendgate_\w+)(?:\{([^}]*)\})?")
 SELECTOR = re.compile(r'(\w+)\s*(?:=~|!~|!=|=)\s*"[^"]*"')
 SERIES_ROW = re.compile(r"^\| ((?:`spendgate_[^`]+`(?:, )?)+) \|", re.MULTILINE)
 NOT_METRICS = {"spendgate_key_pepper", "spendgate_database_url"}  # the Compose secret files
+ERROR_PARAM = re.compile(r"`param` `(\w+)`")
 
 
 # --- commands --------------------------------------------------------------------------------
@@ -193,3 +197,43 @@ async def test_status_and_usage_bodies_have_exactly_the_documented_fields(tmp_pa
     schemas = SPEC["components"]["schemas"]
     assert _differences(schemas["Status"], status, "Status") == []
     assert _differences(schemas["UsageResult"], usage, "UsageResult") == []
+
+
+@async_test
+async def test_a_tag_filter_without_a_value_names_the_documented_param(tmp_path: Path) -> None:
+    parameters = SPEC["paths"]["/admin/v1/usage"]["get"]["parameters"]
+    tag = next(p for p in parameters if p.get("name") == "tag")
+    documented = ERROR_PARAM.search(tag["description"])
+    assert documented is not None, "the `tag` parameter does not say which `param` its error names"
+    async with open_admin(tmp_path) as a:
+        refused = await Run(a).hit("GET", "/admin/v1/usage", 400, query={"tag": "import"})
+    assert refused["error"]["code"] == "invalid_request"
+    assert refused["error"]["param"] == documented[1]
+
+
+# --- request fields --------------------------------------------------------------------------
+
+
+def test_the_transcription_language_is_what_the_protocol_says() -> None:
+    protocol = (REPO / "docs" / "protocol.md").read_text()
+    assert "`language` (two or three lower-case letters)" in protocol
+    accepted = {
+        lang
+        for lang in ("pt", "por", "p", "port", "PT", "pt-PT", "p1")
+        if not validate(TRANSCRIPTIONS, {"model": "m", "language": lang}, {"file": b"x"})
+    }
+    assert accepted == {"pt", "por"}
+
+
+def test_the_tokenizer_extra_is_described_as_having_no_effect_while_nothing_uses_it() -> None:
+    code = {p: p.read_text() for p in (REPO / "src" / "spendgate").rglob("*.py")}
+    uses = re.compile(r"^\s*(?:import|from)\s+tiktoken\b|\btokenizer=", re.MULTILINE)
+    assert [p.name for p, text in code.items() if uses.search(text)] == [], (
+        "a tokenizer is wired now: say what the `tokenizer` extra does, then change this test"
+    )
+    for where, text in (
+        ("local.md", LOCAL.read_text()),
+        ("pyproject.toml", (REPO / "pyproject.toml").read_text()),
+        ("core/estimate.py", estimate.__doc__ or ""),
+    ):
+        assert "no effect" in " ".join(text.lower().split()), where

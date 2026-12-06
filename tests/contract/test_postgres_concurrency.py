@@ -102,6 +102,7 @@ def build_chains(rig: Rig) -> tuple[list[tuple[str, str]], dict[str, list[str]]]
     return leaves, tree
 
 
+@pytest.mark.serial  # eight processes against the 2 s lock_timeout: other tests' load can fail it
 def test_ten_thousand_concurrent_holds_across_eight_processes(
     postgres_url: str, tmp_path: Path, new_id: Callable[[], str]
 ) -> None:

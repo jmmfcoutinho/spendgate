@@ -16,7 +16,9 @@ Inputs:
 - `scripts/bedrock_models.yaml`, the reviewed table of what the price list does not say: which
   catalog ids exist (the bare in-Region id and each inference profile, with their source
   Regions), the limits, the long-context threshold and the retirement date, all from AWS's model
-  cards; and the price-list models that are left out, each with its reason.
+  cards; and the price-list models that are left out, each with its reason. Rows priced for the
+  bedrock-mantle endpoint are read only for a model the table marks `mantle_prices` (the Price
+  List names no other prices for it, and its model card bills bedrock-runtime at those rates).
 
 What it writes: one block of `src/spendgate/catalog/prices.yaml` between the GENERATED markers.
 Each callable model id gets entries priced from the Region the call is made from:
@@ -33,9 +35,10 @@ Each callable model id gets entries priced from the Region the call is made from
   prices without changing them. When a price changes, the old price stays in the block for
   every Region still priced, for history and replay, and the new price is a new entry (#172).
 
-It fails loudly: a usage type it cannot map, a model that is in neither list of the table, a
-model of the table without prices, or prices the catalog cannot express (a long-context ratio
-that differs between input meters, say) stop it with exit 2 and a message naming the item.
+It fails loudly: a Region file without products (a cut-short download), a usage type it cannot
+map, a model that is in neither list of the table, a model of the table without prices, or prices
+the catalog cannot express (a long-context ratio that differs between input meters, say) stop it
+with exit 2 and a message naming the item.
 
 Exit codes: 0 done (or no drift); 1 `--check` found the block differs from the data; 2 usage,
 input or mapping error; 5 a download failed.
@@ -171,6 +174,19 @@ _SKIP_SUFFIX = {
     "_LatencyOptimized": "latency-optimized inference (the adapter never asks for it)",
     "-custom-model": "a custom (imported or fine-tuned) model",
 }
+_MANTLE = re.compile(
+    r"(?P<model>.+?)-mantle-(?P<m>input-tokens|output-tokens|cache-read-tokens"
+    r"|cache-write-tokens(?:-30m|-1h)?)-(?P<g>global-)?(?P<tier>standard|flex|priority|batch)"
+)
+_MANTLE_SKIP = "bedrock-mantle endpoint; the adapter calls bedrock-runtime"
+_MANTLE_METER = {
+    "input-tokens": "input",
+    "output-tokens": "output",
+    "cache-read-tokens": "cached_input",
+    "cache-write-tokens": "cache_write_5m",
+    "cache-write-tokens-30m": "cache_write_30m",
+    "cache-write-tokens-1h": "cache_write_1h",
+}
 _REGION_CODE = re.compile(r"[a-z0-9]{1,20}(-[a-z0-9]{1,20}){0,6}")
 _VERSION = re.compile(r"[0-9]{1,20}")  # goes into a comment of the block
 _MODALITY = re.compile(
@@ -186,8 +202,11 @@ def usage_suffix(offer: str, usagetype: str) -> str:
     return re.sub(r"^[A-Z]{2,4}\d?-", "", usagetype)
 
 
-def classify(offer: str, usagetype: str) -> Meter | Skip | None:  # noqa: PLR0911
-    """What one usage type of a mapped model prices; None if no rule knows it (an error)."""
+def classify(offer: str, usagetype: str, *, mantle: bool = False) -> Meter | Skip | None:  # noqa: PLR0911
+    """What one usage type of a mapped model prices; None if no rule knows it (an error).
+
+    `mantle`: the model is billed at its bedrock-mantle rows (`mantle_prices` in the table).
+    """
     ut = usage_suffix(offer, usagetype)
     if offer == "AmazonBedrockFoundationModels":
         if m := _FM_SNAKE.fullmatch(ut):
@@ -201,7 +220,7 @@ def classify(offer: str, usagetype: str) -> Meter | Skip | None:  # noqa: PLR091
             return Meter(_METER[m["m"]], "global" if m["sfx"] else "standard", long=False)
         return None
     if "-mantle-" in ut:
-        return Skip("bedrock-mantle endpoint; the adapter calls bedrock-runtime")
+        return _classify_mantle(ut) if mantle else Skip(_MANTLE_SKIP)
     if ut.endswith("-RFT-Training-Hours"):
         return Skip("fine-tuning")
     if ut.endswith("-nova-grounding"):
@@ -216,6 +235,14 @@ def classify(offer: str, usagetype: str) -> Meter | Skip | None:  # noqa: PLR091
         scope = "global" if "-cross-region-global" in sfx else "standard"
         return Meter(_METER[m["m"]], scope, long=False)
     return None
+
+
+def _classify_mantle(ut: str) -> Meter | Skip | None:
+    if not (m := _MANTLE.fullmatch(ut)):
+        return None
+    if m["tier"] != "standard":
+        return Skip(_SKIP_SUFFIX[f"-{m['tier']}"])
+    return Meter(_MANTLE_METER[m["m"]], "global" if m["g"] else "standard", long=False)
 
 
 @dataclass(slots=True)
@@ -289,8 +316,13 @@ def read_region(
     if not _VERSION.fullmatch(version):
         raise InputError(f"{offer}/{region}.json: version {version!r} is not a number")
     into.versions.setdefault(offer, version)
+    products = data.get("products")
+    if not isinstance(products, dict) or not products:
+        # A Region the index lists always has products: an empty file is a cut-short download,
+        # and reading it as "no prices" would drop every price of that Region from the block.
+        raise InputError(f"{offer}/{region}.json has no products; refusing it")
     terms = data.get("terms", {}).get("OnDemand", {})
-    for sku, product in sorted(data.get("products", {}).items()):
+    for sku, product in sorted(products.items()):
         attrs = product.get("attributes", {})
         key = _model_key(offer, attrs)
         usagetype = str(attrs.get("usagetype", ""))
@@ -307,7 +339,7 @@ def read_region(
             continue
         if feature not in {None, "On-demand Inference"}:
             raise InputError(f"{offer} {region} {key[2]!r}: unknown feature {feature!r}")
-        what = classify(offer, usagetype)
+        what = classify(offer, usagetype, mantle=table.models[key].mantle_prices is not None)
         if what is None:
             raise InputError(f"{offer} {region} {key[2]!r}: cannot map usage type {usagetype!r}")
         if isinstance(what, Skip):
@@ -362,6 +394,7 @@ class Spec:
     global_sources: tuple[str, ...]  # source Regions of the global profile
     in_region: tuple[str, ...]  # Regions where the bare id is served in-Region
     keep_bare: str | None  # why a bare id with no in-Region use stays priced
+    mantle_prices: str | None  # why its bedrock-mantle rows price its bedrock-runtime calls
     limits: Mapping[str, int]
     long_threshold: int | None
     deprecation: str | None
@@ -411,6 +444,9 @@ def _spec(raw: Mapping[str, Any]) -> Spec:
         raise InputError(f"{where}: limits.max_output_tokens is required (from the model card)")
     lc = raw.get("long_context")
     geo = raw.get("geo") or {}
+    mantle = raw.get("mantle_prices")
+    if mantle is not None and not (isinstance(mantle, str) and mantle.strip()):
+        raise InputError(f"{where}: mantle_prices must say why (from the model card)")
     return Spec(
         key=_key(raw.get("price"), where),
         card=str(raw["card"]),
@@ -419,6 +455,7 @@ def _spec(raw: Mapping[str, Any]) -> Spec:
         global_sources=_regions(raw.get("global"), f"{where} global"),
         in_region=_regions(raw.get("in_region"), f"{where} in_region"),
         keep_bare=raw.get("keep_bare"),
+        mantle_prices=mantle,
         limits={k: int(v) for k, v in limits.items()},
         long_threshold=int(lc["threshold_input_tokens"]) if lc else None,
         deprecation=str(raw["deprecation_date"]) if raw.get("deprecation_date") else None,
@@ -637,6 +674,8 @@ def note(entry: Entry) -> str:
         text += " in these Regions." if entry.regions else f", the same in {srcs}."
     else:
         text = f"{entry.spec.keep_bare} Standard price, the same in every commercial Region."
+    if entry.spec.mantle_prices:
+        text += f" Priced from the Price List's bedrock-mantle rows: {entry.spec.mantle_prices}"
     if entry.unpriced:
         where = "Regions" if entry.kind == "bare" else "source Regions"
         text += f" No price listed for {where} {', '.join(entry.unpriced)}: refused there."

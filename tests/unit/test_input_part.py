@@ -7,6 +7,7 @@ charge by the same factor, as it beats any charge without usage.
 
 import json
 from dataclasses import replace
+from datetime import datetime
 from decimal import Decimal
 from importlib import resources
 from pathlib import Path
@@ -43,7 +44,9 @@ def azure_text_entries() -> list[PriceEntry]:
         for e in raw["models"]:
             if e["id"].startswith("azure_openai/") and e["mode"] in ("chat", "responses"):
                 model, region = e["id"].partition("/")[2], (e.get("regions") or [None])[0]
-                _ENTRIES.append(catalog.lookup("azure_openai", model, 1_795_000_000_000, region))
+                since = datetime.fromisoformat(f"{e['effective_from']}T00:00:00+00:00")
+                when = max(1_795_000_000_000, int(since.timestamp()) * 1000)  # a newer model too
+                _ENTRIES.append(catalog.lookup("azure_openai", model, when, region))
     return _ENTRIES
 
 

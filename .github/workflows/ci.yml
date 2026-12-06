@@ -128,7 +128,8 @@ jobs:
 
   docker:
     # The perimeter and block tests run the real Compose stack (tests/perimeter) and the local guide's
-    # Compose step (tests/docs); the tests build the image themselves.
+    # Compose step (tests/docs); the tests build the image themselves. One process, no xdist: each run
+    # (a pytest process) has names of its own and removes only what it created (CONTRIBUTING.md).
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -143,7 +144,7 @@ jobs:
           python-version: "3.13"
           enable-cache: false
       - run: uv sync --frozen --all-extras
-      - run: uv run pytest -m docker tests/perimeter tests/docs -q
+      - run: make test-docker
 
   audit:
     runs-on: ubuntu-24.04

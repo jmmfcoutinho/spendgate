@@ -1,5 +1,6 @@
 # ruff: noqa: S603, S607  (every subprocess is the docker CLI with an argv built from constants)
-"""A thin driver for the reference Compose stack under test (project `sg-perim`, no host ports).
+"""A thin driver for the reference Compose stack under test (no host ports; names and labels from
+`tests.docker_run`, so two runs never share a project or an image).
 
 Everything goes through the `docker` CLI so the tests exercise the same artefacts a user runs.
 App-side actions (HTTP calls, DNS and TCP probes) run *inside* the `app` container with `exec`,
@@ -7,15 +8,13 @@ because the data port is deliberately not published on the host.
 """
 
 import json
-import os
-import shutil
 import subprocess
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-PROJECT = "sg-perim"
-REPO = Path(__file__).resolve().parents[2]
+from tests.docker_run import REPO, DockerRun
+
 COMPOSE_DIR = REPO / "deploy" / "compose"
 GUARD = "http://spendgate:8080"
 ADMIN_OVERLAY = COMPOSE_DIR / "compose.admin.yaml"
@@ -44,22 +43,6 @@ print(json.dumps({{"status": status, "code": code}}))
 """
 
 
-def docker_ready() -> bool:
-    """True when the docker CLI, its daemon and the compose plugin all answer."""
-    if shutil.which("docker") is None:
-        return False
-    for args in (["info"], ["compose", "version"]):
-        done = subprocess.run(
-            ["docker", *args],
-            capture_output=True,
-            check=False,
-            timeout=60,
-        )
-        if done.returncode != 0:
-            return False
-    return True
-
-
 @dataclass(frozen=True, slots=True)
 class Reply:
     status: int
@@ -70,13 +53,19 @@ class Reply:
 class Compose:
     """One compose project. `files` are layered in order; `env` feeds ${VARS} in them."""
 
+    docker: DockerRun
+    kind: str  # names the project and the image within the run
     files: list[Path]
     env: Mapping[str, str]
     profiles: Sequence[str] = ()
     started: bool = field(default=False, init=False)
 
+    @property
+    def project(self) -> str:
+        return self.docker.project(self.kind)
+
     def _base(self) -> list[str]:
-        cmd = ["docker", "compose", "-p", PROJECT, "--project-directory", str(COMPOSE_DIR)]
+        cmd = ["docker", "compose", "-p", self.project, "--project-directory", str(COMPOSE_DIR)]
         for profile in self.profiles:
             cmd += ["--profile", profile]
         for file in self.files:
@@ -92,7 +81,8 @@ class Compose:
             text=True,
             check=False,
             timeout=timeout,
-            env={**os.environ, **self.env},
+            env=self.docker.env(self.env),
+            pass_fds=(self.docker.lock,),  # the run lives as long as its docker commands
         )
         if check and done.returncode != 0:
             raise RuntimeError(
@@ -103,38 +93,45 @@ class Compose:
 
     # --- lifecycle -------------------------------------------------------------------------
 
-    def up(self, *services: str, extra: Sequence[str] = (), build: bool = True) -> None:
+    def up(self, *services: str, extra: Sequence[str] = ()) -> None:
         self.started = True  # even a half-started stack must be torn down
-        if build:
-            self.run("build", "spendgate")  # the other services reuse the tag; build it first
         self.run("up", "-d", "--wait", *extra, *services)
+
+    def replace_app(self) -> None:
+        """A new `app` container. Not `up --force-recreate`: that hands the old one's anonymous
+        volume to the new one, and then no removal of a container takes the volume with it."""
+        self.run("rm", "--stop", "--force", "--volumes", "app")
+        self.up("app", extra=("--no-deps",))
 
     def start_stack(self, *, postgres: bool) -> None:
         """Migrate as the README does, then everything that should stay up, then the demo app,
         which runs once and exits."""
         self.started = True
+        every = replace(self, profiles=("*",))  # `operator` is started too, by `run_python`
+        self.docker.check(self.kind, every.run("config", "--format", "json").stdout)
         self.run("build", "spendgate")
         self.run("run", "--rm", "spendgate", "migrate")  # `serve` on Postgres does not migrate
         db = ("db",) if postgres else ()
-        self.up("spendgate", "app", "fake-provider", *db, build=False)  # built just above
+        self.up("spendgate", "app", "fake-provider", *db)
         self.run("up", "-d", "--no-deps", "demo")  # no --wait: it exits by design
+        self.docker.prove(self.kind)
 
     def exit_code(self, service: str) -> int:
         """Exit code of a one-shot service, waiting for it to finish."""
         done = subprocess.run(
-            ["docker", "wait", f"{PROJECT}-{service}-1"],
+            ["docker", "wait", f"{self.project}-{service}-1"],
             capture_output=True, text=True, check=True, timeout=60,
         )  # fmt: skip
         return int(done.stdout.strip())
 
     def down(self) -> None:
-        # Always runs, even when `up` failed part-way; -v drops the ledger volume.
-        try:  # best effort: never stop `down` itself from running
+        # Always runs, even when `up` failed part-way; the ledger volume goes too.
+        try:  # best effort: never stop the removal itself from running
             anonymous = self._anonymous_volumes()
         except (subprocess.SubprocessError, OSError, ValueError, KeyError, AssertionError):
             anonymous = []
-        self.run("down", "-v", "--remove-orphans", check=False, timeout=180)
-        if anonymous:  # see _anonymous_volumes: `down -v` keeps the ones a recreated box inherited
+        self.docker.discard(self.kind)
+        if anonymous:  # see _anonymous_volumes: removing the container keeps the ones it inherited
             subprocess.run(
                 ["docker", "volume", "rm", *anonymous],
                 capture_output=True, check=False, timeout=60,
@@ -145,9 +142,9 @@ class Compose:
         """Anonymous volumes (the image's `VOLUME /data`) mounted by this project's containers.
 
         A container that Compose recreates (`up --force-recreate`, or a second stack on the same
-        project) inherits its predecessor's anonymous volume as an explicit mount, and `down -v`
-        then leaves it behind. Only volumes Docker labelled anonymous and that our containers
-        mount are listed, so nothing else on the host is touched.
+        project) inherits its predecessor's anonymous volume as an explicit mount, and removing
+        it (`docker rm --volumes`, `down -v`) then leaves that volume behind. Only volumes Docker
+        labelled anonymous and that our containers mount are listed, so nothing else is touched.
         """
         mounted: set[str] = set()
         for box in self.inspect_all():
@@ -208,7 +205,7 @@ class Compose:
                 continue
             networks = box["NetworkSettings"]["Networks"]  # type: ignore[index]
             return {
-                str(name).removeprefix(f"{PROJECT}_"): str(net["IPAddress"])
+                str(name).removeprefix(f"{self.project}_"): str(net["IPAddress"])
                 for name, net in networks.items()
             }
         raise AssertionError(f"no running {service} container")
@@ -216,7 +213,7 @@ class Compose:
     def inspect_all(self) -> list[dict[str, object]]:
         """`docker inspect` of every container of the project, one-off runs included."""
         ids = subprocess.run(
-            ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={PROJECT}"],
+            ["docker", "ps", "-aq", "--filter", f"label=com.docker.compose.project={self.project}"],
             capture_output=True, text=True, check=True, timeout=60,
         ).stdout.split()  # fmt: skip
         if not ids:

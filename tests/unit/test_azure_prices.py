@@ -83,6 +83,9 @@ CLASSIFIED = [
     ("6.2-astra LoCo Cd Wr Std Gl 1M Tokens", "gpt-6.2-astra", GL, WRITE, "long"),
     # GPT-5 styles
     ("5.4 nano Inp Dz 1M Tokens", "gpt-5.4-nano", DZ, IN, ""),
+    ("5.6 sol ShortCo Inp Std Gl 1M Tokens", "gpt-5.6-sol", GL, IN, ""),
+    ("5.6 sol LongCo Opt Std DZ 1M Tokens", "gpt-5.6-sol", DZ, OUT, "long"),
+    ("56 sol ShortCo Cd Inp Std Rg 1M Tokens", "gpt-5.6-sol", RG, CACHED, ""),
     ("5.4 longco cd inp Gl 1M Tokens", "gpt-5.4", GL, CACHED, "long"),
     ("GPT 5 Mini cchd Inpt DZone 1M Tokens", "gpt-5-mini", DZ, CACHED, ""),
     ("GPT 5 outpt Glbl 1M Tokens", "gpt-5", GL, OUT, ""),
@@ -135,8 +138,6 @@ SKIPPED = [
     ("gpt-live-transcribe Gl Unit", "gpt live transcribe: a Realtime API model"),
     ("Az-GPT-3.5-turbo Tokens", "legacy"),
     ("gpt 4o 0513 Output regional Tokens", "gpt-4o-2024-05-13 Regional Standard: retired"),
-    ("56 sol ShortCo Cd Inp Std Rg 1M Tokens", "56 sol: left out like openai/gpt-5.6-sol"),
-    ("5.6 sol LongCo Inp Std DZ 1M Tokens", "5.6 sol: left out like openai/gpt-5.6-sol"),
 ]
 
 
@@ -374,6 +375,15 @@ def test_m19_the_importer_knows_the_transcript_limits_of_microsofts_catalog() ->
     }
 
 
+def test_gpt_5_6_sol_has_the_limits_and_retirement_date_microsoft_lists() -> None:
+    """Models page (1,050,000 context, 128,000 output) and retirement schedule (2028-01-11), read
+    2026-12-05. It was left out while OpenAI's own price was promotional (until 2026-11-30)."""
+    (sol,) = [m for m in ap.MODELS if m.name == "gpt-5.6-sol"]
+    assert (sol.max_output, sol.context, sol.retires) == (128000, 1050000, "2028-01-11")
+    assert sol.long_context and sol.mode == "responses"
+    assert "5.6 sol" not in ap.LEFT_OUT and "56 sol" not in ap.LEFT_OUT
+
+
 def test_write_replaces_the_block_and_the_catalog_still_loads(tmp_path: Path) -> None:
     prices = catalog_copy(tmp_path)
     assert run("--from-file", DATA, "--write", "--catalog", prices, "--checked-on", CHECKED) == 0
@@ -575,6 +585,27 @@ def test_bad_input_exits_2_without_touching_the_catalog(tmp_path: Path) -> None:
     bad = tmp_path / "bad.json"
     bad.write_text('{"Items": "nope"}')
     assert run("--from-file", bad, "--write", "--catalog", prices) == 2
+    assert prices.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        "[]",
+        '{"Items": []}',
+        '{"Items": [{"productName": "Foundry Models Partner", "meterName": "x Inp Gl 1M Tokens"}]}',
+    ],
+)
+def test_a_price_list_without_azure_openai_items_is_refused_not_read_as_no_prices(
+    tmp_path: Path, content: str
+) -> None:
+    """A cut-short or empty download would otherwise propose removing every Azure price."""
+    prices = catalog_copy(tmp_path)
+    before = prices.read_bytes()
+    empty = tmp_path / "empty.json"
+    empty.write_text(content)
+    for mode in ("--write", "--check"):
+        assert run("--from-file", empty, mode, "--catalog", prices) == 2
     assert prices.read_bytes() == before
 
 
