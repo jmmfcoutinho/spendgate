@@ -74,8 +74,9 @@ def test_migrations_are_recorded_once_and_reopening_is_idempotent(rig: Rig) -> N
         "usage",
         "scope_display_name",
         "calls_http_status_check",
+        "key_retired_secrets",
     ]
-    assert [version for version, _ in rows] == [1, 2, 3, 4]
+    assert [version for version, _ in rows] == [1, 2, 3, 4, 5]
 
 
 def test_a_migration_edited_after_it_was_applied_is_refused(rig: Rig) -> None:

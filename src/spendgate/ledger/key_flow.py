@@ -194,7 +194,7 @@ def list_flow(kind: KeyKind, scope_id: str | None) -> Flow[tuple[KeyRecord, ...]
     return tuple(record_from_row(r) for r in rows)
 
 
-def _holds_keys(scope_id: str) -> Flow[None]:
+def holds_keys(scope_id: str) -> Flow[None]:
     """Keys go on org, project, service and user scopes. A key on a session scope would let
     sessions nest without end. A kind never changes, so there is nothing to race."""
     rows = yield q(sql.SCOPE_GET, id=scope_id)
@@ -206,7 +206,7 @@ def _holds_keys(scope_id: str) -> Flow[None]:
 
 def _insert(ctx: Ctx, spec: KeySpec, pepper: bytes, now: int, replaces: str | None) -> Flow[NewKey]:
     """Insert one key under a fresh prefix (retried on the rare collision); returns the secret."""
-    yield from _holds_keys(spec.scope_id)
+    yield from holds_keys(spec.scope_id)
     for _ in range(_ATTEMPTS):
         prefix, secret = keys.new_prefix(), keys.new_secret()
         if (yield q(sql_keys.KEY_BY_PREFIX, prefix=prefix)):

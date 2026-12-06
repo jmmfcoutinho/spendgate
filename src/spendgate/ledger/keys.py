@@ -211,7 +211,8 @@ class KeyService:
         if prefix is None:  # pushed out of the bounded map meanwhile: read the record by id
             record = await self._ledger.get_key(principal.key_id)
             if record is not None and principal.secret_hash is not None:
-                stored = await self._lookup(record.prefix, now)
+                stored = await self._ledger.find_key(record.prefix)  # as fresh, and not cached
+                record = stored.record if stored is not None else None
         else:
             stored = await self._lookup(prefix, now)
             record = stored.record if stored is not None else None

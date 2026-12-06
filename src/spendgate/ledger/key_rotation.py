@@ -42,6 +42,7 @@ def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus 
     now = ctx.at(now)
     if old.revoked_at is not None or (old.expires_at is not None and now >= old.expires_at):
         raise ConflictError(f"key {key_id} is revoked or expired and cannot be rotated")
+    yield from key_flow.holds_keys(old.scope_id)  # none on a session scope (ADR-0041)
     current = s((yield q(sql_keys.KEY_HASH, id=key_id))[0], "secret_hash")
     until = now + grace_ms if old.expires_at is None else min(old.expires_at, now + grace_ms)
     if grace_ms == 0 or revoke_old or until <= now:

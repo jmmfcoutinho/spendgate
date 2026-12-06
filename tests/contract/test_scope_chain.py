@@ -178,7 +178,7 @@ def test_t_adm_13_the_operator_finds_and_stops_the_keys_on_session_scopes(rig: R
         ledger.update_key("nest-0", lambda _: KeyChange(None, None, True, T0), actor="a", now=T0)
     )
     assert changed.expires_at == T0
-    with pytest.raises(ValueError, match="session scope"):  # a rotation would make a new one
+    with pytest.raises(ValueError, match="session scope"):  # nor is one given a new secret
         rig.run(ledger.rotate_key("nest-1", grace_ms=0, pepper=PEPPER, actor="a", now=T0))
     for key in keys:
         assert rig.run(ledger.revoke_key(key.id, actor="a", now=T0)).revoked_at == T0

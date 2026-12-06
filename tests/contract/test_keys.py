@@ -198,7 +198,7 @@ def test_a_revoked_key_cannot_be_rotated(rig: Rig) -> None:
 def rotate_as_before(rig: Rig, key_id: str, now: int = T0) -> NewKey:
     """Rotate a virtual key into a new key, as releases before 0.8.0 did."""
     assert isinstance(rig.ledger, LedgerEngine)
-    ctx = rig.ledger._ctx
+    ctx = rig.ledger._ctx  # the rotation of earlier releases, run as it ran then
     flow = partial(key_flow.rotate_flow, ctx, key_id, GRACE_MS, PEPPER, "admin", now)
     return rig.run(rig.ledger._run(flow))
 

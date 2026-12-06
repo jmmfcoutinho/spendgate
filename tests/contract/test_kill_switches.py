@@ -687,7 +687,7 @@ def test_t_kil_08_an_admin_change_of_a_key_does_not_wait_for_the_holds_on_it(
     else:
         pepper = b"fake-pepper-for-tests-only-000000"
         made = pg.ledger.rotate_key(w.key.id, grace_ms=0, pepper=pepper, actor="op", now=T0)
-        assert pg.run(made).record.id != w.key.id
+        assert pg.run(made).record.id == w.key.id  # in place (ADR-0056)
     blocked.run("COMMIT")
 
 

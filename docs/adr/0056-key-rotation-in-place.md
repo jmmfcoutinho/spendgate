@@ -28,7 +28,7 @@ Other gateways (LiteLLM's key regenerate, for one) keep the key and change only 
    and CLI) returns the same key id with the new secret, once.
 2. The secret a rotation replaces is kept as a hash (HMAC, like the current one) in a new table,
    `key_retired_secrets (key_id, secret_hash, retire_at)` (migration 0005 on SQLite and Postgres,
-   an expand step). A call authenticates with the current secret, or with a retired one before its
+   an expand step with no foreign key, so 0.7.x still starts on it). A call authenticates with the current secret, or with a retired one before its
    `retire_at`, and only while the key itself is unrevoked, unexpired and not stopped by a key kill
    switch: those are on the key, so they bind every secret. Every candidate is compared in constant
    time and none is skipped on a match.
@@ -51,7 +51,8 @@ still rotate into a new key that stops the old one at once unless told. Keys rot
 (separate rows linked by `replaces_key_id`) keep working until their expiry, a key kill switch still
 follows that lineage (M-18), and their expiry can still only be moved earlier. A key rotated in place
 is not "replaced", so its expiry can be set, moved or cleared like any key's. A revoked or expired key
-is still not rotated (`conflict`). There is no scheduled rotation.
+is still not rotated (`conflict`), nor is a key on a session scope (ADR-0041). There is no
+scheduled rotation.
 
 ## Consequences
 
