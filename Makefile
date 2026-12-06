@@ -91,9 +91,10 @@ test-postgres:
 
 # The Docker tests (CI's docker job): the Compose perimeter and the local guide's Compose step. They
 # build their own image and run in one process; a run names its Docker objects after itself and
-# removes only those (tests/docker_run.py). `make test` skips them.
+# removes only those (tests/docker_run.py). `make test` skips them. Here a missing Docker fails the
+# tests instead of skipping them, so a run of nothing but skips cannot pass.
 test-docker:
-	uv run pytest -m docker tests/perimeter tests/docs -q
+	SPENDGATE_TEST_REQUIRE_DOCKER=1 uv run pytest -m docker tests/perimeter tests/docs -q
 
 secrets:
 	git ls-files -z | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline  # pragma: allowlist secret

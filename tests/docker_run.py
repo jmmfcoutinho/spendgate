@@ -29,9 +29,11 @@ from itertools import islice
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[1]
+REQUIRE_DOCKER = "SPENDGATE_TEST_REQUIRE_DOCKER"  # "1": a missing Docker fails the tests
 RUN_LABEL = "dev.spendgate.test-run"  # on containers, networks and volumes
 # On images, under another name: a container inherits its image's labels.
 BUILD_LABEL = "dev.spendgate.test-build"
@@ -78,6 +80,21 @@ def docker_ready() -> bool:
         if done.returncode != 0:
             return False
     return True
+
+
+def check_docker(
+    markexpr: str, env: Mapping[str, str], ready: Callable[[], bool] = docker_ready
+) -> None:
+    """Skip unless the run asked for the Docker tests and Docker answers. Where they are required
+    (`REQUIRE_DOCKER=1`: `make test-docker`, CI's docker job), a missing Docker fails instead, so a
+    run of nothing but skips cannot pass."""
+    if "docker" not in markexpr.replace("not docker", ""):
+        pytest.skip("run with -m docker to use Docker")
+    if not ready():
+        missing = "docker (with the compose plugin) is not available"
+        if env.get(REQUIRE_DOCKER) == "1":
+            pytest.fail(f"{missing}, and {REQUIRE_DOCKER}=1 requires it")
+        pytest.skip(missing)
 
 
 def project_name(run_id: str, kind: str) -> str:

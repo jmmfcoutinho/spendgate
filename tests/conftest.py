@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from tests.docker_run import DockerRun, docker_ready
+from tests.docker_run import DockerRun, check_docker
 
 POSTGRES_URL_ENV = "SPENDGATE_TEST_POSTGRES_URL"
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
@@ -68,10 +68,7 @@ def docker_run(request: pytest.FixtureRequest) -> Iterator[DockerRun]:
     An xdist worker is a process, so it has names of its own. The tests that use Docker build images
     and start stacks, so they run only on request (`-m docker`), never in `make test`.
     """
-    if "docker" not in str(request.config.getoption("-m")).replace("not docker", ""):
-        pytest.skip("run with -m docker to use Docker")
-    if not docker_ready():
-        pytest.skip("docker (with the compose plugin) is not available")
+    check_docker(str(request.config.getoption("-m")), os.environ)
     run = DockerRun()
     try:
         yield run

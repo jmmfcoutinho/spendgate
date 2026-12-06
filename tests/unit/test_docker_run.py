@@ -373,3 +373,31 @@ def test_the_source_digest_sees_a_change_of_content_and_of_name(tmp_path: Path) 
         (root / name).write_text(text)
         seen.add(docker_run._out(sys.executable, "-I", "-c", docker_run._DIGEST, str(root)))
     assert len(seen) == 3
+
+
+# --- when Docker is missing ---------------------------------------------------------------------
+
+
+def test_a_run_that_requires_docker_fails_without_it() -> None:
+    # `make test-docker` (CI's docker job) sets the variable: all skipped there would pass the job.
+    with pytest.raises(pytest.fail.Exception, match="not available"):
+        docker_run.check_docker("docker", {docker_run.REQUIRE_DOCKER: "1"}, ready=lambda: False)
+
+
+def test_a_run_that_does_not_require_docker_skips_without_it() -> None:
+    for env in ({}, {docker_run.REQUIRE_DOCKER: ""}, {docker_run.REQUIRE_DOCKER: "0"}):
+        with pytest.raises(pytest.skip.Exception, match="not available"):
+            docker_run.check_docker("docker", env, ready=lambda: False)
+
+
+def test_without_m_docker_docker_is_not_asked_even_where_it_is_required() -> None:
+    def ready() -> bool:
+        raise AssertionError("Docker was asked")
+
+    for markexpr in ("", "not live", "not docker"):
+        with pytest.raises(pytest.skip.Exception, match="-m docker"):
+            docker_run.check_docker(markexpr, {docker_run.REQUIRE_DOCKER: "1"}, ready=ready)
+
+
+def test_a_run_with_docker_goes_on() -> None:
+    docker_run.check_docker("docker", {docker_run.REQUIRE_DOCKER: "1"}, ready=lambda: True)
