@@ -1,8 +1,7 @@
 # ADR-0055: A gate charge that covers the measured peak, and a 1 MiB JSON cap from 0.8.0
 
 **Status:** Accepted (amends [ADR-0049](0049-hold-covers-what-is-sent.md), what its memory table is
-used for; the 1 MiB default amends [ADR-0009](0009-review-hardening.md) from 0.8.0, and is not in
-effect before)
+used for; the 1 MiB default amends [ADR-0009](0009-review-hardening.md) and is in force from 0.8.0)
 **Date:** 2026-12-04
 
 ## Context
@@ -31,7 +30,7 @@ The deeply nested shapes at 1 MiB took 47.6 to 49.9 times. So a burst of such bo
 gate admitted at 32 could hold about one and a half times the memory the gate thought it had given
 out.
 
-The default JSON cap is 4 MiB (`server.max_json_body_bytes`, ADR-0009). Steps 1 to 8 (parse,
+The default JSON cap was 4 MiB (`server.max_json_body_bytes`, ADR-0009). Steps 1 to 8 (parse,
 count, render; no send) are CPU work on the one event loop. Measured best of three on one laptop:
 
 | Shape | 1 MiB | 4 MiB |
@@ -51,10 +50,10 @@ While that runs, no other request on the process moves: streams pause, other key
   `test_t_dos_07_the_gate_charges_a_json_byte_at_least_the_peak_of_the_bodies_named_here` fails if
   the factor falls below the ceiling plus the body's bytes. A new shape that raises the ceiling
   raises the factor with it.
-- **The default JSON cap becomes 1 MiB in 0.8.0** (`DEFAULT_MAX_JSON_BODY_BYTES = 1_048_576`). It
-  is decided, not in effect: 0.7.1 keeps 4 MiB, so that a patch release refuses no request it
-  accepted before. The setting stays: `server.max_json_body_bytes` raises it, as now, with no other
-  upper bound. A larger body gets the error it always got, 413 `request_too_large` with
+- **The default JSON cap is 1 MiB from 0.8.0** (`DEFAULT_MAX_JSON_BODY_BYTES = 1_048_576`). 0.7.1
+  to 0.7.3 kept 4 MiB, so that a patch release refused no request it accepted before. The
+  setting stays: `server.max_json_body_bytes` raises it, as before, with no other upper bound. A
+  larger body gets the error it always got, 413 `request_too_large` with
   `details.max_body_bytes`, before any byte is read when `Content-Length` says so, and at the read
   cap otherwise. 0.8.0's changelog carries the upgrade note.
 - The gate's memory stays `max(384 MiB, max_body_bytes x 3, max_json_body_bytes x 56)`. At either

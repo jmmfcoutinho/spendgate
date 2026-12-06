@@ -77,7 +77,7 @@ D: dict[str, str] = {
         "is read in full."
     ),
     "Server.max_json_body_bytes": (
-        "Largest accepted JSON request body in bytes (default 4 MiB; 0.8.0 lowers it to 1 MiB, "
+        "Largest accepted JSON request body in bytes (default 1 MiB; 4 MiB before 0.8.0, "
         "ADR-0055). A JSON body takes up to about 50 times its size in memory and up to about "
         "half a second of the event loop per MiB before it is sent, so it has a smaller cap than "
         "an upload. Larger requests are refused with `request_too_large` before the body is read. "

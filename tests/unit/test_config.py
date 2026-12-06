@@ -96,6 +96,15 @@ def test_defaults_come_from_the_docs(tmp_path: Path) -> None:
     assert s.fail_open_summary() == ["fail_open: no opt-outs enabled"]
 
 
+def test_json_bodies_are_capped_at_1_mib_by_default_and_an_operator_can_raise_it(
+    tmp_path: Path,
+) -> None:
+    """ADR-0055: the JSON cap is 1 MiB from 0.8.0 (it was 4 MiB); the setting still raises it."""
+    assert load(write(tmp_path), env=ENV).config.server.max_json_body_bytes == 1_048_576
+    raised = BASE.replace("key_pepper:", "max_json_body_bytes: 4194304, key_pepper:")
+    assert load(write(tmp_path, raised), env=ENV).config.server.max_json_body_bytes == 4_194_304
+
+
 def test_concurrency_has_a_finite_default_and_null_is_the_explicit_opt_out(
     tmp_path: Path,
 ) -> None:

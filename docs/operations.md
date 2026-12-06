@@ -766,15 +766,15 @@ with a 502. Raise it when your balancer keeps idle connections longer.
 
 ## Request size and memory
 
-**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 4 MiB);
-transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger body is
+**The JSON cap.** A JSON request body is at most `server.max_json_body_bytes` (default 1 MiB;
+4 MiB before 0.8.0); transcription uploads have their own `server.max_body_bytes` (default 25 MiB). A larger body is
 refused with 413 `request_too_large`, whose `details.max_body_bytes` is the cap, before it is read
 when its `Content-Length` says so, and as soon as the read passes the cap otherwise.
 
-0.8.0 lowers the default to 1 MiB (ADR-0055). From then on these are refused unless you raise the
+0.8.0 lowered the default from 4 MiB to 1 MiB (ADR-0055). These are refused unless you raise the
 cap: an inline image over about 750 KB (base64 is a third larger than the image), an agent or chat
 client's request once its history is long (200,000 tokens is about 0.8 to 1 MB of JSON), a long
-document in one request, a large embedding batch. To keep today's cap, set it:
+document in one request, a large embedding batch. To keep the cap of 0.7.3 and earlier, set it:
 
 ```yaml
 server:
@@ -795,11 +795,11 @@ What a cap costs:
   the container about the gate's memory plus 128 MiB. The factor is measured on the shapes the
   tests name, not proven for every body, so keep headroom.
 - **Requests at once.** One key may hold a quarter of the gate (96 MiB by default), and can always
-  have one request in flight. At the 4 MiB cap a maximum-size body takes 224 of the 384 MiB, so one
-  fits in the process at a time, where three did before 0.7.1; requests that do not fit meanwhile
-  get 429. A body over about 1.7 MiB (96 MiB / 56; it was about 3 MiB) is admitted only when its
-  key has nothing else in flight. A 1 MiB body weighs 56 MiB: one per key at a time, where three
-  fitted. Smaller bodies weigh in proportion: a 20 KiB chat request about 1.1 MiB.
+  have one request in flight. At the default 1 MiB cap a maximum-size body weighs 56 MiB: about six
+  fit in the process at once, and one per key at a time. At a 4 MiB cap a maximum-size body takes
+  224 of the 384 MiB, so one fits in the process at a time; requests that do not fit meanwhile get
+  429. A body over about 1.7 MiB (96 MiB / 56) is admitted only when its key has nothing else in
+  flight. Smaller bodies weigh in proportion: a 20 KiB chat request about 1.1 MiB.
 
 ## ElevenLabs voices
 
