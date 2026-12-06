@@ -163,7 +163,8 @@ rollback-safe ships at most one migration, and marks it compatible.
   a secret still in its grace keeps its own deadline, but a rotation without a grace ends every
   older secret at once, so only the newest works. A revoke, an expiry or a key kill switch applies
   to every secret of the key. Other gateway processes stop accepting an ended secret within the key
-  cache TTL (5 s), as for a revoke, and accept the new one at once. Keys rotated before 0.8.0 were
+  cache TTL (5 s), as for a revoke, and accept the new one at once (within a second if a wrong
+  secret on that key was tried there just before). Keys rotated before 0.8.0 were
   replaced by a new key; the old one keeps working until its expiry, and a key kill switch on it
   still stops its replacement (see [kill switch](#kill-switch)).
 - **Expiry** is set, moved or cleared with `PATCH /admin/v1/keys/{key_id}` (`expires_at`, `null`

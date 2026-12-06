@@ -41,8 +41,9 @@ Other gateways (LiteLLM's key regenerate, for one) keep the key and change only 
    (`grace_until`), never a secret or a hash.
 6. A gateway process that cached the key before another process rotated it reads the key again when
    a presented secret does not match, at most once a second per key: the new secret works at once
-   everywhere, and a client retrying a wrong secret costs one ledger read a second, as an unknown
-   prefix does (SR-11). The end of a retired secret is seen by other processes within the key cache
+   there, unless a mismatch on that key already used the re-read in the last second, in which case
+   it can be refused for up to a second; and a client retrying a wrong secret costs one ledger read
+   a second, as an unknown prefix does (SR-11). The end of a retired secret is seen by other processes within the key cache
    TTL (5 s), the bound a revoke already has (T-AUTH-03). The check after a request body has arrived
    (`still_active`) also requires the secret that authenticated the call to be still live.
 
@@ -63,6 +64,8 @@ scheduled rotation.
   newest secret).
 - A process that has not yet seen a rotation without grace may accept the old secret for up to the
   key cache TTL, as it may a revoked key.
+- The number of retired secrets per key is not capped: only an admin key with `keys:write` can add
+  them, and each lasts at most seven days and is deleted by the key's next rotation once ended.
 
 ## Rejected
 

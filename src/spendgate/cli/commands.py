@@ -160,7 +160,11 @@ async def keys_rotate(c: Client, a: Namespace) -> Output:
     body = _compact(grace_seconds=a.grace_seconds)
     made = await _on_key(c, "POST", f"{a.key_id}/rotate", body)
     grace = a.grace_seconds or 0
-    note = f"the old secret works for {grace} more seconds" if grace else "the old secret stopped"
+    note = (
+        f"the old secret works for {grace} more seconds at most (never past the key's expiry)"
+        if grace
+        else "the old secret stopped (other gateway processes may accept it for up to 5 s more)"
+    )
     shown = f"secret (shown once, store it now): {made['secret']}"
     text = f"new secret for key {made['id']}; {note}\n\n{shown}"
     return made, text
