@@ -80,7 +80,8 @@ async def test_max_json_body_bytes_raises_the_json_cap_and_the_gate_with_it(
     tmp_path: Path,
 ) -> None:
     """An operator can raise the JSON cap; the gate's memory grows to one such body's charge."""
-    raised = 2 * DEFAULT_MAX_JSON_BODY_BYTES
+    raised = 8 * MIB  # 448 MiB of gate, past the 384 MiB default
+    assert raised * intake.JSON_AMPLIFICATION > intake.DEFAULT_MEMORY_BYTES
     async with open_stack(tmp_path, max_json_body=raised) as s:
         above_default = _padded(DEFAULT_MAX_JSON_BODY_BYTES + MIB)
         reply = await s.client.post(CHAT.path, content=above_default, headers=bearer(s))
