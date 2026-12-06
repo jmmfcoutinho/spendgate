@@ -6,7 +6,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading from 0.7.3:** no migration is needed. Things that can be noticed:
+## [0.8.0] - 2026-12-06
+
+**Upgrading from 0.7.3:** the ledger migration 0005 (additive: a `key_retired_secrets` table)
+runs at start; nothing else needs doing. Two defaults change, and both can be noticed:
 
 - **JSON request bodies over 1 MiB are refused by default.** The default of
   `server.max_json_body_bytes` is now 1 MiB (1048576 bytes); it was 4 MiB (see Changed). A larger
@@ -17,6 +20,13 @@ All notable changes to this project are documented here. The format follows
   base64 data URL is a third larger than the image), long documents pasted into one request, and
   large embedding batches. To keep the old cap, set `server.max_json_body_bytes: 4194304` (4 MiB),
   or any larger value. Transcription uploads keep their own cap, `server.max_body_bytes` (25 MiB).
+- **Rotating a virtual key keeps the key and stops the old secret at once.** `spendgate keys
+  rotate` and `POST /admin/v1/keys/{key_id}/rotate` now give the key a new secret and keep its id;
+  scripts that read a new key id from the answer should keep using the old one. The old secret
+  stops at once unless you pass a grace (`--grace-seconds`, `grace_seconds`); it used to keep
+  working for one hour, so pass `--grace-seconds 3600` to keep that overlap. Rotating a key again
+  is always allowed. Keys rotated before the upgrade keep working until their expiry, and a key
+  kill switch on them still stops their replacement. Admin keys are unchanged.
 
 ### Changed
 
@@ -38,11 +48,6 @@ All notable changes to this project are documented here. The format follows
   kill switch apply to every secret. One `key.rotate` audit row, no `key.create`. Admin keys
   (`spendgate admin-keys rotate`) are unchanged. Migration 0005 adds the `key_retired_secrets`
   table (hashes only). Tests: `tests/contract/test_key_rotation_in_place.py`.
-- Upgrade note lines for the rotation change: a rotated key keeps its key id (scripts that read a
-  new id from the answer should keep using the old one); the old secret stops at once by default,
-  so pass `--grace-seconds` (or `grace_seconds`) to keep the old overlap; rotating a key again works
-  at any time; the ledger migration (0005, additive) runs at start. Keys rotated before the upgrade
-  keep working until their expiry, and a key kill switch on them still stops their replacement.
 
 ## [0.7.3] - 2026-12-06
 
