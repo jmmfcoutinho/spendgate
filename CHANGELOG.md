@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.7.3] - 2026-12-06
+
+**Upgrading from 0.7.2:** no migration and no config change is needed. Things that can be noticed:
+
+- Calls to Amazon Ergo 1.0 on Bedrock and to `gpt-5.6-sol` on Azure OpenAI and on the OpenAI API
+  were refused as `model_not_priced`; they are now admitted and charged at the prices below (see
+  Added). Budgets that route those models start spending.
+- The container images no longer carry setuid or setgid files, so `su`, `passwd` and the like do
+  nothing inside them (see Security). The gateway itself never used them.
+- For contributors: the Docker tests run only with `make test-docker` (or `pytest -m docker`), and
+  that target fails instead of skipping when Docker is missing (see Changed).
+
 ### Added
 
 - **Bundled prices:** Amazon Ergo 1.0 on Bedrock, `bedrock/global.amazon.ergo-1.0` (1 / 0.03 / 1.25 /
