@@ -10,6 +10,7 @@ import logging
 import secrets
 import sqlite3
 from collections.abc import Callable
+from functools import partial
 
 import pytest
 
@@ -17,6 +18,8 @@ from spendgate.core.budgets import ScopeKind
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.policy import KeyPolicy, KillSwitch, KillTarget
 from spendgate.core.sessions import SessionDefaults
+from spendgate.ledger import key_flow
+from spendgate.ledger.engine import LedgerEngine
 from spendgate.ledger.key_types import AdminScope, KeyKind, KeySpec, NewKey, Principal
 from spendgate.ledger.keys import KeyService
 from spendgate.ledger.port import ConflictError, Held, NotFoundError
@@ -162,7 +165,7 @@ def test_rotation_grace_period(rig: Rig) -> None:
     made = api_key(rig, svc, make_scope(rig), rpm=7)
     principal(rig.run(svc.verify_api(made.secret, T0)))
     fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="admin", now=T0))
-    assert fresh.record.replaces_key_id == made.record.id and fresh.secret != made.secret
+    assert fresh.record.id == made.record.id and fresh.secret != made.secret  # in place
     assert fresh.record.policy.rpm == 7 and fresh.record.scope_id == made.record.scope_id
     both = (T0 + GRACE_MS - 1, fresh.secret), (T0 + GRACE_MS - 1, made.secret)
     for at, secret in both:
@@ -187,6 +190,17 @@ def test_a_revoked_key_cannot_be_rotated(rig: Rig) -> None:
 
 
 # --- M-18: a rotated key inherits its key kill switch (ADR-0030) -----------------------------
+# A virtual key rotates in place since ADR-0056, so its kill switch binds every secret without a
+# lineage. These keys are rotated as earlier releases did (a new row naming the one it replaced):
+# such rows stay in ledgers, and their lineage still carries a key kill switch.
+
+
+def rotate_as_before(rig: Rig, key_id: str, now: int = T0) -> NewKey:
+    """Rotate a virtual key into a new key, as releases before 0.8.0 did."""
+    assert isinstance(rig.ledger, LedgerEngine)
+    ctx = rig.ledger._ctx
+    flow = partial(key_flow.rotate_flow, ctx, key_id, GRACE_MS, PEPPER, "admin", now)
+    return rig.run(rig.ledger._run(flow))
 
 
 def test_m18_a_rotated_key_inherits_its_key_kill_switch(rig: Rig) -> None:
@@ -195,8 +209,8 @@ def test_m18_a_rotated_key_inherits_its_key_kill_switch(rig: Rig) -> None:
     made = api_key(rig, svc, world.scope.id)
     switch = KillSwitch(KillTarget.KEY, made.record.id)
     switch_id = rig.run(rig.ledger.engage_kill_switch(switch, actor="a", reason="r", now=T0))
-    fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="k", now=T0))
-    again = rig.run(svc.rotate_key(fresh.record.id, grace_ms=GRACE_MS, actor="k", now=T0))
+    fresh = rotate_as_before(rig, made.record.id)
+    again = rotate_as_before(rig, fresh.record.id)
     for n, key in enumerate((made, fresh, again)):  # the whole chain, however long
         policy = principal(rig.run(svc.verify_api(key.secret, T0))).policy
         assert refusal_of(rig.hold(world, f"k{n}", "1", key=policy)) is ErrorCode.KILL_SWITCH
@@ -212,8 +226,8 @@ def test_m18_a_hold_reports_the_keys_its_key_replaced(rig: Rig) -> None:
     svc = service(rig)
     world = rig.world("100")
     made = api_key(rig, svc, world.scope.id)
-    fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="k", now=T0))
-    again = rig.run(svc.rotate_key(fresh.record.id, grace_ms=GRACE_MS, actor="k", now=T0))
+    fresh = rotate_as_before(rig, made.record.id)
+    again = rotate_as_before(rig, fresh.record.id)
     held = rig.hold(world, "r1", "1", key=again.record.policy)
     assert isinstance(held, Held)
     assert set(held.key_lineage) == {made.record.id, fresh.record.id}
@@ -228,7 +242,7 @@ def test_m18_a_kill_switch_on_a_sibling_key_does_not_apply(rig: Rig) -> None:
     other = api_key(rig, svc, world.scope.id)
     switch = KillSwitch(KillTarget.KEY, other.record.id)
     rig.run(rig.ledger.engage_kill_switch(switch, actor="a", reason="r", now=T0))
-    fresh = rig.run(svc.rotate_key(made.record.id, grace_ms=GRACE_MS, actor="k", now=T0))
+    fresh = rotate_as_before(rig, made.record.id)
     assert isinstance(rig.hold(world, "r1", "1", key=fresh.record.policy), Held)
 
 
@@ -282,7 +296,7 @@ def test_every_key_change_writes_an_audit_row(rig: Rig) -> None:
         rig, "SELECT action, actor_key_id FROM admin_audit WHERE action LIKE 'key.%'"
     )
     assert sorted(str(a) for a, _ in rows) == [
-        "key.create", "key.create", "key.revoke", "key.rotate", "key.update",
+        "key.create", "key.revoke", "key.rotate", "key.update",
     ]  # fmt: skip
     assert {who for _, who in rows} == {"admin", "a"}
 

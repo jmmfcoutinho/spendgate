@@ -20,12 +20,14 @@ async def test_t_adm_24_every_admin_write_is_stored_with_its_request_id(lab: Lab
 
 
 @lab_test
-async def test_t_adm_24_a_rotation_stores_both_its_rows_under_one_request(lab: Lab) -> None:
+async def test_t_adm_24_a_rotation_stores_its_row_under_its_request(lab: Lab) -> None:
+    """A virtual key rotates in place (ADR-0056): one `key.rotate` row on the key, no new key."""
     key = (await lab.virtual_key()).record.id
     r = await lab.gateways[0].call(lab.ops.secret, "POST", f"/keys/{key}/rotate", json={})
-    rows = await lab.audit(key, r.json()["id"])
+    assert r.json()["id"] == key
+    rows = await lab.audit(key)
     made = [row.action for row in rows if row.request_id == r.headers["x-spendgate-request-id"]]
-    assert sorted(made) == ["key.create", "key.rotate"]
+    assert made == ["key.rotate"]
 
 
 @lab_test

@@ -103,7 +103,8 @@ async def test_t_adm_07_rotation_keeps_the_kill_switch(tmp_path: Path) -> None:
         switch = await a.ok("POST", f"{BASE}/kill-switches", 201, json=kill)
         rotate = f"{BASE}/keys/{made['id']}/rotate"
         fresh = await a.ok("POST", rotate, 201, key=keys, json={"grace_seconds": 600})
-        again = await a.ok("POST", f"{BASE}/keys/{fresh['id']}/rotate", 201, key=keys)
+        again_body = {"grace_seconds": 600}  # no grace would end the secrets before it at once
+        again = await a.ok("POST", rotate, 201, key=keys, json=again_body)
         calls = a.stack.fake.calls
         for secret in (made["secret"], fresh["secret"], again["secret"]):
             assert await chat_as(a, str(secret)) == 503

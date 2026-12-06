@@ -151,15 +151,17 @@ async def test_key_lifecycle_secret_once_revoke_and_rotate(tmp_path: Path) -> No
         grace = await a.ok(
             "POST", f"{BASE}/keys/{made['id']}/rotate", 201, json={"grace_seconds": 60}
         )
-        assert grace["secret"] != secret and grace["id"] != made["id"]
+        assert grace["secret"] != secret and grace["id"] == made["id"]  # in place (ADR-0056)
         assert await chat_as(a, secret) == 200  # still inside the grace period
         assert await chat_as(a, str(grace["secret"])) == 200
+        other = await a.ok("POST", f"{BASE}/keys", 201, json={"scope_id": PATH})
         revoked = await a.ok("POST", f"{BASE}/keys/{made['id']}/revoke")
         assert revoked["revoked"] is True
-        assert await chat_as(a, secret) == 401  # takes effect without a restart
+        for gone in (secret, str(grace["secret"])):  # every secret of the key
+            assert await chat_as(a, gone) == 401  # takes effect without a restart
         live = await a.ok("GET", f"{BASE}/keys", params={"scope_id": PATH})
         ids = [k["id"] for k in live["data"]]  # type: ignore[attr-defined]
-        assert made["id"] not in ids and grace["id"] in ids  # revoked keys are hidden by default
+        assert made["id"] not in ids and other["id"] in ids  # revoked keys are hidden by default
         every = await a.ok("GET", f"{BASE}/keys", params={"include_revoked": "true"})
         assert made["id"] in [k["id"] for k in every["data"]]  # type: ignore[attr-defined]
         shown = await a.ok("GET", f"{BASE}/keys", params={"limit": 1})
@@ -189,23 +191,23 @@ async def test_key_update_replaces_what_is_sent_and_keeps_the_rest(tmp_path: Pat
 
 
 @async_test
-async def test_patch_cannot_revive_a_rotated_out_or_expired_key(tmp_path: Path) -> None:
+async def test_rotation_ends_the_old_secret_at_once_and_keeps_the_key_editable(
+    tmp_path: Path,
+) -> None:
+    """ADR-0056: no grace unless asked; the key is not replaced, so its expiry is its own."""
     async with open_admin(tmp_path) as a:
         made = await a.ok("POST", f"{BASE}/keys", 201, json={"scope_id": PATH, "name": "old"})
         url = f"{BASE}/keys/{made['id']}"
-        await a.ok("POST", f"{url}/rotate", 201, json={"grace_seconds": 0})  # expired now
+        fresh = await a.ok("POST", f"{url}/rotate", 201)  # no body: no grace
+        assert fresh["id"] == made["id"] and fresh["name"] == "old"
         assert await chat_as(a, str(made["secret"])) == 401
-        for body in ({"expires_at": None}, {"name": "x", "expires_at": "2031-01-01T00:00:00Z"}):
-            err = await a.error("PATCH", url, 409, json=body)
-            assert err["code"] == "conflict" and "expired" in str(err["message"])
-        got = await a.ok("GET", url)
-        assert got["name"] == "old" and got["expires_at"] is not None  # nothing was applied
-        assert await chat_as(a, str(made["secret"])) == 401
-        live = await a.ok("POST", f"{BASE}/keys", 201, json={"scope_id": PATH})
-        await a.ok("POST", f"{BASE}/keys/{live['id']}/rotate", 201, json={"grace_seconds": 60})
-        err = await a.error("PATCH", f"{BASE}/keys/{live['id']}", 409, json={"expires_at": None})
-        assert "replaced by rotation" in str(err["message"])
-        assert await chat_as(a, str(live["secret"])) == 200  # the grace period is unchanged
+        assert await chat_as(a, str(fresh["secret"])) == 200
+        later = await a.ok("PATCH", url, json={"expires_at": "2031-01-01T00:00:00Z"})
+        assert str(later["expires_at"]).startswith("2031-01-01")
+        assert (await a.ok("PATCH", url, json={"expires_at": None}))["expires_at"] is None
+        again = await a.ok("POST", f"{url}/rotate", 201, json={"grace_seconds": 60})
+        assert await chat_as(a, str(fresh["secret"])) == 200  # in its grace
+        assert await chat_as(a, str(again["secret"])) == 200
 
 
 @async_test
