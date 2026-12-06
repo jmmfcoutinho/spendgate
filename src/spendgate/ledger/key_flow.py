@@ -173,11 +173,13 @@ def spec_of(rec: KeyRecord) -> KeySpec:
 
 
 def find_flow(prefix: str) -> Flow[StoredKey | None]:
-    rows = yield q(sql_keys.KEY_BY_PREFIX, prefix=prefix)
+    """The key and its retired secrets, read in one statement (one snapshot on Postgres)."""
+    rows = yield q(sql_keys.KEY_FIND, prefix=prefix)
     if not rows:
         return None
-    retired = yield q(sql_keys.RETIRED_OF_KEY, key_id=s(rows[0], "id"))
-    ends = tuple((s(r, "secret_hash"), i(r, "retire_at")) for r in retired)
+    ends = tuple(
+        (s(r, "retired_hash"), i(r, "retire_at")) for r in rows if r["retired_hash"] is not None
+    )
     return StoredKey(record_from_row(rows[0]), s(rows[0], "secret_hash"), ends)
 
 

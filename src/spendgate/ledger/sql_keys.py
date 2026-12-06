@@ -45,7 +45,10 @@ KEY_SET_POLICY = """UPDATE keys SET name = :name, allowed_models = :allowed_mode
 # replaces is kept (hash only) until `retire_at`.
 KEY_HASH = "SELECT secret_hash FROM keys WHERE id = :id"
 KEY_SET_HASH = "UPDATE keys SET secret_hash = :secret_hash WHERE id = :id"
-RETIRED_OF_KEY = "SELECT secret_hash, retire_at FROM key_retired_secrets WHERE key_id = :key_id"
+# The lookup of `KeyService`: the key, one row per retired secret (or one row with NULLs).
+KEY_FIND = f"""SELECT {", ".join("k." + c.strip() for c in _KEY_COLS.split(","))},
+  r.secret_hash AS retired_hash, r.retire_at FROM keys k
+  LEFT JOIN key_retired_secrets r ON r.key_id = k.id WHERE k.prefix = :prefix"""
 RETIRED_INSERT = """INSERT INTO key_retired_secrets (key_id, secret_hash, retire_at)
   VALUES (:key_id, :secret_hash, :retire_at)"""
 RETIRED_DROP_ALL = "DELETE FROM key_retired_secrets WHERE key_id = :key_id"
