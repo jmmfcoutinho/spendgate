@@ -202,10 +202,10 @@ paths:
         defaults counts as no session budget and 60 new sessions an hour. Lowering needs only
         `keys:write`.
 
-        `expires_at` sets, moves or (with `null`) clears the expiry. On a key that a rotation
-        replaced, or whose expiry has passed, it may only move earlier: clearing or extending it
-        is refused with `conflict` (409), so a rotated-out or expired secret never works again;
-        issue or rotate to a new key instead. The key is read, checked and
+        `expires_at` sets, moves or (with `null`) clears the expiry. On a key whose expiry has
+        passed, or one that a rotation before 0.8.0 replaced by a new key, it may only move earlier:
+        clearing or extending it is refused with `conflict` (409), so an old secret never works
+        again; issue a new key or rotate instead. A key rotated in place (ADR-0056) is not replaced. The key is read, checked and
         written in one transaction: a refused body changes nothing.
       requestBody:
         required: true
@@ -239,23 +239,25 @@ paths:
       tags: [keys]
       operationId: rotateKey
       x-required-scope: keys:write
-      summary: Issue a replacement key with the same settings; the old key stays valid for a grace period
+      summary: Give the key a new secret; the key keeps its id and settings, and the old secret stops at once unless a grace is given
       description: >-
-        A `key` kill switch on the old key also applies to the replacement, and to every later
-        replacement of it (ADR-0030); lifting that one switch lifts it for all of them. Rotating a
-        key that already has a live replacement (again during its grace period, or several times at
-        once) issues one more replacement each time, which copies the old key's expiry, the end of
-        its grace period: until then several keys work, so revoke the replacements you do not use.
+        In place (ADR-0056): the answer names the same key, with its new secret, shown once. The old
+        secret works for `grace_seconds` (none by default, never past the key's expiry). Rotating
+        again is always allowed: a secret still in its grace keeps its deadline, but a rotation with
+        no grace ends every older secret of the key at once. Revoke, expiry and a `key` kill switch
+        apply to every secret. A key rotated before 0.8.0 was replaced by a new key; a `key` kill
+        switch on the old one still applies to its replacements (ADR-0030). A revoked or expired key
+        is not rotated (`conflict`).
       requestBody:
         content:
           application/json:
             schema:
               type: object
               properties:
-                grace_seconds: {type: integer, minimum: 0, maximum: 604800, default: 3600}
+                grace_seconds: {type: integer, minimum: 0, maximum: 604800, default: 0, description: "How long the old secret keeps working; 0 ends it, and every older secret of the key, at once"}
       responses:
         '201':
-          description: New key (secret shown once)
+          description: The same key with its new secret (shown once)
           content:
             application/json:
               schema: {$ref: '#/components/schemas/KeyWithSecret'}
@@ -684,7 +686,7 @@ components:
         limits: {$ref: '#/components/schemas/KeyLimits'}
         session_defaults: {$ref: '#/components/schemas/SessionDefaults'}
         session_required: {type: boolean, description: Absent keeps the stored value. Needs session_defaults (sent or stored).}
-        expires_at: {type: [string, 'null'], format: date-time, description: "null clears the expiry. On a rotated-out or expired key only an earlier time is accepted (else conflict)."}
+        expires_at: {type: [string, 'null'], format: date-time, description: "null clears the expiry. On an expired key, or one a rotation before 0.8.0 replaced, only an earlier time is accepted (else conflict)."}
     Key:
       type: object
       required: [id, prefix, scope_id, created_at, revoked, session_required]

@@ -155,18 +155,22 @@ rollback-safe ships at most one migration, and marks it compatible.
   run `migrate --bootstrap` on every deploy and needs the file only the first time.
 - **Update** limits or the model list: `spendgate keys update KEY_ID --rpm 60 --models gpt-6-luna`.
   Limits you do not name keep their value; `--models` replaces the list.
-- **Rotate** with no downtime: `spendgate keys rotate KEY_ID --grace-seconds 3600`. It issues a
-  replacement with the same settings; the old key keeps working for the grace period (default one
-  hour, at most seven days), so you can roll the new one out first. A key kill switch on the old
-  key also stops the replacement (see [kill switch](#kill-switch)). Rotating a key that already
-  has a live replacement (again during its grace period, or several times at once) issues one more
-  replacement each time, which copies the old key's expiry, the end of its grace period: until then
-  several keys work, so revoke the replacements you do not use.
+- **Rotate** gives the key a new secret and keeps everything else: id, name, scope, limits, models,
+  counters, expiry and history ([ADR-0056](adr/0056-key-rotation-in-place.md)). `spendgate keys
+  rotate KEY_ID` stops the old secret at once: use it when a secret leaked. For no downtime, pass a
+  grace, `--grace-seconds 3600` (at most seven days, never past the key's own expiry): the old secret
+  keeps working until then, so you can roll the new one out first. Rotating again is always allowed;
+  a secret still in its grace keeps its own deadline, but a rotation without a grace ends every
+  older secret at once, so only the newest works. A revoke, an expiry or a key kill switch applies
+  to every secret of the key. Other gateway processes stop accepting an ended secret within the key
+  cache TTL (5 s), as for a revoke, and accept the new one at once. Keys rotated before 0.8.0 were
+  replaced by a new key; the old one keeps working until its expiry, and a key kill switch on it
+  still stops its replacement (see [kill switch](#kill-switch)).
 - **Expiry** is set, moved or cleared with `PATCH /admin/v1/keys/{key_id}` (`expires_at`, `null`
-  clears it). On a key that a rotation replaced, or one that has already expired, the expiry can
-  only be moved earlier: clearing or extending it is refused (`conflict`, 409), so a rotation done
-  because a secret leaked cannot be undone by mistake. Issue a new key, or rotate the current one,
-  instead.
+  clears it). On a key that has already expired, or one that a rotation before 0.8.0 replaced by a
+  new key, the expiry can only be moved earlier: clearing or extending it is refused (`conflict`,
+  409), so an old secret cannot work again by mistake. Issue a new key, or rotate the current one,
+  instead. A key rotated in place is not replaced: its expiry is edited like any key's.
 - **Session limits and admin scopes.** An admin key with `keys:write` may create and change keys,
   but setting, raising or clearing a key's session budget (`session_defaults.budget_nano`), raising
   `max_new_sessions_per_hour` or setting it to `null`, or dropping `session_required`, also needs

@@ -75,7 +75,8 @@ BEGIN                                  -- SQLite: BEGIN IMMEDIATE
  1. kill switches active for global / scope chain / key / provider (all candidates) / model
                                         -> ROLLBACK, kill_switch   (checks outside this tx are only a cache)
     a key switch matches the key or any key it replaced by rotation (`replaces_key_id`, read in the
-    same batch; written once, so it never changes), so rotating a killed key keeps it killed (M-18)
+    same batch; written once, so it never changes), so rotating a killed key keeps it killed (M-18);
+    a key rotated in place (ADR-0056) keeps its id, so its switch needs no lineage
  2. session (header present; key must have session_defaults, checked earlier -> invalid_request):
     lock the key row (serialises the new-session count and insert per key, M-20), then lock the
     session scope row and read the switches; a switch on that session, or its disabled flag, refuses here,
