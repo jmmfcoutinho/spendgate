@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- The Docker tests (`pytest -m docker`) used fixed names (the Compose projects `sg-perim` and
+  `sg-guide`, the image tags `spendgate:core` and `spendgate:full`), so a run could replace your own
+  image of that tag or remove a Compose project of that name. Each run now names and labels its own
+  containers, networks, volumes and image tags, and removes only what it created; your own Docker
+  objects are never touched. The README and guide tests use only the loopback servers they started.
+  The local guide's Compose step, like the perimeter tests, now runs only with `-m docker`, so
+  `make test` starts no container. Tests only; the package and the documented commands are unchanged.
+
 ### Fixed
 
 - Documentation: `spendgate status` and `GET /admin/v1/status` show no deployment state (circuit

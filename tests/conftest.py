@@ -9,6 +9,8 @@ from typing import Any
 
 import pytest
 
+from tests.docker_run import DockerRun, check_docker
+
 POSTGRES_URL_ENV = "SPENDGATE_TEST_POSTGRES_URL"
 _LOOPBACK = {"127.0.0.1", "::1", "localhost"}
 
@@ -57,6 +59,21 @@ def postgres_url() -> str:
     if not url:
         pytest.skip(f"{POSTGRES_URL_ENV} is not set")
     return url
+
+
+@pytest.fixture(scope="session")
+def docker_run(request: pytest.FixtureRequest) -> Iterator[DockerRun]:
+    """This process's Docker names; everything that carries them is gone when the session ends.
+
+    An xdist worker is a process, so it has names of its own. The tests that use Docker build images
+    and start stacks, so they run only on request (`-m docker`), never in `make test`.
+    """
+    check_docker(str(request.config.getoption("-m")), os.environ)
+    run = DockerRun()
+    try:
+        yield run
+    finally:
+        run.close()
 
 
 def _host_of(address: object) -> str | None:
