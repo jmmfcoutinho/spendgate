@@ -324,7 +324,7 @@ def _transcription(body: Body, files: Mapping[str, bytes]) -> None:
     if set(files) != {"file"} or not files["file"]:
         _refuse("file", "is required (exactly one file part)")
     if "language" in body and not _LANGUAGE.fullmatch(str(body["language"])):
-        _refuse("language", "must be an ISO 639-1 code")
+        _refuse("language", "must be a language code of two or three lower-case letters")
     if "response_format" in body:
         _one_of(
             body["response_format"],

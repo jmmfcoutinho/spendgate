@@ -6,6 +6,15 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Documentation: `spendgate status` and `GET /admin/v1/status` show no deployment state (circuit
+  breaker or cooldown), and the operations guide now says so and what to watch instead. The admin
+  OpenAPI says that a usage `tag` filter without `=` is refused with `param` `by`. No behaviour
+  changes; a test holds that `param` and the transcription `language` format to the code.
+- A transcription `language` that is refused now says what is accepted (two or three lower-case
+  letters) instead of "an ISO 639-1 code", which three-letter codes are not.
+
 ### Security
 
 - Container image: no file keeps a setuid or setgid bit (`su`, `mount`, `passwd` and the other
