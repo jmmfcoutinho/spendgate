@@ -12,6 +12,8 @@ All notable changes to this project are documented here. The format follows
   breaker or cooldown), and the operations guide now says so and what to watch instead. The admin
   OpenAPI says that a usage `tag` filter without `=` is refused with `param` `by`. No behaviour
   changes; a test holds that `param` and the transcription `language` format to the code.
+- A transcription `language` that is refused now says what is accepted (two or three lower-case
+  letters) instead of "an ISO 639-1 code", which three-letter codes are not.
 
 ## [0.7.2] - 2026-12-05
 

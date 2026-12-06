@@ -66,6 +66,18 @@ def test_unknown_transcription_parts_and_fields_are_refused() -> None:
     assert validate(shapes.TRANSCRIPTIONS, {"language": "en"}, audio) is None
 
 
+@pytest.mark.parametrize("language", ["en", "haw"])
+def test_transcription_language_takes_two_or_three_lowercase_letters(language: str) -> None:
+    assert validate(shapes.TRANSCRIPTIONS, {"language": language}, {"file": wav(1.0)}) is None
+
+
+@pytest.mark.parametrize("language", ["EN", "e", "engl", "en-US"])
+def test_transcription_language_refusal_says_what_it_takes(language: str) -> None:
+    refusal = validate(shapes.TRANSCRIPTIONS, {"language": language}, {"file": wav(1.0)})
+    assert refusal is not None and refusal.param == "language"
+    assert "two or three lower-case letters" in refusal.message
+
+
 @pytest.mark.parametrize("tier", ["priority", "flex", "scale", "fast", "auto", "default"])
 def test_service_tier_is_refused_on_every_endpoint_that_could_carry_it(tier: str) -> None:
     cases: list[tuple[str, dict[str, Json]]] = [
