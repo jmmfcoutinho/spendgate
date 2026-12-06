@@ -59,8 +59,8 @@ def _padded(size: int) -> bytes:
 async def test_a_json_body_over_the_default_cap_is_refused_before_it_is_read(
     tmp_path: Path,
 ) -> None:
-    """With no `server.max_json_body_bytes` set, JSON bodies are capped at the schema's default."""
-    cap = DEFAULT_MAX_JSON_BODY_BYTES
+    """With no `server.max_json_body_bytes` set, JSON bodies are capped at 1 MiB (ADR-0055)."""
+    cap = MIB
     async with open_stack(tmp_path) as s:
         assert s.settings.config.server.max_json_body_bytes == cap
         body = Body([b"x"])
