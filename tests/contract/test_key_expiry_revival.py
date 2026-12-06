@@ -6,9 +6,13 @@ has already expired, would make the old secret spend again, so the ledger refuse
 the same transaction that locks the key row: on both backends, and whoever calls it.
 """
 
+from functools import partial
+
 import pytest
 
+from spendgate.ledger import key_flow
 from spendgate.ledger.admin_port import AdminLedger
+from spendgate.ledger.engine import LedgerEngine
 from spendgate.ledger.key_types import KeySpec
 from spendgate.ledger.port import ConflictError
 from tests.contract.rig import T0, Rig
@@ -40,8 +44,13 @@ def _updates(rig: Rig) -> int:
 
 
 def test_a_rotated_out_key_cannot_be_revived_by_patch(rig: Rig) -> None:
+    """A key replaced by a new row, as rotations before 0.8.0 did (a virtual key now rotates in
+    place, ADR-0056, and its expiry stays its own)."""
     old = _key(rig)
-    rig.run(led(rig).rotate_key(old, grace_ms=10 * MINUTE, pepper=PEPPER, actor="adm", now=T0))
+    assert isinstance(rig.ledger, LedgerEngine)
+    ctx = rig.ledger._ctx  # the rotation of earlier releases, run as it ran then
+    flow = partial(key_flow.rotate_flow, ctx, old, 10 * MINUTE, PEPPER, "adm", T0)
+    rig.run(rig.ledger._run(flow))
     until = T0 + 10 * MINUTE
     for revived in (None, until + 1, until + DAY):
         with pytest.raises(ConflictError, match="replaced by rotation"):

@@ -41,3 +41,15 @@ KEY_SET_EXPIRY = "UPDATE keys SET expires_at = :expires_at WHERE id = :id"
 KEY_SUCCESSOR = "SELECT id FROM keys WHERE replaces_key_id = :id LIMIT 1"
 KEY_SET_POLICY = """UPDATE keys SET name = :name, allowed_models = :allowed_models,
   limits = :limits, session_defaults = :session_defaults WHERE id = :id"""
+# In-place rotation of a virtual key (ADR-0056): the key keeps its row and prefix, the secret it
+# replaces is kept (hash only) until `retire_at`.
+KEY_HASH = "SELECT secret_hash FROM keys WHERE id = :id"
+KEY_SET_HASH = "UPDATE keys SET secret_hash = :secret_hash WHERE id = :id"
+# The lookup of `KeyService`: the key, one row per retired secret (or one row with NULLs).
+KEY_FIND = f"""SELECT {", ".join("k." + c.strip() for c in _KEY_COLS.split(","))},
+  r.secret_hash AS retired_hash, r.retire_at FROM keys k
+  LEFT JOIN key_retired_secrets r ON r.key_id = k.id WHERE k.prefix = :prefix"""
+RETIRED_INSERT = """INSERT INTO key_retired_secrets (key_id, secret_hash, retire_at)
+  VALUES (:key_id, :secret_hash, :retire_at)"""
+RETIRED_DROP_ALL = "DELETE FROM key_retired_secrets WHERE key_id = :key_id"
+RETIRED_DROP_ENDED = "DELETE FROM key_retired_secrets WHERE key_id = :key_id AND retire_at <= :now"

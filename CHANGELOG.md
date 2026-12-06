@@ -28,6 +28,21 @@ All notable changes to this project are documented here. The format follows
   bodies measured hold the event loop for about half a second instead of about two. The setting
   still raises the cap, with no other upper bound. Money is unchanged: a refused body is never
   sent and holds nothing, and admitted calls are held and charged as before (T-DOS-03).
+- **Breaking: a virtual key rotates in place** ([ADR-0056](docs/adr/0056-key-rotation-in-place.md)).
+  `spendgate keys rotate` and `POST /admin/v1/keys/{key_id}/rotate` give the key a new secret and
+  keep its id, name, scope, limits, allowed models, counters, expiry and history; the answer names
+  the same key id with the new secret. The old secret now stops at once unless a grace is given
+  (`--grace-seconds`, `grace_seconds`, at most seven days, never past the key's expiry); it was one
+  hour. Rotating again is always allowed: a secret still in its grace keeps its deadline, and a
+  rotation without a grace ends every older secret of the key at once. Revoke, expiry and a key
+  kill switch apply to every secret. One `key.rotate` audit row, no `key.create`. Admin keys
+  (`spendgate admin-keys rotate`) are unchanged. Migration 0005 adds the `key_retired_secrets`
+  table (hashes only). Tests: `tests/contract/test_key_rotation_in_place.py`.
+- Upgrade note lines for the rotation change: a rotated key keeps its key id (scripts that read a
+  new id from the answer should keep using the old one); the old secret stops at once by default,
+  so pass `--grace-seconds` (or `grace_seconds`) to keep the old overlap; rotating a key again works
+  at any time; the ledger migration (0005, additive) runs at start. Keys rotated before the upgrade
+  keep working until their expiry, and a key kill switch on them still stops their replacement.
 
 ## [0.7.3] - 2026-12-06
 

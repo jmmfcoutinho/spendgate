@@ -102,6 +102,22 @@ def hash_secret(secret: str, pepper: bytes) -> str:
     return hmac.new(pepper, secret.encode(), hashlib.sha256).hexdigest()
 
 
+def _matches(stored: StoredKey | None, presented: str, now: int) -> bool:
+    """Whether `presented` (a hash) is the key's secret or a retired one still in its grace.
+
+    Every candidate is compared in constant time and none is skipped on a match, so the time
+    taken says nothing about which one matched; a miss costs the same compare as a hit.
+    """
+    if stored is None:
+        hmac.compare_digest(_DUMMY_HASH.encode(), presented.encode())
+        return False
+    found = hmac.compare_digest(stored.secret_hash.encode(), presented.encode())
+    for retired, retire_at in stored.retired:
+        same = hmac.compare_digest(retired.encode(), presented.encode())
+        found |= same and now < retire_at
+    return found
+
+
 class KeyService:
     """Create, verify and change keys over any ledger; owns the pepper and the lookup cache."""
 
@@ -122,8 +138,10 @@ class KeyService:
         self._max = max_entries
         self._cache: OrderedDict[str, tuple[StoredKey, int]] = OrderedDict()
         self._misses: OrderedDict[str, int] = OrderedDict()  # prefix -> when it was not found
-        # key id -> prefix, for `still_active`. A key's prefix never changes (rotation makes a new
-        # key), so an entry can only be missing, never wrong; it is bounded like the cache.
+        self._rereads: OrderedDict[str, int] = OrderedDict()  # prefix -> when a mismatch re-read it
+        # key id -> prefix, for `still_active`. A key's prefix never changes (a virtual key rotates
+        # in place, an admin key into a new key), so an entry can only be missing, never wrong;
+        # it is bounded like the cache.
         self._prefixes: OrderedDict[str, str] = OrderedDict()
         # Counts the changes made through this service and its views (shared, so not a plain int).
         self._changes = Counter[str]()
@@ -150,10 +168,12 @@ class KeyService:
         parsed = parse_key(raw)
         if parsed is None or parsed.kind is not kind:
             return _UNAUTHORIZED
-        stored = await self._lookup(parsed.prefix, now)
-        expected = _DUMMY_HASH if stored is None else stored.secret_hash
         presented = hash_secret(parsed.secret, self._pepper)
-        matches = hmac.compare_digest(expected.encode(), presented.encode())
+        stored = await self._lookup(parsed.prefix, now)
+        matches = _matches(stored, presented, now)
+        if stored is not None and not matches and self._may_reread(parsed.prefix, now):
+            stored = await self._lookup(parsed.prefix, now, fresh=True)  # rotated elsewhere?
+            matches = _matches(stored, presented, now)
         if stored is None or not matches:
             return _UNAUTHORIZED
         rec = stored.record
@@ -161,28 +181,51 @@ class KeyService:
             return _UNAUTHORIZED
         if rec.expires_at is not None and now >= rec.expires_at:
             return _UNAUTHORIZED
-        return Principal(rec.id, rec.kind, rec.scope_id, rec.policy, rec.admin_scopes)
+        return Principal(rec.id, rec.kind, rec.scope_id, rec.policy, rec.admin_scopes, presented)
+
+    def _may_reread(self, prefix: str, now: int) -> bool:
+        """A cached key whose secrets do not match is read again, at most once a second per
+        prefix: a rotation made by another process is then taken at once, and a client retrying a
+        wrong secret costs one read a second, as an unknown prefix does (SR-11)."""
+        if self._ttl_ms == 0:
+            return False  # nothing is cached: the read was fresh
+        last = self._rereads.get(prefix)
+        if last is not None and 0 <= now - last < _MISS_TTL_MS:
+            return False
+        self._rereads[prefix] = now
+        self._rereads.move_to_end(prefix)
+        while len(self._rereads) > self._max:
+            self._rereads.popitem(last=False)
+        return True
 
     async def still_active(self, principal: Principal, now: int) -> bool:
         """Whether `principal`'s key is still unrevoked and unexpired, through the cached lookup.
 
-        Not a second authentication: no secret is compared. A revoke through this service is seen
-        at once; one made elsewhere within `ttl_ms`, the same bound as `verify_api`.
+        Not a second authentication: the secret is not presented again. A revoke through this
+        service is seen at once; one made elsewhere within `ttl_ms`, the same bound as
+        `verify_api`. The secret `verify_api` matched must still be live: one a rotation ended
+        meanwhile (ADR-0056) is refused like a revoked key.
         """
         prefix = self._prefixes.get(principal.key_id)
+        stored: StoredKey | None = None
         if prefix is None:  # pushed out of the bounded map meanwhile: read the record by id
             record = await self._ledger.get_key(principal.key_id)
+            if record is not None and principal.secret_hash is not None:
+                stored = await self._ledger.find_key(record.prefix)  # as fresh, and not cached
+                record = stored.record if stored is not None else None
         else:
             stored = await self._lookup(prefix, now)
             record = stored.record if stored is not None else None
         if record is None or record.id != principal.key_id or record.kind is not principal.kind:
             return False
+        if principal.secret_hash is not None and not _matches(stored, principal.secret_hash, now):
+            return False  # its secret was rotated out meanwhile
         expired = record.expires_at is not None and now >= record.expires_at
         return record.revoked_at is None and not expired
 
-    async def _lookup(self, prefix: str, now: int) -> StoredKey | None:
+    async def _lookup(self, prefix: str, now: int, *, fresh: bool = False) -> StoredKey | None:
         hit = self._cache.get(prefix)
-        if hit is not None and 0 <= now - hit[1] < self._ttl_ms:
+        if hit is not None and not fresh and 0 <= now - hit[1] < self._ttl_ms:
             self._cache.move_to_end(prefix)
             return hit[0]
         self._cache.pop(prefix, None)
