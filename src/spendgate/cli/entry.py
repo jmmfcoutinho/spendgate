@@ -106,9 +106,13 @@ def _keys(top: Sub, common: argparse.ArgumentParser) -> None:
         "--on-session", action="store_true", help="only keys on a session scope (they cannot spend)"
     )
     _leaf(sub, "revoke", common, "revoke a key now").add_argument("key_id")
-    r = _leaf(sub, "rotate", common, "issue a replacement; the old key lives on for a grace period")
+    r = _leaf(
+        sub, "rotate", common, "new secret, same key; the old secret stops at once unless told"
+    )
     r.add_argument("key_id")
-    r.add_argument("--grace-seconds", type=int)
+    r.add_argument(
+        "--grace-seconds", type=int, help="keep the old secret working this long (0 to 604800)"
+    )
 
 
 def _budgets(top: Sub, common: argparse.ArgumentParser) -> None:

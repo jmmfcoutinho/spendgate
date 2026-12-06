@@ -102,7 +102,8 @@ class KeyUpdateIn(_In):
 
 
 class RotateIn(_In):
-    grace_seconds: Annotated[int, Field(strict=True, ge=0, le=604_800)] = 3_600
+    # How long the secret a rotation replaces keeps working (ADR-0056): none by default.
+    grace_seconds: Annotated[int, Field(strict=True, ge=0, le=604_800)] = 0
 
 
 class BudgetCreateIn(_In):

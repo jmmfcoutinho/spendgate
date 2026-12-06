@@ -13,7 +13,7 @@ from functools import partial
 from spendgate.core.budgets import Budget, Period, ScopeKind
 from spendgate.core.policy import KeyPolicy, KillSwitch
 from spendgate.ledger import admin_flow as admin
-from spendgate.ledger import admin_reads, key_flow, usage_flow
+from spendgate.ledger import admin_reads, key_flow, key_rotation, usage_flow
 from spendgate.ledger.admin_engine import AdminReadsMixin
 from spendgate.ledger.common import Ctx, normalise_budgets
 from spendgate.ledger.grant_expiry import stale_excess_flow
@@ -325,7 +325,7 @@ class LedgerEngine(AdminReadsMixin, ABC):
         revoke_old: bool = False,
     ) -> NewKey:
         flow = partial(
-            key_flow.rotate_flow,
+            key_rotation.rotate_flow,
             self._ctx,
             key_id,
             grace_ms,

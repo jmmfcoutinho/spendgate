@@ -14,7 +14,7 @@ from spendgate.core.policy import KeyPolicy
 from spendgate.core.sessions import LIMIT_FIELDS as _SESSION_FIELDS
 from spendgate.core.sessions import SessionDefaults
 from spendgate.ledger import keys, sql, sql_keys
-from spendgate.ledger.common import Ctx, audit, oi, s
+from spendgate.ledger.common import Ctx, audit, i, oi, s
 from spendgate.ledger.key_types import (
     AdminScope,
     KeyKind,
@@ -135,7 +135,7 @@ def _sessions_json(sessions: SessionDefaults | None) -> str | None:
     return json.dumps(out, sort_keys=True)
 
 
-def _audit_view(rec: KeyRecord) -> dict[str, Value]:
+def audit_view(rec: KeyRecord) -> dict[str, Value]:
     """Flat settings for `admin_audit.before/after`; no secret, no hash."""
     view: dict[str, Value] = {
         "prefix": rec.prefix,
@@ -176,7 +176,9 @@ def find_flow(prefix: str) -> Flow[StoredKey | None]:
     rows = yield q(sql_keys.KEY_BY_PREFIX, prefix=prefix)
     if not rows:
         return None
-    return StoredKey(record_from_row(rows[0]), s(rows[0], "secret_hash"))
+    retired = yield q(sql_keys.RETIRED_OF_KEY, key_id=s(rows[0], "id"))
+    ends = tuple((s(r, "secret_hash"), i(r, "retire_at")) for r in retired)
+    return StoredKey(record_from_row(rows[0]), s(rows[0], "secret_hash"), ends)
 
 
 def get_flow(key_id: str) -> Flow[KeyRecord | None]:
@@ -278,7 +280,7 @@ def create_key_flow(ctx: Ctx, spec: KeySpec, pepper: bytes, actor: str, now: int
     now = ctx.at(now)
     made = yield from _insert(ctx, spec, pepper, now, None)
     yield from audit(
-        ctx, now, actor, "key.create", ("key", made.record.id), None, _audit_view(made.record)
+        ctx, now, actor, "key.create", ("key", made.record.id), None, audit_view(made.record)
     )
     return made
 
@@ -338,7 +340,7 @@ def revoke_flow(ctx: Ctx, key_id: str, actor: str, now: int) -> Flow[KeyRecord]:
     yield q(sql_keys.KEY_REVOKE, id=key_id, now=now)
     after = replace(before, revoked_at=now)
     yield from audit(
-        ctx, now, actor, "key.revoke", ("key", key_id), _audit_view(before), _audit_view(after)
+        ctx, now, actor, "key.revoke", ("key", key_id), audit_view(before), audit_view(after)
     )
     return after
 
@@ -354,7 +356,10 @@ def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus 
     revoke_old: bool = False,
 ) -> Flow[NewKey]:
     """New key with the same settings; the old one expires after the grace period. `revoke_old`
-    ends it in the same transaction: an expiry waits for each gateway's clock, a revoke does not."""
+    ends it in the same transaction: an expiry waits for each gateway's clock, a revoke does not.
+
+    How admin keys rotate (ADR-0040), and how virtual keys did before 0.8.0; a virtual key now
+    rotates in place (`key_rotation`, ADR-0056)."""
     if grace_ms < 0:
         raise ValueError("grace_ms must not be negative")
     old = yield from must_get(key_id, api_only=ctx.api_keys_only)
@@ -365,7 +370,7 @@ def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus 
     until = now + grace_ms if old.expires_at is None else min(old.expires_at, now + grace_ms)
     yield q(sql_keys.KEY_SET_EXPIRY, id=key_id, expires_at=until)
     yield from audit(
-        ctx, now, actor, "key.create", ("key", made.record.id), None, _audit_view(made.record)
+        ctx, now, actor, "key.create", ("key", made.record.id), None, audit_view(made.record)
     )
     yield from audit(
         ctx,
@@ -373,8 +378,8 @@ def rotate_flow(  # noqa: PLR0913, PLR0917 - mirrors the admin rotate body plus 
         actor,
         "key.rotate",
         ("key", key_id),
-        _audit_view(old),
-        _audit_view(replace(old, expires_at=until)),
+        audit_view(old),
+        audit_view(replace(old, expires_at=until)),
     )
     if revoke_old:
         yield from revoke_flow(ctx, key_id, actor, now)
@@ -418,6 +423,6 @@ def set_policy_flow(
     )
     yield q(sql_keys.KEY_SET_POLICY, id=policy.id, name=after.name, **_policy_columns(after.policy))
     yield from audit(
-        ctx, now, actor, "key.update", ("key", policy.id), _audit_view(before), _audit_view(after)
+        ctx, now, actor, "key.update", ("key", policy.id), audit_view(before), audit_view(after)
     )
     return after

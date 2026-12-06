@@ -66,7 +66,7 @@ class KeyRecord:
     created_at: int
     policy: KeyPolicy
     admin_scopes: frozenset[AdminScope] = frozenset()
-    expires_at: int | None = None  # valid while now < expires_at; rotation sets it on the old key
+    expires_at: int | None = None  # valid while now < expires_at
     revoked_at: int | None = None
     replaces_key_id: str | None = None
 
@@ -91,6 +91,9 @@ class StoredKey:
 
     record: KeyRecord
     secret_hash: str = field(repr=False)
+    # The secrets an in-place rotation replaced (ADR-0056): (hash, retire_at), each valid while
+    # now < retire_at, and only while the key itself is.
+    retired: tuple[tuple[str, int], ...] = field(default=(), repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -103,10 +106,13 @@ class NewKey:
 
 @dataclass(frozen=True, slots=True)
 class Principal:
-    """Who a verified key is: what the pipeline needs, nothing secret."""
+    """Who a verified key is: what the pipeline needs, nothing secret (the hash is not shown)."""
 
     key_id: str
     kind: KeyKind
     scope_id: str
     policy: KeyPolicy
     admin_scopes: frozenset[AdminScope] = frozenset()
+    # Which of the key's secrets was presented (its hash): `still_active` checks that one is still
+    # live, so a rotation that ends it ends it for an admitted request too. None: not checked.
+    secret_hash: str | None = field(default=None, repr=False, compare=False)
