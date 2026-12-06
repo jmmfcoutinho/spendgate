@@ -40,8 +40,9 @@ scope of [SECURITY.md](../SECURITY.md) is not listed, counted or hinted at here.
 
   A **price-only** patch release needs no review rows. It is one whose only changes since the last tag
   are price watch pull requests that change nothing but `src/spendgate/catalog/prices.yaml`, each
-  reviewed against the providers' pages before it merged ([price updates](#price-updates)), and the
-  release commit (version, `uv.lock`, CHANGELOG). A price edited by hand, another file in a price pull
+  reviewed against the providers' pages before it merged ([price updates](#price-updates)), and a
+  release commit that changes nothing but the version (`pyproject.toml` and spendgate's own entry in
+  `uv.lock`) and `CHANGELOG.md`. A price edited by hand, another file in a price pull
   request, or any other change since the last tag makes it a normal release, with its reviews.
 
 - [ ] **Price watch:** each of its pull requests since the last tag has its `Changed` line.

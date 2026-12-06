@@ -859,7 +859,7 @@ failures, it opens for `cooldown_seconds`: calls go to the alias's next deployme
 is left, are refused `503 upstream_unavailable` without contacting the provider. One probe then
 goes through; a success closes it. A provider 429 only cools the deployment (ADR-0021).
 `spendgate status` and `GET /admin/v1/status` do not show whether a deployment's breaker is open or
-its cooldown runs: `spendgate_cooldowns_total{deployment}` counts the cooldowns that throttles (a 429)
+its cooldown runs: `spendgate_cooldowns_total{deployment}` counts the cooldowns that throttles and quota faults
 start, and the `calls` rows and `spendgate_requests_total` show the failures that open the breaker
 (below).
 
