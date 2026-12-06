@@ -8,8 +8,10 @@ All notable changes to this project are documented here. The format follows
 
 ## [0.8.0] - 2026-12-06
 
-**Upgrading from 0.7.3:** the ledger migration 0005 (additive: a `key_retired_secrets` table)
-runs at start; nothing else needs doing. Two defaults change, and both can be noticed:
+**Upgrading from 0.7.3:** one ledger migration, 0005 (additive: a `key_retired_secrets` table,
+marked compatible, so 0.7.3 keeps running on the migrated schema). On SQLite it runs at start; on
+Postgres run `spendgate migrate` first (or `serve --migrate`, or set `ledger.auto_migrate: true`),
+or 0.8.0 refuses to start with the schema behind. Two defaults change, and both can be noticed:
 
 - **JSON request bodies over 1 MiB are refused by default.** The default of
   `server.max_json_body_bytes` is now 1 MiB (1048576 bytes); it was 4 MiB (see Changed). A larger
