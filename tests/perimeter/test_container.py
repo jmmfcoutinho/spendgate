@@ -112,10 +112,12 @@ def test_t_ctr_03_the_image_has_no_setuid_setgid_or_world_writable_file(
     sqlite_stack: Stack,
 ) -> None:
     """Nothing in the image can raise a process's privileges, and no file is writable by anyone."""
-    del sqlite_stack  # builds the image
+    run = sqlite_stack.compose.docker
+    image = run.image("sqlite")  # built by the fixture from this checkout
     out = subprocess.run(
-        ["docker", "run", "--rm", "--network", "none", "--user", "0", "--entrypoint", "python",
-         IMAGE, "-c", _MODES],
+        ["docker", "run", "--rm", "--name", f"{run.project('sqlite')}-modes",
+         "--network", "none", "--label", f"{RUN_LABEL}={run.id}", "--user", "0",
+         "--entrypoint", "python", image, "-c", _MODES],
         capture_output=True, text=True, check=True, timeout=120,
     ).stdout  # fmt: skip
     assert json.loads(out) == {"setid": [], "world_writable": []}
