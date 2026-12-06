@@ -636,6 +636,11 @@ def read_dir(path: Path) -> Source:
         html = (path / FILES[3]).read_text(encoding="utf-8")
     except (OSError, ValueError) as exc:
         raise InputError(f"cannot read {path}: {type(exc).__name__}") from exc
+    for name, doc in ((FILES[0], load[0]), (FILES[2], load[2])):
+        skus = doc.get("skus") if isinstance(doc, dict) else None
+        if not isinstance(skus, list) or not skus:
+            # An empty or cut-short download must stop the run, not read as "no prices".
+            raise InputError(f"{name}: no SKUs; refusing it")
     return Source(load[0]["skus"], load[1], load[2]["skus"], html)
 
 

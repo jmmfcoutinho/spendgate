@@ -182,7 +182,11 @@ def load_source(commit: str, file: Path | None) -> Source:
             raise InputError(f"{file} is larger than {MAX_BYTES} bytes; refusing it")
     else:
         raw = download(url)
-    return Source(commit, url, hashlib.sha256(raw).hexdigest(), parse_litellm(raw))
+    data = parse_litellm(raw)
+    if not any(map_key(name, spec) is not None for name, spec in data.items()):
+        # An empty or cut-short file would pass the cross-check with nothing compared.
+        raise InputError(f"{file or url} lists no model of our providers; refusing it")
+    return Source(commit, url, hashlib.sha256(raw).hexdigest(), data)
 
 
 # --- our catalog -----------------------------------------------------------------------------

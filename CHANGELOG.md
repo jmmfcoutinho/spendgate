@@ -6,6 +6,30 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Bundled prices:** Amazon Ergo 1.0 on Bedrock, `bedrock/global.amazon.ergo-1.0` (1 / 0.03 / 1.25 /
+  3 per million input, cached input, cache write and output tokens) and `bedrock/us.amazon.ergo-1.0`
+  (1.1 / 0.033 / 1.375 / 3.3), in force from 2026-12-01. Calls to it were refused before
+  (`model_not_priced`). AWS's Price List gives this model only bedrock-mantle prices, while its model
+  card serves it on bedrock-runtime at the same prices; the Bedrock importer now reads those rows
+  for a model its table marks so (`mantle_prices` in `scripts/bedrock_models.yaml`), so the price
+  watch keeps these entries up to date. Every other model still reads only its bedrock-runtime rows.
+- **Bundled prices:** `gpt-5.6-sol` on Azure OpenAI, `azure_openai/global.gpt-5.6-sol` (4 / 0.4 / 5
+  / 20 per million input, cached input, cache write and output tokens) and
+  `azure_openai/datazone.gpt-5.6-sol` (4.4 / 0.44 / 5.5 / 22 in the US and EU Data Zone Regions,
+  4.8 / 0.48 / 6 / 24 in the Asia Pacific ones, 4.4 / 0.44 / 5.5 / 24 in southeastasia), with
+  Azure's long-context prices over 272,000 input tokens, in force from 2026-12-01, as the Azure
+  Retail Prices API lists them. The Azure importer left this model out while OpenAI's own price for
+  it was promotional (until 2026-11-30); that period is over, so it is imported like the other
+  GPT-5.6 models. Calls to it were refused before (`model_not_priced`). Regional Standard and the US
+  Government Regions stay unpriced: Azure lists no long-context or cache-write price there.
+- **Bundled prices:** `openai/gpt-5.6-sol` on the OpenAI API (5 / 0.5 / 6.25 / 30 per million
+  input, cached input, cache write and output tokens; 10 / 1 / 12.5 / 45 over 272,000 input tokens),
+  with the Fast, Priority and Flex tiers and the 10% data residency and FedRAMP uplift like the other
+  GPT-5.6 models, in force from 2026-12-01, the day after OpenAI's promotional price ended. Calls to
+  it were refused before (`model_not_priced`).
+
 ### Changed
 
 - The Docker tests (`pytest -m docker`) used fixed names (the Compose projects `sg-perim` and
@@ -18,6 +42,13 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 
+- The price importers no longer read an empty or cut-short price file as "no prices". A Bedrock
+  Region file without products, an Azure price list without any Azure OpenAI price and a Vertex
+  snapshot without SKUs were read as a provider that had dropped those prices, so the price watch
+  would have proposed removing them (for Azure, every entry). Each is now refused with an error
+  naming the file, exit code 2 and no change to the catalog. The LiteLLM cross-check likewise
+  refuses a file that lists no model of our providers, which it used to pass with nothing compared.
+  Maintainer scripts only: the proxy fetches no prices at runtime.
 - Documentation: `spendgate status` and `GET /admin/v1/status` show no deployment state (circuit
   breaker or cooldown), and the operations guide now says so and what to watch instead. The admin
   OpenAPI says that a usage `tag` filter without `=` is refused with `param` `by`. No behaviour

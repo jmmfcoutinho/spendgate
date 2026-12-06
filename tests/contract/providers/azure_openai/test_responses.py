@@ -1,6 +1,7 @@
 """Response side: usage, costs against the catalog, parity with an earlier guard, errors."""
 
 import json
+from datetime import datetime
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -130,7 +131,19 @@ def azure_text_routes() -> list[tuple[str, str | None]]:
         if e["id"].startswith("azure_openai/") and e["mode"] in TEXT_MODES:
             model = e["id"].removeprefix("azure_openai/")
             routes |= {(model, r) for r in e.get("regions") or [None]}
+            day = e["effective_from"]
+            for r in e.get("regions") or [None]:
+                NEWEST[model, r] = max(day, NEWEST.get((model, r), day))
     return sorted(routes, key=lambda r: (r[0], r[1] or ""))
+
+
+NEWEST: dict[tuple[str, str | None], str] = {}  # route -> its latest effective_from
+
+
+def in_force(route: tuple[str, str | None]) -> int:
+    """NOW_MS, or the route's own date when it is priced only from later (a newer model)."""
+    newest = datetime.fromisoformat(f"{NEWEST[route]}T00:00:00+00:00").timestamp() * 1000
+    return max(NOW_MS, int(newest))
 
 
 @pytest.mark.parametrize(("model", "region"), azure_text_routes())
@@ -141,7 +154,7 @@ def test_usage_prices_through_every_bundled_azure_text_entry(
     assert usage == Usage(
         input_tokens=1000, output_tokens=50, cached_input_tokens=100, service_tier=TIER
     )
-    entry = catalog.lookup("azure_openai", model, NOW_MS, region)
+    entry = catalog.lookup("azure_openai", model, in_force((model, region)), region)
     m = entry.meters
     assert m.input_per_mtok is not None and m.output_per_mtok is not None
     cached = m.cached_input_per_mtok if m.cached_input_per_mtok is not None else m.input_per_mtok
