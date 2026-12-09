@@ -1,6 +1,7 @@
 # ADR-0058: `thinking` on chat completions to an OpenAI-compatible server
 
-**Status:** Proposed
+**Status:** Proposed; amended 2026-12-09: `display` is `summarized`, `omitted` or null, the values of
+Anthropic's Messages API reference (any string before; the beta `updates` is refused)
 **Date:** 2026-12-09
 
 ## Context
@@ -23,8 +24,8 @@ for Gemini adds the thoughts to `completion_tokens`.
 
 1. `thinking` is accepted on `/v1/chat/completions` by the `openai` adapter and forwarded as sent.
    It may hold only `type` (`enabled`, `adaptive` or `disabled`), `budget_tokens` (an integer of at
-   least 1) and `display` (a string). Anything else is `invalid_request`, `param` naming the field,
-   before the hold.
+   least 1) and `display` (`summarized`, `omitted` or null, as amended). Anything else is
+   `invalid_request`, `param` naming the field, before the hold.
 2. `budget_tokens` must be below the resolved output ceiling, the one that is held and forwarded
    (M-48). So a client cannot ask for more thinking than the ceiling allows. That the thinking stays
    inside the ceiling still rests on the server honouring the forwarded ceiling, which protocol.md

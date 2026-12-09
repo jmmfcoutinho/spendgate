@@ -16,7 +16,7 @@ from spendgate.pipeline.watch import StreamFacts
 from tests.unit.test_pipeline_settle import NOW, catalog
 
 FACTS = StreamFacts(
-    KeyPolicy("key-1", "scope-1"), ("scope-1",), "openai/gpt-6-luna", "openai", None
+    KeyPolicy("key-1", "scope-1"), ("scope-1",), "openai/gpt-6-luna", "openai", None, route_keys=()
 )
 FLIGHT = Flight(1, "openai", "alpha/0", 0)
 KILL = StopReason.KILL_SWITCH

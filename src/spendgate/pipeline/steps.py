@@ -61,7 +61,7 @@ class Prepared:
     tokens: int  # estimated input plus output ceiling, for the TPM limit
     limits: Limits
     free_statuses: frozenset[int]
-    route_keys: tuple[str, ...] = ()  # every route key to the catalog id (`route_keys`)
+    route_keys: tuple[str, ...]  # every route key to the catalog id (`route_keys`); required (M-49)
 
 
 def find_route(routes: Mapping[str, Route], name: str) -> Route | None:
@@ -330,7 +330,7 @@ def _price(
         max(tokens, 1),
         _limits(routed.plan.limits, settings),
         settings.catalog.free_statuses(route.catalog_id.partition("/")[0]),
-        route_keys(settings.routes, route.catalog_id),
+        route_keys=route_keys(settings.routes, route.catalog_id),
     )
 
 

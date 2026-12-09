@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.9.0:** no ledger migration. One change can be noticed: a chat completion whose
+`thinking.display` is not `summarized`, `omitted` or null is now refused, where 0.9.0 forwarded any
+string; a null `display`, which 0.9.0 refused, is now accepted.
+
+### Changed
+
+- `thinking.display` on `/v1/chat/completions` must be `summarized`, `omitted` or null, the values in
+  Anthropic's Messages API reference; any other value, the beta `updates` included, is refused
+  `invalid_request` (`param` `thinking.display`) before the hold. 0.9.0 forwarded any string, which
+  could not change the price but was not checked (M-48,
+  [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
+
 ## [0.9.0] - 2026-12-09
 
 A feature release. Upgrade if your apps name models the way LiteLLM does

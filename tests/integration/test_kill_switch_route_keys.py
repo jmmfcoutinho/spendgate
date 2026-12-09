@@ -3,19 +3,23 @@
 A LiteLLM app sends `anthropic/claude-sonnet-5-5`; the route of that key is priced as
 `openai/anthropic/claude-sonnet-5-5` (ADR-0057). `anthropic/claude-sonnet-5-5` is also a bundled
 catalog id, so the admin API accepts a model switch on it. It stops every call of the model that
-route serves, under any of its names, and the streams already open (M-31).
+route serves, under any of its names, and the calls already in flight, streamed or buffered (M-31).
 """
 
+import asyncio
 from pathlib import Path
+
+import httpx
 
 from spendgate.core.outcomes import Outcome
 from spendgate.core.policy import KillTarget
-from tests.integration.harness import CHAT, async_test
+from tests.integration.harness import CHAT, async_test, open_stack, wait_until
 from tests.integration.stream_rig import AsgiCall, chat_chunk
 from tests.integration.test_admin_spend_room import BASE
 from tests.integration.test_admin_support import Admin, open_admin
 from tests.integration.test_gateway_stream_stops import beat, engage
 from tests.integration.test_gateway_streaming import gated, settled_once
+from tests.integration.test_kill_in_flight import Held
 from tests.integration.test_route_names import LITELLM, PRICES, ROUTES
 
 ROUTE_KEY = "anthropic/claude-sonnet-5-5"
@@ -30,6 +34,18 @@ MODELS = (
 """
 )
 NAMES = (ROUTE_KEY, "sonnet", CATALOG_ID)  # every name a client can send for the model
+# A route of two deployments: a stop shows as the failover that never happens (M-31).
+SECOND = "https://litellm-b.upstream.test"
+PAIRED = (
+    MODELS
+    + f"""\
+  pair:
+    catalog_id: {CATALOG_ID}
+    deployments:
+      - {{provider: openai, base_url: "{LITELLM}"}}
+      - {{provider: openai, base_url: "{SECOND}"}}
+"""
+)
 
 
 async def chat(a: Admin, model: str) -> int:
@@ -74,3 +90,27 @@ async def test_t_kil_15_m49_m31_a_model_switch_on_the_route_key_ends_an_open_str
         await call.finish()
         assert up.streams[0].closed
         await settled_once(s, Outcome.STREAM_BROKEN, s.observer.held[0].hold.nano)
+
+
+@async_test
+async def test_t_kil_15_m49_m31_a_model_switch_on_the_route_key_stops_a_buffered_call_in_flight(
+    tmp_path: Path,
+) -> None:
+    """The call, sent as `pair`, is with the proxy when the switch on another name of its model is
+    engaged: it finishes from what comes back (a 429, free) and tries no other deployment."""
+    up = Held(first=429)
+    sender = httpx.AsyncClient(transport=up)
+    kwargs: dict[str, object] = {"sender": sender}
+    async with open_stack(
+        tmp_path, models=PAIRED, catalog_override=PRICES, pipeline_kwargs=kwargs
+    ) as s:
+        task = asyncio.ensure_future(s.chat("pair"))
+        await wait_until(lambda: len(up.hosts) == 1)
+        await engage(s, KillTarget.MODEL, ROUTE_KEY)
+        await beat(s)
+        assert not task.done()
+        up.go.set()
+        r = await asyncio.wait_for(task, 5)
+        assert r.status_code == 503 and r.json()["error"]["code"] == "kill_switch"
+        assert up.hosts == ["litellm.upstream.test"]  # the second deployment is never asked
+        assert await s.totals() == (0, 0)

@@ -86,6 +86,8 @@ async def test_m48_a_thinking_object_outside_the_allowlist_is_refused_before_any
         ({"type": "enabled", "budget_tokens": 0}, "thinking.budget_tokens"),
         ({"type": "enabled", "budget_tokens": "64"}, "thinking.budget_tokens"),
         ({"type": "enabled", "display": 1}, "thinking.display"),
+        ({"type": "adaptive", "display": "full"}, "thinking.display"),
+        ({"type": "adaptive", "display": "updates"}, "thinking.display"),  # a beta value
     ]
     async with open_stack(tmp_path, models=ROUTES) as s:
         for thinking, param in cases:

@@ -65,6 +65,7 @@ def worker(
                 "gpt",
                 ("p1",),
                 meta,
+                route_keys=(),
             )
             held = loop.run_until_complete(ledger.hold(request))  # a deadlock would raise here
             if not isinstance(held, Held):

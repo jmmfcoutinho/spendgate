@@ -310,6 +310,7 @@ THINKING_OK: Json = {"type": "enabled", "budget_tokens": 8, "display": "summariz
         ({"type": "enabled", "budget_tokens": DEFAULT_CEILING}, "thinking.budget_tokens"),
         ({"type": "on"}, "thinking.type"),
         ({"type": "enabled", "effort": "high"}, "thinking.effort"),
+        ({"type": "adaptive", "display": "raw"}, "thinking.display"),
         ("enabled", "thinking"),
     ],
 )
@@ -333,3 +334,10 @@ def test_m48_thinking_is_never_translated_for_openais_own_hosts(
     with pytest.raises(Untranslatable) as info:
         provider.translate(chat(thinking=THINKING_OK), replace(deployment, base_url=base_url))
     assert info.value.refusal.param == "thinking"
+
+
+def test_m48_a_null_thinking_display_is_accepted_as_anthropic_documents_it(
+    provider: OpenAIProvider, deployment: Deployment
+) -> None:
+    thinking: Json = {"type": "enabled", "budget_tokens": 8, "display": None}
+    assert sent_body(provider, chat(thinking=thinking), deployment)["thinking"] == thinking

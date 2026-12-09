@@ -362,8 +362,9 @@ async def hold_like(s: Stack, rid: str) -> None:
 
     key = (await s.ledger.list_keys())[0]
     meta = HoldMeta("/v1/chat", "m", "sha", (Candidate("openai", "d", "p"),))
+    policy = KeyPolicy(key.id, s.scope.id)
     request = HoldRequest(
-        rid, "A", s.clock.now(), 60_000, 1000, KeyPolicy(key.id, s.scope.id), "m", ("openai",), meta
+        rid, "A", s.clock.now(), 60_000, 1000, policy, "m", ("openai",), meta, route_keys=()
     )
     assert isinstance(await s.ledger.hold(request), Held)
 
