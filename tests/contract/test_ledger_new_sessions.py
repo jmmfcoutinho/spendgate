@@ -56,7 +56,17 @@ def worker(  # noqa: PLR0913, PLR0917 - a spawned process gets everything as pla
                 rid = f"{prefix}-r{round_no}-{n}"
                 session = f"{prefix}-r{round_no}-s{n}"  # a new session every time
                 request = HoldRequest(
-                    rid, prefix, T0, LEASE_MS, 1_000, key, "gpt", ("p1",), meta, session
+                    rid,
+                    prefix,
+                    T0,
+                    LEASE_MS,
+                    1_000,
+                    key,
+                    "gpt",
+                    ("p1",),
+                    meta,
+                    session,
+                    route_keys=(),
                 )
                 held = loop.run_until_complete(ledger.hold(request))
                 if isinstance(held, Held):
@@ -67,7 +77,16 @@ def worker(  # noqa: PLR0913, PLR0917 - a spawned process gets everything as pla
                     assert held.refusal.details["limit"] == LimitName.NEW_SESSIONS.value
                 if plain_holds:
                     plain = HoldRequest(
-                        f"{rid}-plain", prefix, T0, LEASE_MS, 1_000, key, "gpt", ("p1",), meta
+                        f"{rid}-plain",
+                        prefix,
+                        T0,
+                        LEASE_MS,
+                        1_000,
+                        key,
+                        "gpt",
+                        ("p1",),
+                        meta,
+                        route_keys=(),
                     )
                     assert isinstance(loop.run_until_complete(ledger.hold(plain)), Held)
             admitted.append(opened)

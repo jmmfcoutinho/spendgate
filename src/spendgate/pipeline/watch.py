@@ -12,7 +12,7 @@ once, both tries inside the hold's deadline, and if that fails too the call ends
 
 import asyncio
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from spendgate.core.failures import StopReason
 from spendgate.core.policy import KeyPolicy, KillSwitch, matching_kill_switch
@@ -35,7 +35,9 @@ class StreamFacts:
     provider: str  # the one serving it: a provider switch on it stops the stream
     session_ends_at: int | None  # epoch ms after which `max_seconds` has passed (streams only)
     key_lineage: tuple[str, ...] = ()  # keys this key replaced (as at admission; never changes)
-    route_keys: tuple[str, ...] = ()  # every route key to `model`: a model switch on one stops it
+    # Every route key to `model`: a model switch on one stops it (M-49). Required, by name: a
+    # default of none would let a builder that forgets it miss such a switch.
+    route_keys: tuple[str, ...] = field(kw_only=True)
 
 
 def stop_reason(
@@ -79,7 +81,7 @@ def facts_of(call: Call, held: Held, provider: str) -> StreamFacts:
         provider,
         None,
         held.key_lineage,
-        prepared.route_keys,
+        route_keys=prepared.route_keys,
     )
 
 

@@ -47,7 +47,7 @@ def worker(location: str, key: KeyPolicy, prefix: str, count: int) -> dict[str, 
         for n in range(count):
             rid = f"{prefix}-{n}"
             request = HoldRequest(
-                rid, prefix, T0, LEASE_MS, 1_000, key, "gpt", ("p1",), meta, SESSION
+                rid, prefix, T0, LEASE_MS, 1_000, key, "gpt", ("p1",), meta, SESSION, route_keys=()
             )
             assert isinstance(loop.run_until_complete(ledger.hold(request)), Held)
             loop.run_until_complete(ledger.release(rid, free, T0))

@@ -90,7 +90,7 @@ def sweep(boundary: int) -> Step:
 def hold_request(step: Step, key: KeyPolicy) -> HoldRequest:
     _, rid, clock, amount, lease = step
     meta = HoldMeta("/v1/chat", "gpt", "sha", (Candidate("p1", "d", "price"),))
-    return HoldRequest(rid, "i", clock, lease, amount, key, "gpt", ("p1",), meta)
+    return HoldRequest(rid, "i", clock, lease, amount, key, "gpt", ("p1",), meta, route_keys=())
 
 
 # --- the processes ---------------------------------------------------------------------------

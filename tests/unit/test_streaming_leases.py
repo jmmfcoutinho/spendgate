@@ -151,7 +151,7 @@ def test_a_call_that_ended_before_its_stream_opened_is_forgotten_but_an_open_one
 
 # --- calls nobody can check (M-32) -------------------------------------------------------------
 
-FACTS = StreamFacts(KeyPolicy("key-1", "scope-1"), ("scope-1",), "m", "p", None)
+FACTS = StreamFacts(KeyPolicy("key-1", "scope-1"), ("scope-1",), "m", "p", None, route_keys=())
 
 
 def failing_beats(

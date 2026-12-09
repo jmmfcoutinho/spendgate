@@ -214,7 +214,17 @@ class Rig:
             labels or {},
         )
         return HoldRequest(
-            rid, instance, now, lease_ms, E(worst), key or w.key, model, providers, meta, session
+            rid,
+            instance,
+            now,
+            lease_ms,
+            E(worst),
+            key or w.key,
+            model,
+            providers,
+            meta,
+            session,
+            route_keys=(),
         )
 
     def hold(self, w: World, rid: str, worst: str, now: int = T0, **kw: Any) -> Held | Refused:  # noqa: ANN401
@@ -321,7 +331,16 @@ def hold_worker(  # noqa: PLR0913, PLR0917 - a spawned process gets everything a
         admitted = 0
         for n in range(count):
             request = HoldRequest(
-                f"{prefix}-{n}", prefix, T0, LEASE_MS, worst, key, "gpt", ("p1",), meta
+                f"{prefix}-{n}",
+                prefix,
+                T0,
+                LEASE_MS,
+                worst,
+                key,
+                "gpt",
+                ("p1",),
+                meta,
+                route_keys=(),
             )
             if isinstance(loop.run_until_complete(ledger.hold(request)), Held):
                 admitted += 1
