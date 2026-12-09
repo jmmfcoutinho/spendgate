@@ -21,6 +21,7 @@ from spendgate.providers.port import (
     Deployment,
     SseLimits,
     StreamRelay,
+    Untranslatable,
     UpstreamError,
     UpstreamRequest,
     UpstreamResponse,
@@ -31,22 +32,68 @@ from spendgate.providers.port import (
 )
 from spendgate.providers.sse import SseRelay
 
+# `thinking` on chat (ADR-0058) is for an OpenAI-compatible server that hands it to a model that
+# thinks, such as LiteLLM to Claude. Thinking tokens are output tokens, inside the one ceiling that
+# is held and forwarded (M-15); a budget below that ceiling keeps it so, whatever the server makes
+# of the field (M-48).
+_THINKING_KEYS = frozenset({"type", "budget_tokens", "display"})
+_THINKING_TYPES = ("enabled", "adaptive", "disabled")
+
+
+def _check_thinking(req: CleanRequest) -> None:
+    """Raises `Untranslatable` for a chat `thinking` object the hold might not cover."""
+    if req.endpoint != shapes.CHAT or "thinking" not in req.body:
+        return
+    value = req.body["thinking"]
+    if not isinstance(value, Mapping):
+        raise Untranslatable("thinking must be an object", "thinking")
+    for key in value:
+        if key not in _THINKING_KEYS:
+            raise Untranslatable(f"thinking.{key} is not supported", f"thinking.{key}")
+    kind = value.get("type")
+    if not isinstance(kind, str) or kind not in _THINKING_TYPES:
+        raise Untranslatable(
+            f"thinking.type must be one of {', '.join(_THINKING_TYPES)}", "thinking.type"
+        )
+    if "display" in value and not isinstance(value["display"], str):
+        raise Untranslatable("thinking.display must be a string", "thinking.display")
+    if "budget_tokens" in value:
+        budget, ceiling = value["budget_tokens"], req.output_ceiling
+        if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
+            raise Untranslatable(
+                "thinking.budget_tokens must be a positive integer", "thinking.budget_tokens"
+            )
+        if ceiling is None or budget >= ceiling:
+            raise Untranslatable(
+                "thinking.budget_tokens must be below the output ceiling", "thinking.budget_tokens"
+            )
+
 
 class OpenAIWire:
     """Everything of an OpenAI-shaped adapter but its URL and auth."""
+
+    name: str  # the provider slug, set by each adapter
+    _takes_thinking = True  # `thinking` on chat; Azure OpenAI does not take it
 
     def __init__(self, *, remote_ok: bool = False) -> None:
         self._remote_ok = remote_ok  # config: may image parts be remote URLs (provider fetches)
 
     def validate(self, req: CleanRequest) -> Refusal | None:
-        return shapes.validate(req.endpoint, req.body, req.files, remote_ok=self._remote_ok)
+        try:
+            self._check(req)
+        except Untranslatable as refused:
+            return refused.refusal
+        return None
 
     def render(self, req: CleanRequest) -> Sent:
         return shapes.render(req)
 
     def _check(self, req: CleanRequest) -> None:
-        """`translate` checks the allowlist again; raises `Untranslatable`."""
+        """The allowlist, which `translate` checks again; raises `Untranslatable`."""
         shapes.check(req.endpoint, req.body, req.files, remote_ok=self._remote_ok)
+        if "thinking" in req.body and not self._takes_thinking:
+            raise Untranslatable(f"thinking is not supported by {self.name}", "thinking")
+        _check_thinking(req)
 
     def _request(
         self, req: CleanRequest, url: str, auth: Mapping[str, str], model: str

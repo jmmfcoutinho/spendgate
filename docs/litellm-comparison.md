@@ -134,6 +134,42 @@ and a price copied wrong is charged wrong. Keep LiteLLM's own retries low, and k
 spendgate's side of the perimeter (only spendgate may reach it, over TLS or spendgate's loopback
 as in step 1), so apps cannot call LiteLLM directly.
 
+### Model names as a LiteLLM app sends them
+
+An app built on the LiteLLM SDK names models such as `anthropic/claude-sonnet-5-5` or
+`gemini/gemini-3.1-pro-preview`, and the LiteLLM proxy expects the same names. A route key may
+contain `/`, so route each name as it is sent
+([ADR-0057](adr/0057-route-keys-with-slashes.md)):
+
+```yaml
+models:
+  anthropic/claude-sonnet-5-5:          # the name the app sends
+    catalog_id: openai/anthropic/claude-sonnet-5-5
+    deployments: [{provider: openai}]   # sends the catalog id's model part: the same name
+  gemini/gemini-3.1-pro-preview:
+    catalog_id: openai/litellm-gemini-3.1-pro
+    deployments: [{provider: openai, model: gemini/gemini-3.1-pro-preview}]
+```
+
+- **Names.** A name is looked up as a route key first, then as a catalog id. A name without a route
+  is refused (`model_not_allowed`) before anything is held or sent. A route key that is another
+  route's catalog id is refused at start, so one name never means two prices. What goes upstream is
+  `deployments[].model`, by default the model part of the catalog id. Each catalog id needs its
+  override entry, as in step 2.
+- **What matches what.** A key's `allowed_models` matches the route key or the catalog id, so a glob
+  such as `anthropic/*` also admits the route `anthropic/claude-sonnet-5-5`. Budget `model_filter`s
+  and kill switches by model match the catalog id: write `openai/anthropic/*`, not `anthropic/*`.
+  `check-config` warns about a bootstrap budget whose filter matches no routed catalog id.
+- **Output ceiling.** LiteLLM must honour `max_completion_tokens`, the one ceiling spendgate forwards
+  ([protocol.md](protocol.md) 2.1). LiteLLM 1.113.0 sends it to Anthropic as `max_tokens` (read in
+  its source, not tested against a running proxy here).
+- **Thinking.** `thinking` (`type`, `budget_tokens`, `display`) is accepted on chat completions to
+  an OpenAI-compatible server and forwarded as sent. `budget_tokens` must be below the output
+  ceiling, and the hold is sized on the ceiling as without it (M-48,
+  [ADR-0058](adr/0058-thinking-on-chat-completions.md)).
+- **Sessions.** Send the `X-Spendgate-Session` header on each call, for example with the LiteLLM
+  SDK's `extra_headers` argument, for session limits to apply.
+
 ## Switching
 
 Both expose OpenAI-compatible endpoints (spendgate also Anthropic's), so moving a client is

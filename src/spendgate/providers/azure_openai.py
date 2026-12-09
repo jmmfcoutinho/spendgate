@@ -107,6 +107,7 @@ def _entra(deployment: Deployment) -> bool:
 
 class AzureOpenAIProvider(OpenAIWire):
     name = "azure_openai"
+    _takes_thinking = False  # not an Azure OpenAI field: refused before the hold (ADR-0058)
 
     def __init__(
         self,

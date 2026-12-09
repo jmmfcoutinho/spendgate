@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A route key may contain `/`, so an app that names models the LiteLLM way
+  (`anthropic/claude-sonnet-5-5`, `gemini/gemini-3.1-pro-preview`) can send those names to a LiteLLM
+  proxy or another OpenAI-compatible server behind spendgate. Until now every such call was refused
+  `model_not_allowed`. Each name still needs its route and a priced catalog entry (an `openai/...`
+  override for a model behind the proxy); a name without a route is refused before anything is held
+  or sent, as before. A route key that is the catalog id of another route is refused at start, so
+  one name never means two prices. A key allow list glob such as `anthropic/*` also matches such a
+  route; budget filters and kill switches still match the catalog id. How to set it up:
+  [litellm-comparison.md](docs/litellm-comparison.md#model-names-as-a-litellm-app-sends-them) (#188,
+  [ADR-0057](docs/adr/0057-route-keys-with-slashes.md)).
+- `thinking` (`type`, `budget_tokens`, `display`) is accepted on `/v1/chat/completions` to an
+  OpenAI-compatible server and forwarded as sent, so a LiteLLM app that asks Claude to think is no
+  longer refused `invalid_request`. The hold is unchanged: thinking tokens are output tokens inside
+  the one output ceiling that is held and forwarded, and `budget_tokens` must be below that ceiling or
+  the call is refused before the hold. It is refused by `azure_openai` and on OpenAI's own hosts,
+  which do not take the field, before anything is sent (#189, M-48,
+  [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
+
 ## [0.8.0] - 2026-12-06
 
 **Upgrading from 0.7.3:** one ledger migration, 0005 (additive: a `key_retired_secrets` table,
