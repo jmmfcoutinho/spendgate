@@ -24,6 +24,10 @@ DEFAULT_MAX_JSON_BODY_BYTES = 1_048_576
 ENTRA_DB_SCOPE = "https://ossrdbms-aad.database.windows.net/.default"
 _SCOPE = r"(org|project|service|user):[A-Za-z0-9._-]+"
 _SCOPE_PATH = rf"^{_SCOPE}(/{_SCOPE})*$"
+# A route key: segments of letters, digits and `._:-`, joined by `/`, so a name such as
+# `anthropic/claude-sonnet-5-5` that a LiteLLM app sends can be routed as it is (ADR-0057).
+_NAME_SEGMENT = r"[A-Za-z0-9][A-Za-z0-9._:-]*"
+_ROUTE_NAME = rf"^{_NAME_SEGMENT}(/{_NAME_SEGMENT})*$"
 
 
 def _money(value: object) -> Money:
@@ -349,9 +353,7 @@ class Config(_Strict):
     fx: Fx | None = None
     catalog: CatalogPaths = Field(default_factory=CatalogPaths)
     providers: dict[ProviderSlug, Provider] = Field(default_factory=dict)
-    models: dict[
-        Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9][A-Za-z0-9._-]*$")], ModelRoute
-    ]
+    models: dict[Annotated[str, Field(strict=True, pattern=_ROUTE_NAME)], ModelRoute]
     defaults: Defaults = Field(default_factory=Defaults)
     fail_open: FailOpen = Field(default_factory=FailOpen)
     bootstrap: Bootstrap = Field(default_factory=Bootstrap)

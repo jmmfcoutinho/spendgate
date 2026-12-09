@@ -288,7 +288,25 @@ def _routes(
         if problem is not None:  # reported before the deployments' own issues
             issues.insert(mark, (f"{at}.catalog_id", problem))
         routes[alias] = Route(alias, route.catalog_id, tuple(deployments), where.listed_only)
+    issues.extend(_shadowing(cfg))
     return routes
+
+
+def _shadowing(cfg: Config) -> list[tuple[str, str]]:
+    """A route key that is another route's catalog id would take that id's callers (ADR-0057).
+
+    A name is looked up as a route key before it is looked up as a catalog id, so such a key
+    would send the callers of the other route's id to a route with another catalog id and price.
+    A key equal to its own route's catalog id names the same price and is allowed.
+    """
+    owners: dict[str, list[str]] = {}
+    for alias, route in cfg.models.items():
+        owners.setdefault(route.catalog_id, []).append(alias)
+    return [
+        (f"models.{alias}", f"is the catalog id of models.{owners[alias][0]}; rename the route")
+        for alias, route in cfg.models.items()
+        if alias in owners and route.catalog_id != alias
+    ]
 
 
 def _voice_warnings(cfg: Config) -> list[str]:
