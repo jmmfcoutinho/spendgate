@@ -58,7 +58,7 @@ def _check_thinking(req: CleanRequest) -> None:
         raise Untranslatable(
             f"thinking.type must be one of {', '.join(_THINKING_TYPES)}", "thinking.type"
         )
-    if "display" in value and value["display"] not in _THINKING_DISPLAYS:
+    if value.get("display") is not None and value["display"] not in _THINKING_DISPLAYS:
         raise Untranslatable(
             f"thinking.display must be one of {', '.join(_THINKING_DISPLAYS)}", "thinking.display"
         )

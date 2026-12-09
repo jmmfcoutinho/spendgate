@@ -7,11 +7,11 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 **Upgrading from 0.9.0:** no ledger migration. One change can be noticed: a chat completion whose
-`thinking.display` is not `summarized` or `omitted` is now refused, where 0.9.0 forwarded any string.
+`thinking.display` is not `summarized`, `omitted` or null is now refused, where 0.9.0 forwarded any string.
 
 ### Changed
 
-- `thinking.display` on `/v1/chat/completions` must be `summarized` or `omitted`, the values in
+- `thinking.display` on `/v1/chat/completions` must be `summarized`, `omitted` or null, the values in
   Anthropic's Messages API reference; any other value, the beta `updates` included, is refused
   `invalid_request` (`param` `thinking.display`) before the hold. 0.9.0 forwarded any string, which
   could not change the price but was not checked (M-48,

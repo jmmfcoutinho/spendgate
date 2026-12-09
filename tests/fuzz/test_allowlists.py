@@ -553,32 +553,65 @@ _good_chat_message = st.one_of(
         _ok_text,
     ),
 )
-good_chat = st.builds(
-    lambda m, extra: {"model": "m", "messages": m, **extra},
-    st.lists(_good_chat_message, min_size=1, max_size=3),
-    st.fixed_dictionaries(
-        {},
-        optional={
-            "max_tokens": st.just(50),
-            "stream": st.just(False),
-            "temperature": st.just(0.5),
-            "thinking": st.sampled_from(
-                [
-                    {"type": "enabled", "budget_tokens": _CEILING - 1},
-                    {"type": "enabled", "budget_tokens": 16, "display": "summarized"},
-                    {"type": "adaptive", "display": "omitted"},
-                    {"type": "disabled"},
-                ]
-            ),
-            "tools": st.just(
-                [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
-            ),
-            "response_format": st.just(
-                {"type": "json_schema", "json_schema": {"name": "s", "schema": {"type": "object"}}}
-            ),
-        },
-    ),
+_GOOD_THINKING = st.sampled_from(
+    [
+        {"type": "enabled", "budget_tokens": _CEILING - 1},
+        {"type": "enabled", "budget_tokens": 16, "display": "summarized"},
+        {"type": "adaptive", "display": "omitted"},
+        {"type": "disabled"},
+    ]
 )
+# `thinking` at its edges on an otherwise valid body, so the M-48 checks themselves decide: the
+# budget around the ceiling, every documented `display` and two that are not.
+_EDGE_THINKING = st.fixed_dictionaries(
+    {"type": st.sampled_from(["enabled", "adaptive", "disabled"])},
+    optional={
+        "budget_tokens": st.sampled_from([0, 1, _CEILING - 1, _CEILING, _CEILING + 1]),
+        "display": st.sampled_from(["summarized", "omitted", None, "updates", "full"]),
+    },
+)
+_thinking_chat = st.builds(
+    lambda m, t: {"model": "m", "messages": m, "thinking": t},
+    st.lists(_good_chat_message, min_size=1, max_size=2),
+    _EDGE_THINKING,
+)
+
+
+def _good_chat(*, thinking: bool) -> st.SearchStrategy[dict[str, Any]]:
+    """A valid chat body; `thinking` only for the OpenAI target, which takes it (Bedrock and Google
+    refuse it, so it would stop their cases before their own checks)."""
+    extra: dict[str, st.SearchStrategy[Any]] = {"thinking": _GOOD_THINKING} if thinking else {}
+    return st.builds(
+        lambda m, more: {"model": "m", "messages": m, **more},
+        st.lists(_good_chat_message, min_size=1, max_size=3),
+        st.fixed_dictionaries(
+            {},
+            optional={
+                "max_tokens": st.just(50),
+                "stream": st.just(False),
+                "temperature": st.just(0.5),
+                **extra,
+                "tools": st.just(
+                    [
+                        {
+                            "type": "function",
+                            "function": {"name": "f", "parameters": {"type": "object"}},
+                        }
+                    ]
+                ),
+                "response_format": st.just(
+                    {
+                        "type": "json_schema",
+                        "json_schema": {"name": "s", "schema": {"type": "object"}},
+                    }
+                ),
+            },
+        ),
+    )
+
+
+good_chat = _good_chat(thinking=True)
+good_chat_plain = _good_chat(thinking=False)
 
 
 def _resp_parts() -> st.SearchStrategy[Any]:
@@ -776,7 +809,7 @@ def thinking_within(value: Any) -> bool:  # noqa: ANN401
     budget = value.get("budget_tokens", 1)
     return (
         value.get("type") in {"enabled", "adaptive", "disabled"}
-        and value.get("display", "omitted") in ("summarized", "omitted")
+        and value.get("display") in ("summarized", "omitted", None)
         and type(budget) is int
         and 1 <= budget < _CEILING
     )
@@ -901,6 +934,7 @@ _ENDPOINT_BODIES = st.one_of(
     st.tuples(st.just(openai.RESPONSES), perturbed(good_responses), st.booleans()),
     st.tuples(st.just(openai.RESPONSES), perturbed(good_responses), st.booleans()),
     st.tuples(st.just(openai.CHAT), injected(chat_body), st.booleans()),
+    st.tuples(st.just(openai.CHAT), _thinking_chat, st.booleans()),
     st.tuples(st.just(openai.RESPONSES), injected(responses_body), st.booleans()),
     st.tuples(
         st.sampled_from(sorted(openai.ENDPOINTS)),
@@ -945,12 +979,16 @@ def test_fuzz_allowlists() -> None:
             ),
             Case(
                 "bedrock_converse_body",
-                st.one_of(perturbed(good_chat), perturbed(good_chat), injected(chat_body)),
+                st.one_of(
+                    perturbed(good_chat_plain), perturbed(good_chat_plain), injected(chat_body)
+                ),
                 check_bedrock,
             ),
             Case(
                 "google_chat_to_gemini",
-                st.one_of(perturbed(good_chat), perturbed(good_chat), injected(chat_body)),
+                st.one_of(
+                    perturbed(good_chat_plain), perturbed(good_chat_plain), injected(chat_body)
+                ),
                 check_google,
             ),
         ],

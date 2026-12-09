@@ -55,7 +55,7 @@ Other paths under `/v1/` return 404 `not_found`. So does any path under `/v1/` o
 | `response_format` | `text`, `json_object`, `json_schema` |
 | `tools`, `tool_choice`, `parallel_tool_calls` | Function tools only (keys `type`, `function{name,description,parameters,strict}`) |
 | `reasoning_effort`, `verbosity` | Passed through |
-| `thinking` | For an OpenAI-compatible server that passes it on (LiteLLM to Claude, for one): only `type` (`enabled`, `adaptive`, `disabled`), `budget_tokens` (an integer below the output ceiling) and `display` (`summarized`, `omitted`); forwarded as sent, the hold sized on the ceiling as without it (M-48). Refused by `azure_openai` and on OpenAI's own hosts, before anything is sent ([ADR-0058](adr/0058-thinking-on-chat-completions.md)) |
+| `thinking` | For an OpenAI-compatible server that passes it on (LiteLLM to Claude, for one): only `type` (`enabled`, `adaptive`, `disabled`), `budget_tokens` (an integer below the output ceiling) and `display` (`summarized`, `omitted` or null); forwarded as sent, the hold sized on the ceiling as without it (M-48). Refused by `azure_openai` and on OpenAI's own hosts, before anything is sent ([ADR-0058](adr/0058-thinking-on-chat-completions.md)) |
 | `stream` | Boolean |
 | `stream_options` | Only `{"include_usage": bool}`; see forced fields |
 | `user` | Passed through; also attribution fallback (2.8) |
