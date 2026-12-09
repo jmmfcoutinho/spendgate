@@ -11,7 +11,7 @@ on chat completions to an OpenAI-compatible proxy, for Claude models among other
 hold. The Messages endpoint already accepts `thinking` (`type`, `budget_tokens`, `display`).
 
 `thinking` is not an OpenAI field. What it does depends on the server, so it may be accepted only
-where the hold covers it whatever the server makes of it. The hold is sized on the one output ceiling
+where the hold covers it on any server that honours the forwarded ceiling. The hold is sized on the one output ceiling
 spendgate forwards (`max_completion_tokens`, M-15), and the upstream must honour it (protocol.md
 2.1). Thinking tokens are output tokens inside that ceiling: Anthropic requires `budget_tokens` below
 `max_tokens`. LiteLLM 1.113.0, read in its source: it sends `max_completion_tokens` to Anthropic as
