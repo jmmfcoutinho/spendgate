@@ -15,7 +15,13 @@ from spendgate.core.service_tiers import STANDARD
 from spendgate.providers import billing
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.openai_wire import OpenAIWire
-from spendgate.providers.port import CleanRequest, Deployment, UpstreamRequest, with_field
+from spendgate.providers.port import (
+    CleanRequest,
+    Deployment,
+    Untranslatable,
+    UpstreamRequest,
+    with_field,
+)
 
 _TIERED = frozenset({shapes.CHAT, shapes.RESPONSES})
 
@@ -38,6 +44,9 @@ class OpenAIProvider(OpenAIWire):
         if not deployment.credential:
             raise ValueError("the deployment has no credential")  # misconfiguration, fail closed
         self._check(req)
+        if "thinking" in req.body and billing.openai_host(deployment.base_url):
+            # Not an OpenAI field: OpenAI would refuse it, and bill the input (ADR-0058, M-28).
+            raise Untranslatable("thinking is not supported on OpenAI's own hosts", "thinking")
         auth = {"Authorization": f"Bearer {deployment.credential}"}
         url = endpoint_url(deployment.base_url, req.endpoint)
         sent = self._request(req, url, auth, deployment.model)

@@ -51,7 +51,7 @@ _CHAT_KEYS = frozenset(
         "model", "messages", "max_tokens", "max_completion_tokens", "stop", "seed", "n",
         "presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs",
         "response_format", "parallel_tool_calls", "reasoning_effort", "verbosity",
-        "stream_options", "store", "modalities", *_COMMON_SAMPLING,
+        "stream_options", "store", "modalities", "thinking", *_COMMON_SAMPLING,
     }
 )  # fmt: skip
 _RESPONSES_KEYS = frozenset(
