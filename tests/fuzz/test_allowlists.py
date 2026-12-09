@@ -934,7 +934,6 @@ _ENDPOINT_BODIES = st.one_of(
     st.tuples(st.just(openai.RESPONSES), perturbed(good_responses), st.booleans()),
     st.tuples(st.just(openai.RESPONSES), perturbed(good_responses), st.booleans()),
     st.tuples(st.just(openai.CHAT), injected(chat_body), st.booleans()),
-    st.tuples(st.just(openai.CHAT), _thinking_chat, st.booleans()),
     st.tuples(st.just(openai.RESPONSES), injected(responses_body), st.booleans()),
     st.tuples(
         st.sampled_from(sorted(openai.ENDPOINTS)),
@@ -965,6 +964,11 @@ def test_fuzz_allowlists() -> None:
         "allowlists",
         [
             Case("openai_validate_check_translate", _ENDPOINT_BODIES, check_openai),
+            Case(
+                "openai_chat_thinking_edges",
+                st.tuples(st.just(openai.CHAT), _thinking_chat, st.booleans()),
+                check_openai,
+            ),
             Case(
                 "anthropic_validate",
                 st.tuples(

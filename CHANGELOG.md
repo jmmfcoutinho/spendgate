@@ -7,7 +7,8 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 **Upgrading from 0.9.0:** no ledger migration. One change can be noticed: a chat completion whose
-`thinking.display` is not `summarized`, `omitted` or null is now refused, where 0.9.0 forwarded any string.
+`thinking.display` is not `summarized`, `omitted` or null is now refused, where 0.9.0 forwarded any
+string; a null `display`, which 0.9.0 refused, is now accepted.
 
 ### Changed
 
