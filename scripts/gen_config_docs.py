@@ -41,12 +41,14 @@ D: dict[str, str] = {
     ),
     "Config.models": (
         "Routable model names. Each alias maps to one catalog id and an ordered list of "
-        "deployments; failover happens only between deployments of that id. A name is letters, "
-        "digits and `._:-`, in segments joined by `/`, so a LiteLLM name such as "
+        "deployments; failover happens only between deployments of that id. A name is segments "
+        "of letters, digits and `._:-`, each starting with a letter or digit, joined by `/`, so "
+        "a LiteLLM name such as "
         "`anthropic/claude-sonnet-5-5` routes as it is sent "
         "([LiteLLM names](litellm-comparison.md#model-names-as-a-litellm-app-sends-them)). "
         "A request names an alias or a catalog id, looked up in that order; an alias that is "
-        "another route's catalog id is refused at start (ADR-0057)."
+        "another route's catalog id is refused at start (ADR-0057). A key's `allowed_models` "
+        "matches an alias or its catalog id, so `anthropic/*` also admits an alias named so."
     ),
     "Config.defaults": "Policy defaults for keys and budgets that do not set their own.",
     "Config.fail_open": (

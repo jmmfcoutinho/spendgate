@@ -2,9 +2,8 @@
 
 Thinking tokens are output tokens inside the one ceiling that is held and forwarded (M-15). The
 field is forwarded unchanged, the hold's output part stays the ceiling (the field's own bytes count
-as input, like any other), and a budget that is not below the ceiling is refused before the hold,
-so the rule holds whatever the server makes of the field. It is refused where the provider does
-not take it: OpenAI's own hosts and Azure OpenAI.
+as input, like any other), and a budget that is not below the ceiling is refused before the hold.
+It is refused where the provider does not take it: OpenAI's own hosts and Azure OpenAI.
 """
 
 from pathlib import Path
@@ -59,7 +58,7 @@ async def test_m48_thinking_is_forwarded_unchanged_and_held_within_the_ceiling(
         # Only the field's own bytes are added, as input: the budget is not held on top of the
         # ceiling, which already covers it.
         budget = priced(s, "alpha", Usage(output_tokens=BUDGET))
-        assert without <= with_thinking < without + budget
+        assert without < with_thinking < without + budget
         once = priced(s, "alpha", Usage(input_tokens=10, output_tokens=5))  # the fake's usage
         assert await s.totals() == (2 * once, 0)
 

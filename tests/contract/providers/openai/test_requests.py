@@ -299,3 +299,37 @@ def test_transcription_is_rebuilt_as_multipart_with_a_container_extension(
 def test_a_deployment_without_a_credential_fails_closed(provider: OpenAIProvider) -> None:
     with pytest.raises(ValueError, match="credential"):
         provider.translate(chat(), Deployment("openai", "https://x.test", "m"))
+
+
+THINKING_OK: Json = {"type": "enabled", "budget_tokens": 8, "display": "summarized"}
+
+
+@pytest.mark.parametrize(
+    ("thinking", "param"),
+    [
+        ({"type": "enabled", "budget_tokens": DEFAULT_CEILING}, "thinking.budget_tokens"),
+        ({"type": "on"}, "thinking.type"),
+        ({"type": "enabled", "effort": "high"}, "thinking.effort"),
+        ("enabled", "thinking"),
+    ],
+)
+def test_m48_translate_checks_thinking_again_so_no_path_skips_it(
+    provider: OpenAIProvider, deployment: Deployment, thinking: Json, param: str
+) -> None:
+    """`translate` alone, as a library caller that skips `validate` would use it."""
+    with pytest.raises(Untranslatable) as info:
+        provider.translate(chat(thinking=thinking), deployment)
+    assert info.value.refusal.param == param
+    assert sent_body(provider, chat(thinking=THINKING_OK), deployment)["thinking"] == THINKING_OK
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    ["https://api.openai.com/v1", "https://eu.api.openai.com/v1", "https://gov.api.openai.com"],
+)
+def test_m48_thinking_is_never_translated_for_openais_own_hosts(
+    provider: OpenAIProvider, deployment: Deployment, base_url: str
+) -> None:
+    with pytest.raises(Untranslatable) as info:
+        provider.translate(chat(thinking=THINKING_OK), replace(deployment, base_url=base_url))
+    assert info.value.refusal.param == "thinking"

@@ -15,8 +15,9 @@ where the hold covers it whatever the server makes of it. The hold is sized on t
 spendgate forwards (`max_completion_tokens`, M-15), and the upstream must honour it (protocol.md
 2.1). Thinking tokens are output tokens inside that ceiling: Anthropic requires `budget_tokens` below
 `max_tokens`. LiteLLM 1.113.0, read in its source: it sends `max_completion_tokens` to Anthropic as
-`max_tokens`, lowers a `budget_tokens` at or above `max_tokens` to `max_tokens - 1` rather than
-raising `max_tokens`, and for Gemini adds the thoughts to `completion_tokens`.
+`max_tokens` and does not raise it, caps below `max_tokens` the thinking budgets it derives itself
+(from `reasoning_effort` or adaptive thinking; a budget the client sends is passed on as sent), and
+for Gemini adds the thoughts to `completion_tokens`.
 
 ## Decision
 
@@ -25,8 +26,9 @@ raising `max_tokens`, and for Gemini adds the thoughts to `completion_tokens`.
    least 1) and `display` (a string). Anything else is `invalid_request`, `param` naming the field,
    before the hold.
 2. `budget_tokens` must be below the resolved output ceiling, the one that is held and forwarded
-   (M-48). So a server that passes the field on cannot be asked for more thinking than the ceiling
-   allows, whatever it does with it.
+   (M-48). So a client cannot ask for more thinking than the ceiling allows. That the thinking stays
+   inside the ceiling still rests on the server honouring the forwarded ceiling, which protocol.md
+   2.1 already requires of every OpenAI-compatible upstream (as for `reasoning_effort`).
 3. The hold is unchanged: its output part is the ceiling, and the field's own bytes count as input,
    like every byte that is sent (M-42). Usage is read as for any chat answer: `completion_tokens` is
    booked.
@@ -39,7 +41,9 @@ raising `max_tokens`, and for Gemini adds the thoughts to `completion_tokens`.
 
 - An app that sends `thinking` through LiteLLM works without a change on its side.
 - A route with an OpenAI-hosted deployment refuses `thinking` after its hold is taken (the
-  deployment is known only then); nothing is sent and the hold is released.
+  deployment is known only then); nothing is sent and the hold is released. On a route that mixes
+  an OpenAI-hosted deployment with a compatible server, the same call is refused only when failover
+  picks the OpenAI-hosted one: keep such deployments on separate routes.
 - Whether a given server bounds thinking by the forwarded ceiling stays the operator's check, as for
   every other output: protocol.md 2.1 already makes honouring that ceiling a requirement.
 
