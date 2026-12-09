@@ -35,6 +35,7 @@ class StreamFacts:
     provider: str  # the one serving it: a provider switch on it stops the stream
     session_ends_at: int | None  # epoch ms after which `max_seconds` has passed (streams only)
     key_lineage: tuple[str, ...] = ()  # keys this key replaced (as at admission; never changes)
+    route_keys: tuple[str, ...] = ()  # every route key to `model`: a model switch on one stops it
 
 
 def stop_reason(
@@ -48,6 +49,7 @@ def stop_reason(
         facts.model,
         (facts.provider,),
         key_lineage=facts.key_lineage,
+        route_keys=facts.route_keys,
     ):
         return StopReason.KILL_SWITCH
     if facts.session_ends_at is not None and now > facts.session_ends_at:
@@ -69,9 +71,15 @@ async def session_ends_at(ledger: MoneyLedger, held: Held) -> int | None:
 
 def facts_of(call: Call, held: Held, provider: str) -> StreamFacts:
     """What the hold already said: the chain it was admitted on, the keys its key replaced."""
-    model = call.prepared.route.catalog_id
+    prepared = call.prepared
     return StreamFacts(
-        call.principal.policy, held.scope_ids, model, provider, None, held.key_lineage
+        call.principal.policy,
+        held.scope_ids,
+        prepared.route.catalog_id,
+        provider,
+        None,
+        held.key_lineage,
+        prepared.route_keys,
     )
 
 

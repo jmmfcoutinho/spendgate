@@ -117,11 +117,15 @@ def matching_kill_switch(  # noqa: PLR0913 - every fact a switch can name
     providers: Sequence[str],
     *,
     key_lineage: Collection[str] = (),
+    route_keys: Collection[str] = (),
 ) -> KillSwitch | None:
     """First active switch that applies; a provider switch needs every candidate killed.
 
     `key_lineage` holds the keys this key replaced by rotation: a key switch on any of them
-    applies to it too, so rotating a killed key never lifts the switch (M-18).
+    applies to it too, so rotating a killed key never lifts the switch (M-18). `route_keys` are
+    the keys of every route to the call's catalog id: a model switch on any of them stops the call
+    too, since a client sends a route key as its model and one may be the catalog id of another
+    entry (M-49, ADR-0059).
     """
     killed_providers = {s.target_ref for s in switches if s.target_kind is KillTarget.PROVIDER}
     if providers and all(p in killed_providers for p in providers):
@@ -132,7 +136,7 @@ def matching_kill_switch(  # noqa: PLR0913 - every fact a switch can name
             KillTarget.GLOBAL: True,
             KillTarget.SCOPE: ref in chain_scope_ids,
             KillTarget.KEY: ref == key.id or ref in key_lineage,
-            KillTarget.MODEL: ref == model,
+            KillTarget.MODEL: ref == model or ref in route_keys,
             KillTarget.PROVIDER: False,
         }[switch.target_kind]
         if hit:

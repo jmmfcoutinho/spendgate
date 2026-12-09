@@ -165,6 +165,19 @@ def test_m18_a_key_switch_on_a_key_this_one_replaced_applies() -> None:
     assert matching_kill_switch(switches, key(), SCOPES, MODEL, ()) is None
 
 
+def test_m49_a_model_switch_matches_the_catalog_id_or_any_route_key_to_it() -> None:
+    """A route key can be another entry's catalog id (ADR-0057): a switch on it stops the calls of
+    the model its route serves, whichever of that model's names the call used (ADR-0059)."""
+    on_key = [KillSwitch(KillTarget.MODEL, "anthropic/claude-sonnet-5-5")]
+    keys = ("anthropic/claude-sonnet-5-5", "sonnet")
+    model = "openai/anthropic/claude-sonnet-5-5"
+    assert matching_kill_switch(on_key, key(), SCOPES, model, (), route_keys=keys) == on_key[0]
+    assert matching_kill_switch(on_key, key(), SCOPES, model, (), route_keys=("sonnet",)) is None
+    assert matching_kill_switch(on_key, key(), SCOPES, model, ()) is None
+    on_id = [KillSwitch(KillTarget.MODEL, model)]
+    assert matching_kill_switch(on_id, key(), SCOPES, model, (), route_keys=keys) == on_id[0]
+
+
 def test_kill_switch_validation() -> None:
     with pytest.raises(ValueError, match="global"):
         KillSwitch(KillTarget.GLOBAL, "x")
