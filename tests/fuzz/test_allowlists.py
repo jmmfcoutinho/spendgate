@@ -319,7 +319,7 @@ _thinking = st.fixed_dictionaries(
     {"type": st.sampled_from(["enabled", "adaptive", "disabled", "x"]) | junk},
     optional={
         "budget_tokens": st.integers(-1, 2 * _CEILING) | st.sampled_from([True, 8.0, "8"]),
-        "display": st.sampled_from(["summarized", "omitted", "", "full"]) | _TEXT | junk,
+        "display": st.sampled_from(["summarized", "omitted", "updates", "", "full"]) | _TEXT | junk,
         "x": junk,
     },
 )
@@ -770,13 +770,13 @@ def _no_constant(name: str) -> object:
 
 def thinking_within(value: Any) -> bool:  # noqa: ANN401
     """M-48 spelled out, not imported: only `type`, `budget_tokens` and `display`, a known type, a
-    string `display`, and a budget (if any) that is an integer below the ceiling."""
+    `display` Anthropic documents, and a budget (if any) that is an integer below the ceiling."""
     if not isinstance(value, Mapping) or not set(value) <= {"type", "budget_tokens", "display"}:
         return False
     budget = value.get("budget_tokens", 1)
     return (
         value.get("type") in {"enabled", "adaptive", "disabled"}
-        and isinstance(value.get("display", ""), str)
+        and value.get("display", "omitted") in ("summarized", "omitted")
         and type(budget) is int
         and 1 <= budget < _CEILING
     )

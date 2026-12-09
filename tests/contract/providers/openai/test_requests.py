@@ -310,6 +310,7 @@ THINKING_OK: Json = {"type": "enabled", "budget_tokens": 8, "display": "summariz
         ({"type": "enabled", "budget_tokens": DEFAULT_CEILING}, "thinking.budget_tokens"),
         ({"type": "on"}, "thinking.type"),
         ({"type": "enabled", "effort": "high"}, "thinking.effort"),
+        ({"type": "adaptive", "display": "raw"}, "thinking.display"),
         ("enabled", "thinking"),
     ],
 )

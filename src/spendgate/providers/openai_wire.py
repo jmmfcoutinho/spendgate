@@ -38,6 +38,9 @@ from spendgate.providers.sse import SseRelay
 # of the field (M-48).
 _THINKING_KEYS = frozenset({"type", "budget_tokens", "display"})
 _THINKING_TYPES = ("enabled", "adaptive", "disabled")
+# The values of Anthropic's Messages API reference; its beta `updates` needs a beta header, so it
+# is left out (fail closed) until someone needs it.
+_THINKING_DISPLAYS = ("summarized", "omitted")
 
 
 def _check_thinking(req: CleanRequest) -> None:
@@ -55,8 +58,10 @@ def _check_thinking(req: CleanRequest) -> None:
         raise Untranslatable(
             f"thinking.type must be one of {', '.join(_THINKING_TYPES)}", "thinking.type"
         )
-    if "display" in value and not isinstance(value["display"], str):
-        raise Untranslatable("thinking.display must be a string", "thinking.display")
+    if "display" in value and value["display"] not in _THINKING_DISPLAYS:
+        raise Untranslatable(
+            f"thinking.display must be one of {', '.join(_THINKING_DISPLAYS)}", "thinking.display"
+        )
     if "budget_tokens" in value:
         budget, ceiling = value["budget_tokens"], req.output_ceiling
         if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:

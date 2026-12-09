@@ -37,8 +37,10 @@ OpenAI's own hosts and on Azure OpenAI, as it was.
   OpenAI-compatible server and forwarded as sent, so a LiteLLM app that asks Claude to think is no
   longer refused `invalid_request`. The hold is unchanged: thinking tokens are output tokens inside
   the one output ceiling that is held and forwarded, and `budget_tokens` must be below that ceiling or
-  the call is refused before the hold. It is refused by `azure_openai` and on OpenAI's own hosts,
-  which do not take the field, before anything is sent (#189, M-48,
+  the call is refused before the hold. `display` may be `summarized` or `omitted`, the values in
+  Anthropic's Messages API reference; any other value, the beta `updates` included, is refused
+  before the hold. It is refused by `azure_openai` and on OpenAI's own hosts, which do not take the
+  field, before anything is sent (#189, M-48,
   [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
 
 ## [0.8.0] - 2026-12-06
