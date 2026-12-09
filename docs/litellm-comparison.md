@@ -158,8 +158,11 @@ models:
   override entry, as in step 2.
 - **What matches what.** A key's `allowed_models` matches the route key or the catalog id, so a glob
   such as `anthropic/*` also admits the route `anthropic/claude-sonnet-5-5`. Budget `model_filter`s
-  and kill switches by model match the catalog id: write `openai/anthropic/*`, not `anthropic/*`.
-  `check-config` warns about a bootstrap budget whose filter matches no routed catalog id.
+  match the catalog id: write `openai/anthropic/*`, not `anthropic/*`. `check-config` warns about a
+  bootstrap budget whose filter matches no routed catalog id. A kill switch by model names a catalog
+  id and stops every route to it; one on a catalog id that is also a route key, such as
+  `anthropic/claude-sonnet-5-5`, stops that route's model too, under all its names (M-49,
+  [ADR-0059](adr/0059-a-model-switch-stops-every-name-of-the-model.md)).
 - **Output ceiling.** LiteLLM must honour `max_completion_tokens`, the one ceiling spendgate forwards
   ([protocol.md](protocol.md) 2.1). LiteLLM 1.113.0 sends it to Anthropic as `max_tokens` (read in
   its source, not tested against a running proxy here).

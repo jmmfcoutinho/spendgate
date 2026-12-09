@@ -1,6 +1,7 @@
 # ADR-0057: A route key may contain `/`
 
-**Status:** Proposed
+**Status:** Proposed; point 4 amended by [ADR-0059](0059-a-model-switch-stops-every-name-of-the-model.md)
+(a kill switch by model also matches route keys)
 **Date:** 2026-12-09
 
 ## Context

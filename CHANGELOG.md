@@ -15,7 +15,9 @@ All notable changes to this project are documented here. The format follows
   override for a model behind the proxy); a name without a route is refused before anything is held
   or sent, as before. A route key that is the catalog id of another route is refused at start, so
   one name never means two prices. A key allow list glob such as `anthropic/*` also matches such a
-  route; budget filters and kill switches still match the catalog id. How to set it up:
+  route; budget filters still match the catalog id. A kill switch by model stops the route whether it
+  names the catalog id or the route key a client sends (M-49,
+  [ADR-0059](docs/adr/0059-a-model-switch-stops-every-name-of-the-model.md)). How to set it up:
   [litellm-comparison.md](docs/litellm-comparison.md#model-names-as-a-litellm-app-sends-them) (#188,
   [ADR-0057](docs/adr/0057-route-keys-with-slashes.md)).
 - `thinking` (`type`, `budget_tokens`, `display`) is accepted on `/v1/chat/completions` to an
