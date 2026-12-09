@@ -6,6 +6,17 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-09
+
+A feature release. Upgrade if your apps name models the way LiteLLM does
+(`anthropic/claude-sonnet-5-5`) or send `thinking` on chat completions to an OpenAI-compatible
+server such as a LiteLLM proxy. Nothing else changes. No public issue is known and not fixed.
+
+**Upgrading from 0.8.0:** no ledger migration. Nothing that worked stops working. Every route key
+that was valid stays valid. A request with a route key containing `/`, or with `thinking` on chat to
+an OpenAI-compatible server, used to be refused and is now served. `thinking` is still refused on
+OpenAI's own hosts and on Azure OpenAI, as it was.
+
 ### Added
 
 - A route key may contain `/`, so an app that names models the LiteLLM way
