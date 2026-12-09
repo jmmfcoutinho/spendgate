@@ -2,20 +2,24 @@
 """Target 5: the request allowlists (would have caught SR-04).
 
 Under test: `openai_shapes.validate` / `check` (chat, Responses, embeddings, transcription, speech),
+`OpenAIProvider.validate` / `translate` (the shapes plus the chat `thinking` rules, M-48),
 `AnthropicProvider.validate`, the Bedrock request builder (`converse_body`) and the Google request
 builder (`chat_to_gemini`).
 
 Inputs: mostly-valid nested bodies, then mutated: media parts with every URL spelling (remote,
 `file-` ids, protocol-relative, upper-case `DATA:`, other schemes), file / audio / document parts,
 extra keys at random depth, content lists inside `function_call_output.output`, tool-result lists,
-and free-form subtrees nested up to the interpreter's JSON limit.
+free-form subtrees nested up to the interpreter's JSON limit, and chat `thinking` objects around the
+output ceiling, with junk keys, types, budgets and `display` values.
 
 Invariants: no accepted body carries a non-`data:` URL or a file reference in a media position
 (unless `remote_ok` for the OpenAI shapes), nor inline media that is not a png, jpeg, webp or gif
 image (M-14, even with `remote_ok`); only `Untranslatable` / `Refusal` are ever raised; an
-OpenAI body that `validate` accepts also translates, and the rebuilt upstream body is clean too,
+OpenAI body that `OpenAIProvider.validate` refuses, `translate` refuses alike, and one it accepts
+also translates, with a rebuilt upstream body that is clean too and carries `thinking` unchanged,
 unless it holds `NaN` or an infinity: that one is `invalid_request` when rendered and when
-translated (M-43); the Bedrock and Google bodies built from a chat body contain inline bytes only.
+translated (M-43); an accepted chat `thinking` holds only its three fields and a budget below the
+ceiling (M-48); the Bedrock and Google bodies built from a chat body contain inline bytes only.
 """
 
 import copy
@@ -225,6 +229,7 @@ _URLS = (
     | st.text(max_size=20).map(lambda s: "data:" + s)
 )
 _TEXT = st.text(max_size=20)
+_CEILING = 64  # the output ceiling the pipeline would have held (M-15)
 
 
 def _deep(depth: int, leaf: object = 1) -> object:
@@ -309,6 +314,15 @@ chat_message = st.fixed_dictionaries(
         "name": _TEXT,
     },
 )
+# Chat `thinking` (M-48): budgets on both sides of the ceiling, known and unknown types and keys.
+_thinking = st.fixed_dictionaries(
+    {"type": st.sampled_from(["enabled", "adaptive", "disabled", "x"]) | junk},
+    optional={
+        "budget_tokens": st.integers(-1, 2 * _CEILING) | st.sampled_from([True, 8.0, "8"]),
+        "display": st.sampled_from(["summarized", "omitted", "", "full"]) | _TEXT | junk,
+        "x": junk,
+    },
+)
 _TOP_CHAT = {
     "stream": mostly(st.booleans()),
     "max_tokens": mostly(st.integers(1, 10**6)),
@@ -340,6 +354,7 @@ _TOP_CHAT = {
     "user": mostly(_TEXT),
     "metadata": junk,
     "audio": junk,
+    "thinking": mostly(_thinking),
 }
 chat_body = st.one_of(
     st.fixed_dictionaries(
@@ -547,6 +562,14 @@ good_chat = st.builds(
             "max_tokens": st.just(50),
             "stream": st.just(False),
             "temperature": st.just(0.5),
+            "thinking": st.sampled_from(
+                [
+                    {"type": "enabled", "budget_tokens": _CEILING - 1},
+                    {"type": "enabled", "budget_tokens": 16, "display": "summarized"},
+                    {"type": "adaptive", "display": "omitted"},
+                    {"type": "disabled"},
+                ]
+            ),
             "tools": st.just(
                 [{"type": "function", "function": {"name": "f", "parameters": {"type": "object"}}}]
             ),
@@ -702,7 +725,6 @@ def perturbed(skeleton: st.SearchStrategy[Any]) -> st.SearchStrategy[Any]:
 _DEPLOYMENT = Deployment(
     "openai", "https://api.example.test", "m", AuthMode.API_KEY, credential="k"
 )  # pragma: allowlist secret
-_CEILING = 64  # the output ceiling the pipeline would have held (M-15)
 
 
 def not_json(node: Any) -> bool:  # noqa: ANN401
@@ -746,33 +768,63 @@ def _no_constant(name: str) -> object:
     raise AssertionError(f"the sent body holds {name}, which is not JSON")
 
 
+def thinking_within(value: Any) -> bool:  # noqa: ANN401
+    """M-48 spelled out, not imported: only `type`, `budget_tokens` and `display`, a known type, a
+    string `display`, and a budget (if any) that is an integer below the ceiling."""
+    if not isinstance(value, Mapping) or not set(value) <= {"type", "budget_tokens", "display"}:
+        return False
+    budget = value.get("budget_tokens", 1)
+    return (
+        value.get("type") in {"enabled", "adaptive", "disabled"}
+        and isinstance(value.get("display", ""), str)
+        and type(budget) is int
+        and 1 <= budget < _CEILING
+    )
+
+
+def _refused_alike(refusal: Refusal, step: Callable[[], object]) -> None:
+    try:
+        step()
+    except Untranslatable as exc:
+        assert exc.refusal == refusal, (exc.refusal, refusal)
+        return
+    raise AssertionError(f"validate refused ({refusal.param}) but translate did not")
+
+
 def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     endpoint, body, remote_ok = case
-    refusal = openai.validate(endpoint, body, {"file": b"x"}, remote_ok=remote_ok)
-    assert refusal is None or isinstance(refusal, Refusal)
+    files = {"file": b"x"}
+    shaped = openai.validate(endpoint, body, files, remote_ok=remote_ok)
     try:
-        openai.check(endpoint, body, {"file": b"x"}, remote_ok=remote_ok)
+        openai.check(endpoint, body, files, remote_ok=remote_ok)
         checked = True
     except Untranslatable:
         checked = False
-    assert checked == (refusal is None)
-    if refusal is not None:
+    assert checked == (shaped is None)
+    provider = OpenAIProvider(remote_ok=remote_ok)
+    stream = body.get("stream") is True
+    request = CleanRequest(endpoint, "m", body, stream=stream, files=files, output_ceiling=_CEILING)
+    # The provider's own check adds the `thinking` rules (M-48); it never drops a shape rule.
+    refusal = provider.validate(request)
+    assert refusal is None or isinstance(refusal, Refusal)
+    assert shaped is None or refusal == shaped, (shaped, refusal)
+    if refusal is not None:  # `translate` checks again, so no path skips the check
+        _refused_alike(refusal, lambda: provider.translate(request, _DEPLOYMENT))
         return
     kind = {openai.CHAT: "chat", openai.RESPONSES: "responses"}.get(endpoint)
     bad = violations(kind, body, remote_ok=remote_ok) if kind else []
     assert not bad, f"accepted a body with a media reference outside the allowlist: {bad[:3]}"
+    if kind == "chat" and "thinking" in body:
+        assert thinking_within(body["thinking"]), f"accepted thinking {body['thinking']!r}"
     if endpoint == openai.TRANSCRIPTIONS:
         return
-    provider = OpenAIProvider(remote_ok=remote_ok)
-    request = CleanRequest(
-        endpoint, "m", body, stream=body.get("stream") is True, output_ceiling=_CEILING
-    )
     if not_json([v for k, v in body.items() if k not in _NOT_SENT]):  # rendered before the hold
         _refused_as_not_json(lambda: provider.render(request).wire)
         _refused_as_not_json(lambda: provider.translate(request, _DEPLOYMENT))
         return
     # Parsed strictly, so a field `_NOT_SENT` wrongly exempts would show up here as sent.
     rebuilt = json.loads(provider.translate(request, _DEPLOYMENT).body, parse_constant=_no_constant)
+    assert rebuilt.get("thinking") == body.get("thinking"), "thinking was not forwarded unchanged"
     if kind:
         assert not violations(kind, rebuilt, remote_ok=remote_ok), (
             "the rebuilt upstream body is not clean"
