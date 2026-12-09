@@ -9,8 +9,10 @@ builder (`chat_to_gemini`).
 Inputs: mostly-valid nested bodies, then mutated: media parts with every URL spelling (remote,
 `file-` ids, protocol-relative, upper-case `DATA:`, other schemes), file / audio / document parts,
 extra keys at random depth, content lists inside `function_call_output.output`, tool-result lists,
-free-form subtrees nested up to the interpreter's JSON limit, and chat `thinking` objects around the
-output ceiling, with junk keys, types, budgets and `display` values.
+free-form subtrees nested up to the interpreter's JSON limit, chat `thinking` objects around the
+output ceiling, with junk keys, types, budgets and `display` values, and the chat fields an app on
+the LiteLLM SDK sends (history on assistant messages, thought signatures, cache marks, `top_k`,
+the identifiers and the effort fields), with the route pricing cache writes or not.
 
 Invariants: no accepted body carries a non-`data:` URL or a file reference in a media position
 (unless `remote_ok` for the OpenAI shapes), nor inline media that is not a png, jpeg, webp or gif
@@ -19,7 +21,10 @@ OpenAI body that `OpenAIProvider.validate` refuses, `translate` refuses alike, a
 also translates, with a rebuilt upstream body that is clean too and carries `thinking` unchanged,
 unless it holds `NaN` or an infinity: that one is `invalid_request` when rendered and when
 translated (M-43); an accepted chat `thinking` holds only its three fields and a budget below the
-ceiling (M-48); the Bedrock and Google bodies built from a chat body contain inline bytes only.
+ceiling (M-48); an accepted chat body carries LiteLLM's history fields only on assistant messages
+and in their documented shapes, a cache mark only where cache writes are priced and only as
+`ephemeral` (M-51), and every new field forwarded unchanged (ADR-0061); the Bedrock and Google
+bodies built from a chat body contain inline bytes only.
 """
 
 import copy
@@ -316,7 +321,7 @@ chat_message = st.fixed_dictionaries(
 )
 # Chat `thinking` (M-48): budgets on both sides of the ceiling, known and unknown types and keys.
 _thinking = st.fixed_dictionaries(
-    {"type": st.sampled_from(["enabled", "adaptive", "disabled", "x"]) | junk},
+    {"type": st.sampled_from(["enabled", "adaptive", "disabled", "between_tools", "x"]) | junk},
     optional={
         "budget_tokens": st.integers(-1, 2 * _CEILING) | st.sampled_from([True, 8.0, "8"]),
         "display": st.sampled_from(["summarized", "omitted", "updates", "", "full"]) | _TEXT | junk,
@@ -553,18 +558,115 @@ _good_chat_message = st.one_of(
         _ok_text,
     ),
 )
+# What an app on the LiteLLM SDK sends (ADR-0061): the answer appended as LiteLLM returned it,
+# cache marks, and the small knobs. Valid shapes; `perturbed` breaks them.
+_EPHEMERAL = st.sampled_from(
+    [{"type": "ephemeral"}, {"type": "ephemeral", "ttl": "5m"}, {"type": "ephemeral", "ttl": "1h"}]
+)
+_blocks = st.lists(
+    st.one_of(
+        st.builds(
+            lambda t, g: {"type": "thinking", "thinking": t, "signature": g}, _ok_text, _ok_text
+        ),
+        _ok_text.map(lambda d: {"type": "redacted_thinking", "data": d}),
+    ),
+    max_size=2,
+)
+_litellm_assistant = st.builds(
+    lambda history, sig: {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "toolu_fake01",
+                "type": "function",
+                "function": {"name": "f", "arguments": "{}"},
+                **({"provider_specific_fields": {"thought_signature": sig}} if sig else {}),
+            }
+        ],
+        **history,
+    },
+    st.fixed_dictionaries(
+        {},
+        optional={
+            "reasoning_content": st.none() | _ok_text,
+            "thinking_blocks": _blocks,
+            "provider_specific_fields": st.fixed_dictionaries(
+                {},
+                optional={
+                    "citations": st.none(),
+                    "thinking_blocks": _blocks,
+                    "refusal": st.none() | _ok_text,
+                    "reasoning_content": st.none() | _ok_text,
+                },
+            ),
+        },
+    ),
+    st.none() | _ok_text,
+)
+_cached_message = st.one_of(
+    st.builds(
+        lambda r, t, c: {"role": r, "content": [{"type": "text", "text": t, "cache_control": c}]},
+        _good_roles,
+        _ok_text,
+        _EPHEMERAL,
+    ),
+    st.builds(
+        lambda u, c: {
+            "role": "user",
+            "content": [{"type": "image_url", "image_url": u, "cache_control": c}],
+        },
+        _good_url | _good_url.map(lambda u: {"url": u, "format": "image/png"}),
+        _EPHEMERAL,
+    ),
+    st.builds(
+        lambda c: {
+            "role": "tool",
+            "tool_call_id": "toolu_fake01",
+            "content": "ok",
+            "cache_control": c,
+        },
+        _EPHEMERAL,
+    ),
+)
+_EFFORT = st.sampled_from(["none", "minimal", "low", "medium", "high", "xhigh", "max"])
+_LITELLM_TOP = {
+    "top_k": st.integers(1, 100),
+    "prompt_cache_key": _ok_text,
+    "safety_identifier": _ok_text,
+    "reasoning_effort": _EFFORT,
+    "output_config": _EFFORT.map(lambda e: {"effort": e}),
+    "tools": _EPHEMERAL.map(
+        lambda c: [
+            {
+                "type": "function",
+                "function": {"name": "f", "parameters": {"type": "object"}},
+                "cache_control": c,
+            }
+        ]
+    ),
+}
+litellm_chat = st.builds(
+    lambda m, more: {"model": "m", "messages": m, **more},
+    st.lists(
+        st.one_of(_good_chat_message, _litellm_assistant, _cached_message), min_size=1, max_size=4
+    ),
+    st.fixed_dictionaries({}, optional=_LITELLM_TOP),
+)
 _GOOD_THINKING = st.sampled_from(
     [
         {"type": "enabled", "budget_tokens": _CEILING - 1},
         {"type": "enabled", "budget_tokens": 16, "display": "summarized"},
         {"type": "adaptive", "display": "omitted"},
+        {"type": "adaptive", "display": "updates"},
         {"type": "disabled"},
+        {"type": "between_tools"},
     ]
 )
 # `thinking` at its edges on an otherwise valid body, so the M-48 checks themselves decide: the
 # budget around the ceiling, every documented `display` and two that are not.
 _EDGE_THINKING = st.fixed_dictionaries(
-    {"type": st.sampled_from(["enabled", "adaptive", "disabled"])},
+    {"type": st.sampled_from(["enabled", "adaptive", "disabled", "between_tools"])},
     optional={
         "budget_tokens": st.sampled_from([0, 1, _CEILING - 1, _CEILING, _CEILING + 1]),
         "display": st.sampled_from(["summarized", "omitted", None, "updates", "full"]),
@@ -802,17 +904,108 @@ def _no_constant(name: str) -> object:
 
 
 def thinking_within(value: Any) -> bool:  # noqa: ANN401
-    """M-48 spelled out, not imported: only `type`, `budget_tokens` and `display`, a known type, a
-    `display` Anthropic documents, and a budget (if any) that is an integer below the ceiling."""
-    if not isinstance(value, Mapping) or not set(value) <= {"type", "budget_tokens", "display"}:
+    """M-48 spelled out, not imported: a known type with only the fields Anthropic's reference gives
+    it, a `display` it documents, and a budget (if any) that is an integer below the ceiling."""
+    fields = {
+        "enabled": {"type", "budget_tokens", "display"},
+        "adaptive": {"type", "display"},
+        "disabled": {"type"},
+        "between_tools": {"type"},
+    }
+    if not isinstance(value, Mapping) or not isinstance(value.get("type"), str):
+        return False
+    if not set(value) <= fields.get(value["type"], set()):
         return False
     budget = value.get("budget_tokens", 1)
     return (
-        value.get("type") in {"enabled", "adaptive", "disabled"}
-        and value.get("display") in ("summarized", "omitted", None)
+        value.get("display") in ("summarized", "omitted", "updates", None)
         and type(budget) is int
         and 1 <= budget < _CEILING
     )
+
+
+_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+_HISTORY = ("reasoning_content", "thinking_blocks", "provider_specific_fields")
+
+
+def _blocks_within(value: Any) -> bool:  # noqa: ANN401
+    """A list of `{type: thinking, thinking, signature}` or `{type: redacted_thinking, data}`."""
+    shapes = {"thinking": {"type", "thinking", "signature"}, "redacted_thinking": {"type", "data"}}
+    return isinstance(value, list) and all(
+        isinstance(b, Mapping)
+        and set(b) == shapes.get(str(b.get("type")), set())
+        and all(isinstance(b[k], str) for k in set(b) - {"type"})
+        for b in value
+    )
+
+
+def _history_within(message: Mapping[str, Any]) -> bool:
+    """ADR-0061 spelled out, not imported: LiteLLM's fields only on an assistant message."""
+    if message.get("role") != "assistant":
+        return not any(field in message for field in _HISTORY)
+    if not isinstance(message.get("reasoning_content", ""), str | None):
+        return False
+    if "thinking_blocks" in message and not _blocks_within(message["thinking_blocks"]):
+        return False
+    fields = message.get("provider_specific_fields", {})
+    return isinstance(fields, Mapping) and all(
+        (key == "citations" and value is None)
+        or (key == "thinking_blocks" and _blocks_within(value))
+        or (key in ("refusal", "reasoning_content") and isinstance(value, str | None))
+        for key, value in fields.items()
+    )
+
+
+def _marks(body: Mapping[str, Any]) -> list[Any]:
+    """Every cache mark in an accepted chat body: on messages, parts and tools."""
+    found = [body["cache_control"]] if "cache_control" in body else []
+    for message in body.get("messages") or []:
+        found += [message["cache_control"]] if "cache_control" in message else []
+        for p in message["content"] if isinstance(message.get("content"), list) else []:
+            found += [p["cache_control"]] if "cache_control" in p else []
+    for tool in body.get("tools") or []:
+        found += [tool["cache_control"]] if "cache_control" in tool else []
+    return found
+
+
+def litellm_within(body: Mapping[str, Any], *, priced: bool) -> list[str]:
+    """What an accepted chat body breaks of ADR-0061 and M-51."""
+    found: list[str] = []
+    for i, message in enumerate(body.get("messages") or []):
+        if not _history_within(message):
+            found.append(f"messages[{i}]: history fields outside their shapes")
+        for call in message.get("tool_calls") or []:
+            fields = call.get("provider_specific_fields", {"thought_signature": ""})
+            if set(fields) != {"thought_signature"} or not isinstance(
+                fields["thought_signature"], str
+            ):
+                found.append(f"messages[{i}]: tool call provider fields {fields!r:.40}")
+    marks = _marks(body)
+    if marks and not priced:
+        found.append("a cache mark accepted where cache writes are not priced")
+    ok_marks = (
+        {"type": "ephemeral"},
+        {"type": "ephemeral", "ttl": "5m"},
+        {"type": "ephemeral", "ttl": "1h"},
+    )
+    found += [f"cache mark {m!r:.40}" for m in marks if m not in ok_marks]
+    if "cache_control" in body:
+        found.append("a top-level cache mark accepted")
+    top_k = body.get("top_k", 1)
+    if type(top_k) is not int or top_k < 1:
+        found.append("top_k")
+    for name in ("prompt_cache_key", "safety_identifier"):
+        if name in body and not (isinstance(body[name], str) and body[name]):
+            found.append(name)
+    if body.get("reasoning_effort", "low") not in _EFFORTS:
+        found.append("reasoning_effort")
+    if "output_config" in body and (
+        not isinstance(body["output_config"], Mapping)
+        or set(body["output_config"]) != {"effort"}
+        or body["output_config"]["effort"] not in _EFFORTS
+    ):
+        found.append("output_config")
+    return found
 
 
 def _refused_alike(refusal: Refusal, step: Callable[[], object]) -> None:
@@ -824,8 +1017,10 @@ def _refused_alike(refusal: Refusal, step: Callable[[], object]) -> None:
     raise AssertionError(f"validate refused ({refusal.param}) but translate did not")
 
 
-def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
-    endpoint, body, remote_ok = case
+def check_openai(case: tuple[Any, ...]) -> None:
+    """`(endpoint, body, remote_ok)`, and for chat optionally whether cache writes are priced."""
+    endpoint, body, remote_ok, *more = case
+    priced = bool(more and more[0])
     files = {"file": b"x"}
     shaped = openai.validate(endpoint, body, files, remote_ok=remote_ok)
     try:
@@ -836,7 +1031,16 @@ def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     assert checked == (shaped is None)
     provider = OpenAIProvider(remote_ok=remote_ok)
     stream = body.get("stream") is True
-    request = CleanRequest(endpoint, "m", body, stream=stream, files=files, output_ceiling=_CEILING)
+    request = CleanRequest(
+        endpoint,
+        "m",
+        body,
+        stream=stream,
+        files=files,
+        output_ceiling=_CEILING,
+        cache_write_priced=priced,
+        cache_write_one_hour=priced,
+    )
     # The provider's own check adds the `thinking` rules (M-48); it never drops a shape rule.
     refusal = provider.validate(request)
     assert refusal is None or isinstance(refusal, Refusal)
@@ -849,6 +1053,9 @@ def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     assert not bad, f"accepted a body with a media reference outside the allowlist: {bad[:3]}"
     if kind == "chat" and "thinking" in body:
         assert thinking_within(body["thinking"]), f"accepted thinking {body['thinking']!r}"
+    if kind == "chat":
+        broken = litellm_within(body, priced=priced)
+        assert not broken, f"accepted a chat body outside ADR-0061: {broken[:3]}"
     if endpoint == openai.TRANSCRIPTIONS:
         return
     if not_json([v for k, v in body.items() if k not in _NOT_SENT]):  # rendered before the hold
@@ -858,6 +1065,9 @@ def check_openai(case: tuple[str, dict[str, Any], bool]) -> None:
     # Parsed strictly, so a field `_NOT_SENT` wrongly exempts would show up here as sent.
     rebuilt = json.loads(provider.translate(request, _DEPLOYMENT).body, parse_constant=_no_constant)
     assert rebuilt.get("thinking") == body.get("thinking"), "thinking was not forwarded unchanged"
+    if kind == "chat":  # history, marks and knobs too (ADR-0061)
+        unchanged = set(body) - _NOT_SENT - {"store", "stream_options"}
+        assert {k: rebuilt.get(k) for k in unchanged} == {k: body[k] for k in unchanged}
     if kind:
         assert not violations(kind, rebuilt, remote_ok=remote_ok), (
             "the rebuilt upstream body is not clean"
@@ -964,6 +1174,13 @@ def test_fuzz_allowlists() -> None:
         "allowlists",
         [
             Case("openai_validate_check_translate", _ENDPOINT_BODIES, check_openai),
+            Case(
+                "openai_chat_litellm_fields",
+                st.tuples(
+                    st.just(openai.CHAT), perturbed(litellm_chat), st.booleans(), st.booleans()
+                ),
+                check_openai,
+            ),
             Case(
                 "openai_chat_thinking_edges",
                 st.tuples(st.just(openai.CHAT), _thinking_chat, st.booleans()),

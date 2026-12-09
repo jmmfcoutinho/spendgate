@@ -8,6 +8,7 @@ raise a hold and never lower it.
 from dataclasses import dataclass, field
 from decimal import Decimal
 
+from spendgate.core.heuristic import utf8_bound
 from spendgate.core.sent import Counted
 from spendgate.core.text_count import Counter, Text
 
@@ -42,6 +43,16 @@ class Input:
     image_bytes: int = 0  # image payloads, held as image tokens and not as text
     wire_bytes: int = 0  # the body as it is sent: the hard bound is never below it
     sent: Counted | None = None  # what a converting adapter sends
+    safety: int = 25  # the margin `input_counts` adds, which `add_opaque` needs per text
+    opaque_tokens: int = 0  # history fields, each at its bytes or margined count (ADR-0061)
+    opaque_bytes: int = 0
+
+    def add_opaque(self, text: str) -> None:
+        """A text the provider may bill above what it shows (thinking and its signatures): held
+        at the larger of its UTF-8 bytes and its margined count, each text apart (M-42)."""
+        size = utf8_bound(text)
+        self.opaque_bytes += size
+        self.opaque_tokens += max(size, _margined(self.plain.counter.text(text), self.safety))
 
 
 def _overhead(acc: Input) -> int:
@@ -50,9 +61,9 @@ def _overhead(acc: Input) -> int:
     return REQUEST_OVERHEAD_TOKENS + MESSAGE_OVERHEAD_TOKENS * acc.messages + tools + schema
 
 
-def new_input(counter: Counter) -> Input:
+def new_input(counter: Counter, safety: int = 25) -> Input:
     """One counter for both bodies: they share most texts, and each is counted once."""
-    return Input(Text(counter), Text(counter))
+    return Input(Text(counter), Text(counter), safety=safety)
 
 
 def input_counts(acc: Input, safety: int, per_image: int) -> tuple[int, int]:
@@ -67,8 +78,13 @@ def input_counts(acc: Input, safety: int, per_image: int) -> tuple[int, int]:
     bound = max(acc.plain.bound, sent.plain.bound)
     bound += max(acc.structured.bound, sent.structured.bound) + _overhead(acc)
     image_bytes = acc.image_bytes if acc.sent is None else sent.image_bytes
-    bound = max(bound + acc.fixed_tokens, acc.wire_bytes - image_bytes)
+    bound = max(bound + acc.fixed_tokens + acc.opaque_bytes, acc.wire_bytes - image_bytes)
     images = per_image * max(acc.images, sent.images)
-    # Only counted text takes the margin; images and token ids are already worst-case or exact.
-    tokens = -(-text * (100 + safety) // 100) + acc.fixed_tokens
+    # Only counted text takes the margin; images and token ids are already worst-case or exact,
+    # and opaque texts took theirs one by one.
+    tokens = _margined(text, safety) + acc.fixed_tokens + acc.opaque_tokens
     return tokens + images, bound + images
+
+
+def _margined(tokens: int, safety: int) -> int:
+    return -(-tokens * (100 + safety) // 100)

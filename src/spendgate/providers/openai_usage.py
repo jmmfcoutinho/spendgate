@@ -9,7 +9,8 @@ transcription. The input and output counters are required (embeddings have no ou
 one is unreadable, never 0, or a call that produced output would book as free. The detail
 counters are optional, since most answers have no cached, reasoning or audio part, but a present
 one must be a count. A transcription's input is audio but for what its answer calls text: audio
-costs more, and which tokens are audio is not for us to guess (M-40).
+costs more, and which tokens are audio is not for us to guess (M-40). Cache writes are the largest
+count any field the answer has for them gives, wherever a LiteLLM proxy puts them (M-50).
 
 Chat and Responses usage carries the service tier the answer names (M-46): a plain answer's, the
 usage chunk's (every chat chunk that names one must name the same), or the terminal Responses
@@ -84,6 +85,27 @@ def _details(usage: Mapping[str, Json], *keys: str) -> Mapping[str, Json]:
 
 
 _INPUT_DETAILS = ("prompt_tokens_details", "input_tokens_details", "input_token_details")
+# Where an answer may count cache writes (M-50, ADR-0060): OpenAI's name, and the one a LiteLLM
+# proxy gives for an Anthropic model (1.95.0 and later send both, 1.80.0 to 1.94.0 only the second;
+# read in its source), each with its split by lifetime.
+_WRITES = ("cache_write_tokens", "cache_creation_tokens")
+_WRITE_SPLITS = ("cache_write_tokens_details", "cache_creation_token_details")
+
+
+def _writes(u: Mapping[str, Json], inp: Mapping[str, Json]) -> tuple[int, int]:
+    """Cache writes, the largest count any field gives, and how many of them may be outside the
+    input total: those only the top-level `cache_creation_input_tokens` names.
+
+    LiteLLM before 1.80.0 names writes only there; 1.72.0 and 1.76.0 leave them out of
+    `prompt_tokens`, 1.60.0 counts them in it (read in its source). Taking them as outside books
+    the second too high by their input price, never the first too low.
+    """
+    named = max(_count(inp, key) for key in _WRITES)
+    for key in _WRITE_SPLITS:
+        split = _details(inp, key)
+        named = max(named, sum(_count(split, k) for k in split if k.endswith("_tokens")))
+    top = _count(u, "cache_creation_input_tokens")
+    return max(named, top), max(top - named, 0)
 
 
 def _text_usage(
@@ -95,17 +117,23 @@ def _text_usage(
     """
     inp = _details(u, *_INPUT_DETAILS)
     out = _details(u, "completion_tokens_details", "output_tokens_details")
-    total = _count(u, in_key, required=True)
+    written, outside = _writes(u, inp)
+    total = _count(u, in_key, required=True) + outside
+    cached = _count(inp, "cached_tokens", null_is_zero=True)
+    if not audio and "cache_creation_input_tokens" in u and "text_tokens" in inp:
+        # LiteLLM's answer for an Anthropic model: its `text_tokens` is the plain input, beside the
+        # reads and writes (read in its source). OpenAI's own `text_tokens` overlaps its cached
+        # tokens, and OpenAI sends no top-level writes, so it is not read so (M-50).
+        total = max(total, _count(inp, "text_tokens", null_is_zero=True) + cached + written)
     audio_in = _spoken(inp, total) if audio else _count(inp, "audio_tokens")
     audio_out = _count(out, "audio_tokens")
-    cached = _count(inp, "cached_tokens", null_is_zero=True)
     return Usage(
         input_tokens=max(total - audio_in, 0),
         output_tokens=max((_count(u, out_key, required=True) if out_key else 0) - audio_out, 0),
         # Cached tokens are counted over text and audio together. Those that may be audio get no
         # discount, so that what is booked is never below the bill, however they were split (M-41).
         cached_input_tokens=max(cached - audio_in, 0),
-        cache_write_tokens=_count(inp, "cache_write_tokens"),
+        cache_write_tokens=written,
         reasoning_tokens=_count(out, "reasoning_tokens"),
         audio_input_tokens=audio_in,
         audio_output_tokens=audio_out,

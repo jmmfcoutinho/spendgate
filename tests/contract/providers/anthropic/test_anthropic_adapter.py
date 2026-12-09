@@ -59,9 +59,10 @@ def sdk(name: str) -> tuple[dict[str, Json], dict[str, str]]:
 
 
 def request(body: Mapping[str, Json], headers: Mapping[str, str] | None = None) -> CleanRequest:
+    """As the pipeline builds it for a bundled entry, whose write price is the 1-hour one (M-51)."""
     return CleanRequest(
         "/v1/messages", str(body.get("model", "")), body, body.get("stream") is True, headers or {},
-        output_ceiling=ceiling_of(body),
+        output_ceiling=ceiling_of(body), cache_write_priced=True, cache_write_one_hour=True,
     )  # fmt: skip
 
 

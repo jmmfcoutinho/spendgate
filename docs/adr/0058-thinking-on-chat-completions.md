@@ -1,7 +1,10 @@
 # ADR-0058: `thinking` on chat completions to an OpenAI-compatible server
 
 **Status:** Proposed; amended 2026-12-09: `display` is `summarized`, `omitted` or null, the values of
-Anthropic's Messages API reference (any string before; the beta `updates` is refused)
+Anthropic's Messages API reference (any string before; the beta `updates` is refused); amended
+2026-12-09: `type` may also be `between_tools`, and each type takes only the fields that reference
+gives it (`ThinkingConfig*`); amended by [ADR-0061](0061-message-history-and-prompt-caching-on-chat.md):
+`display` may also be the beta `updates`
 **Date:** 2026-12-09
 
 ## Context

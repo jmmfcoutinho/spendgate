@@ -1,0 +1,60 @@
+{
+ "recorded": "LiteLLM SDK 1.113.0, model litellm_proxy/anthropic/claude-sonnet-5-5, case agent_turn_sonnet: the bodies it sent to an OpenAI-compatible server. Every id, signature and text is fake.",
+ "bodies": [
+  {
+   "model": "anthropic/claude-sonnet-5-5",
+   "messages": [
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "You are a test agent.",
+       "cache_control": {
+        "type": "ephemeral"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "temperature": 1,
+   "max_tokens": 16000,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_status",
+      "description": "Status of a service",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "service": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "service"
+       ],
+       "additionalProperties": false
+      },
+      "strict": true
+     }
+    }
+   ],
+   "tool_choice": "auto",
+   "parallel_tool_calls": true,
+   "reasoning_effort": "medium",
+   "stream": true,
+   "stream_options": {
+    "include_usage": true
+   },
+   "thinking": {
+    "type": "adaptive"
+   }
+  }
+ ]
+}

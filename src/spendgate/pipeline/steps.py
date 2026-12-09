@@ -289,7 +289,15 @@ def _clean_request(
         "chatcmpl-" + ctx.request_id.removeprefix("sg_req_"),
         ctx.now // _MS,
         held,
+        cache_write_priced=entry.meters.cache_write_per_mtok is not None,
+        cache_write_one_hour=_one_hour_writes(entry),
     )
+
+
+def _one_hour_writes(entry: PriceEntry) -> bool:
+    """Whether the entry's cache write price covers a 1-hour write, billed at twice the input."""
+    write, plain = entry.meters.cache_write_per_mtok, entry.meters.input_per_mtok
+    return write is not None and plain is not None and write >= 2 * plain
 
 
 def _price(

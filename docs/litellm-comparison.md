@@ -90,7 +90,11 @@ keep the money right:
    several models, take the highest price for each meter (input, cached input, output and any
    other meter) and the largest `max_output_tokens` across all of them, even when no single model
    has that combination: spendgate cannot see which one LiteLLM chose, so the entry must cover the
-   worst of each.
+   worst of each. For an Anthropic model include `cache_write_per_mtok` at the 1-hour price, as its
+   bundled entry has it: LiteLLM can cache prompts by itself, and the cache writes it reports are
+   booked at that price, or cost at least the hold on an entry without one, which can be half the
+   bill (M-50, [ADR-0060](adr/0060-cache-writes-wherever-they-are-reported.md)). `check-config`,
+   `serve` and library mode warn at start about each such route.
 3. **Disable LiteLLM's cross-model fallbacks for those routes.** A fallback to another model is
    billed at that model's price while spendgate charges the price of the route. Leave the groups
    out of LiteLLM's `fallbacks`, `context_window_fallbacks`, `content_policy_fallbacks` and
@@ -170,6 +174,14 @@ models:
   an OpenAI-compatible server and forwarded as sent. `budget_tokens` must be below the output
   ceiling, and the hold is sized on the ceiling as without it (M-48,
   [ADR-0058](adr/0058-thinking-on-chat-completions.md)).
+- **Agent loops.** An app may append the model's answer to its history as LiteLLM returned it:
+  Claude's `reasoning_content`, `thinking_blocks` and `provider_specific_fields`, and Gemini 3's
+  thought signatures on tool calls, are accepted on assistant messages and held at no less than
+  their bytes (M-42, [ADR-0061](adr/0061-message-history-and-prompt-caching-on-chat.md)).
+- **Prompt caching.** `cache_control` on content parts, messages and tools is accepted only on a
+  route whose catalog entry prices `cache_write_per_mtok`; a `ttl: 1h` mark needs that price at
+  least twice the input price (the one-hour write price). Elsewhere it is refused before the hold (M-51,
+  [ADR-0061](adr/0061-message-history-and-prompt-caching-on-chat.md)).
 - **Sessions.** Send the `X-Spendgate-Session` header on each call, for example with the LiteLLM
   SDK's `extra_headers` argument, for session limits to apply.
 

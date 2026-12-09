@@ -179,6 +179,12 @@ class CleanRequest:
     # (`service_tier` on OpenAI's own hosts, ADR-0053) within `max_sent_bytes` (M-42); empty for
     # direct callers.
     wire: bytes = field(default=b"", repr=False)
+    # Set by the pipeline from the route's catalog entry: it prices cache writes, so a chat body may
+    # mark blocks for caching (M-51, ADR-0061). False for direct callers: such marks are refused.
+    cache_write_priced: bool = False
+    # Its cache write price is at least twice its input price, what a 1-hour write is billed: only
+    # then may a mark ask for `ttl: 1h` (M-51). False for direct callers.
+    cache_write_one_hour: bool = False
 
     @property
     def max_sent_bytes(self) -> int:

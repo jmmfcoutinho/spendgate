@@ -87,11 +87,38 @@ async def test_m48_a_thinking_object_outside_the_allowlist_is_refused_before_any
         ({"type": "enabled", "budget_tokens": "64"}, "thinking.budget_tokens"),
         ({"type": "enabled", "display": 1}, "thinking.display"),
         ({"type": "adaptive", "display": "full"}, "thinking.display"),
-        ({"type": "adaptive", "display": "updates"}, "thinking.display"),  # a beta value
+        ({"type": "adaptive", "display": "Updates"}, "thinking.display"),
+        ({"type": "disabled", "display": "updates"}, "thinking.display"),
+        # Fields a type does not take in Anthropic's reference (`ThinkingConfig*`).
+        ({"type": "adaptive", "budget_tokens": 8}, "thinking.budget_tokens"),
+        ({"type": "disabled", "display": "omitted"}, "thinking.display"),
+        ({"type": "between_tools", "budget_tokens": 8}, "thinking.budget_tokens"),
+        ({"type": "between_tools", "display": "summarized"}, "thinking.display"),
     ]
     async with open_stack(tmp_path, models=ROUTES) as s:
         for thinking, param in cases:
             await refused_before_any_hold(s, "alpha", thinking, param)
+
+
+@async_test
+async def test_m48_every_thinking_type_anthropic_documents_is_forwarded_as_sent(
+    tmp_path: Path,
+) -> None:
+    """`between_tools` is Claude Sonnet 5.5's lowest setting: it rejects `disabled`."""
+    shapes: list[dict[str, object]] = [
+        {"type": "enabled", "budget_tokens": 16, "display": "summarized"},
+        {"type": "adaptive", "display": "omitted"},
+        {"type": "adaptive", "display": "updates"},  # beta: the server adds its header
+        {"type": "enabled", "budget_tokens": 16, "display": "updates"},
+        {"type": "adaptive"},
+        {"type": "disabled"},
+        {"type": "between_tools"},
+    ]
+    async with open_stack(tmp_path, models=ROUTES) as s:
+        for thinking in shapes:
+            resp = await s.chat("alpha", thinking=thinking)
+            assert resp.status_code == 200, (thinking, resp.text)
+            assert s.fake.requests[-1].json()["thinking"] == thinking
 
 
 @async_test

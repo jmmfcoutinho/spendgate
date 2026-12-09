@@ -11,7 +11,15 @@ from dataclasses import astuple, dataclass, field, replace
 from decimal import ROUND_CEILING, Decimal
 
 from spendgate.core.catalog import Catalog, PriceEntry
-from spendgate.core.cost import UnpricedUsage, Usage, actual_cost, tier_factor, unnamed_tier
+from spendgate.core.cost import (
+    UnpricedUsage,
+    Usage,
+    actual_cost,
+    parts_above_input,
+    tier_factor,
+    unnamed_tier,
+    unpriced_writes,
+)
 from spendgate.core.failures import CallErrorCode
 from spendgate.core.money import INT64_MAX, Money
 from spendgate.core.outcomes import Least, Outcome, charge
@@ -53,8 +61,9 @@ class Reading:
 
     `cost` None means "charge the full hold": no usage, a meter the entry cannot price, or
     (`absurd`) usage the ledger cannot store. An absurd reading keeps no usage at all. `unsure`:
-    the answer names a service tier its entry cannot price, so the call costs at least the hold
-    (M-46).
+    the answer names a service tier (M-46), or through an OpenAI-compatible server cache writes its
+    entry cannot price or reads and writes above its input (M-50), so the call costs at least the
+    hold.
     """
 
     usage: Usage | None = None
@@ -168,7 +177,8 @@ def read_usage(
     """Price reported usage once. Anything unreadable or unstorable charges the full hold.
 
     `openai_host`: the deployment is on OpenAI's own host, where an answer that names no service
-    tier is priced by `unnamed_tier` (M-46).
+    tier is priced by `unnamed_tier` (M-46), and where cache counts the entry cannot book do not
+    raise the cost to the hold (`unpriced_writes`, `parts_above_input`, M-50).
 
     A meter the entry cannot price keeps the usage for the record but no cost. Usage whose
     counters or price do not fit the ledger's int64 is `absurd` (C-22, M-03): the hold is charged
@@ -190,7 +200,10 @@ def read_usage(
     if max(native.nano, cost.nano) > INT64_MAX:
         return Reading(absurd=True)
     _, sure = tier_factor(entry, usage.service_tier)
-    return Reading(usage, native, cost, unsure=not sure)
+    cache = unpriced_writes(entry, usage, openai_host=openai_host) or parts_above_input(
+        entry, usage, openai_host=openai_host
+    )
+    return Reading(usage, native, cost, unsure=not sure or cache)
 
 
 def at_tier(hold: Money, factor: Decimal) -> Money:

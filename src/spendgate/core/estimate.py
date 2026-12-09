@@ -77,6 +77,10 @@ _PART_LISTS = ("content", "output")
 # Encrypted or signed fields the validators accept, per part type: opaque to any tokenizer, so
 # counted at their bytes (the plaintext's tokens are at most its bytes, at most the ciphertext's).
 _OPAQUE = {"thinking": "signature", "redacted_thinking": "data", "reasoning": "encrypted_content"}
+# Chat history fields an app sends back as LiteLLM returned them (ADR-0061): thinking text, signed
+# thinking blocks and Gemini's thought signatures. A provider may bill the thinking a signature
+# stands for, so each whole value is held at the larger of its bytes and the margined count (M-42).
+_OPAQUE_FIELDS = frozenset({"reasoning_content", "thinking_blocks", "thought_signature"})
 
 
 class _Invalid(Exception):
@@ -112,6 +116,23 @@ def _json_text(value: object, acc: Input, param: str, *, structured: bool = Fals
         (acc.structured if structured else acc.plain).add_json(value)
     except (TypeError, ValueError) as exc:
         raise _Invalid(param, f"{param} is not valid JSON: {exc}") from exc
+
+
+def _opaque(value: object, acc: Input, param: str, depth: int) -> None:
+    """Every key and leaf below `value` into the opaque text, each counted apart (ADR-0061)."""
+    if depth > MAX_DEPTH:
+        raise _Invalid(param, f"{param} is nested too deeply")
+    if isinstance(value, str):
+        acc.add_opaque(value)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            acc.add_opaque(str(key))
+            _opaque(item, acc, param, depth + 1)
+    elif isinstance(value, list | tuple):
+        for item in value:
+            _opaque(item, acc, param, depth + 1)
+    else:  # a number, boolean or null: counted as the text it serialises to
+        acc.add_opaque(json.dumps(value))
 
 
 def _walk(value: object, acc: Input, param: str, depth: int = 0, *, part: bool = False) -> None:
@@ -157,6 +178,8 @@ def _walk_fields(
                 _walk(element, acc, param, depth + 2, part=True)
         elif key == opaque and isinstance(item, str):
             acc.fixed_tokens += utf8_bound(item)  # ciphertext bytes bound the plaintext's tokens
+        elif key in _OPAQUE_FIELDS:
+            _opaque(item, acc, param, depth + 1)
         elif obj_type == "tool_use" and key == "input":
             _json_text(item, acc, param)  # any JSON, image-shaped or not: its text is billed
         else:
@@ -403,7 +426,7 @@ def estimate(  # noqa: PLR0913 - keyword-only knobs of one pure function
     ceiling = _held_or_resolved(kind, body, entry, key_max_output_tokens, output_ceiling)
     if isinstance(ceiling, Refusal):
         return ceiling
-    acc = new_input(Counter(tokenizer))
+    acc = new_input(Counter(tokenizer), safety)
     try:
         characters = _collect(kind, body, acc)
         characters = max(characters, _count_sent(kind, body, render, acc))

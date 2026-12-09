@@ -1,0 +1,95 @@
+{
+ "recorded": "LiteLLM SDK 1.113.0, model litellm_proxy/gemini/gemini-3.1-pro-preview, case append_model_dump: the bodies it sent to an OpenAI-compatible server. Every id, signature and text is fake.",
+ "bodies": [
+  {
+   "model": "gemini/gemini-3.1-pro-preview",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test agent."
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "max_tokens": 4096,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_status",
+      "description": "Status of a service",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "service": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "service"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  {
+   "model": "gemini/gemini-3.1-pro-preview",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test agent."
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "provider_specific_fields": {
+        "thought_signature": "c2lnLWZha2UtZ2VtaW5pLTAwMDA="
+       },
+       "function": {
+        "arguments": "{\"service\": \"db\"}",
+        "name": "get_status"
+       },
+       "id": "call_fake01__thought__c2lnLWZha2UtZ2VtaW5pLTAwMDA=",
+       "type": "function"
+      }
+     ],
+     "reasoning_content": "Checking the db."
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "call_fake01__thought__c2lnLWZha2UtZ2VtaW5pLTAwMDA=",
+     "content": "db is up"
+    }
+   ],
+   "max_tokens": 4096,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_status",
+      "description": "Status of a service",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "service": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "service"
+       ]
+      }
+     }
+    }
+   ]
+  }
+ ]
+}

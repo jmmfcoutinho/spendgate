@@ -33,7 +33,10 @@ Rules the pipeline relies on:
   (cached, reasoning, audio) may be absent, but a present one must be a non-negative int. A
   `null` optional counter is unreadable too, unless it can only lower the cost (cache reads):
   reading that one as 0 over-charges, which is safe. A null counter that can raise the cost
-  (audio, cache writes, reasoning) or a null required counter makes the usage `None`.
+  (audio, cache writes, reasoning) or a null required counter makes the usage `None`. Where an
+  answer can count one thing in several fields (OpenAI-shaped cache writes, M-50), take the largest;
+  behind an OpenAI-compatible server, parts counted inside a total that add up to more than the
+  total make the call cost at least the hold (`core.cost.parts_above_input`, M-50).
 - **A relay's `usage()` returns final usage only.** That is the end-of-stream usage (a usage-only
   chunk, a terminal event, the totals sent with the finish reason), never a running total from
   mid-stream: a stream cut, cancelled or stopped before the final usage arrived must return

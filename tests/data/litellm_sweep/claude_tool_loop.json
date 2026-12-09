@@ -1,0 +1,116 @@
+{
+ "recorded": "LiteLLM SDK 1.113.0, model litellm_proxy/anthropic/claude-sonnet-5-5, case real_loop: the bodies it sent to an OpenAI-compatible server. Every id, signature and text is fake.",
+ "bodies": [
+  {
+   "model": "anthropic/claude-sonnet-5-5",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test agent."
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "max_tokens": 4096,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_status",
+      "description": "Status of a service",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "service": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "service"
+       ]
+      }
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive"
+   }
+  },
+  {
+   "model": "anthropic/claude-sonnet-5-5",
+   "messages": [
+    {
+     "role": "system",
+     "content": "You are a test agent."
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "content": "Checking.",
+     "role": "assistant",
+     "tool_calls": [
+      {
+       "function": {
+        "arguments": "{\"service\": \"db\"}",
+        "name": "get_status"
+       },
+       "id": "toolu_fake01",
+       "type": "function"
+      }
+     ],
+     "reasoning_content": "Let me check the db.",
+     "thinking_blocks": [
+      {
+       "type": "thinking",
+       "thinking": "Let me check the db.",
+       "signature": "sig-fake-0000"
+      }
+     ],
+     "provider_specific_fields": {
+      "citations": null,
+      "thinking_blocks": [
+       {
+        "type": "thinking",
+        "thinking": "Let me check the db.",
+        "signature": "sig-fake-0000"
+       }
+      ]
+     }
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "toolu_fake01",
+     "content": "db is up"
+    }
+   ],
+   "max_tokens": 4096,
+   "tools": [
+    {
+     "type": "function",
+     "function": {
+      "name": "get_status",
+      "description": "Status of a service",
+      "parameters": {
+       "type": "object",
+       "properties": {
+        "service": {
+         "type": "string"
+        }
+       },
+       "required": [
+        "service"
+       ]
+      }
+     }
+    }
+   ],
+   "thinking": {
+    "type": "adaptive"
+   }
+  }
+ ]
+}

@@ -3,8 +3,9 @@
 Request side: per-endpoint allowlists (protocol.md section 2). `validate` is pure and returns the
 refusal the pipeline sends before routing; `rebuild` copies only validated fields and applies the
 forced ones, so the raw client body is never forwarded. Response side: usage readers, the stream
-usage collector and the error mapping. It imports only `core` and the port: adapters may not
-import each other, so what two of them need lives here.
+usage collector and the error mapping. It imports only `core`, the port and the shared helpers
+(`openai_fields`, `cache_control`): adapters may not import each other, so what two of them need
+lives here.
 """
 
 import json
@@ -17,8 +18,9 @@ from typing import NoReturn
 from spendgate.core.audio import AudioError, measure
 from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
-from spendgate.core.media import IMAGE_URL_RULE, inline_image, is_remote
 from spendgate.core.sent import Sent
+from spendgate.providers import openai_fields as fields
+from spendgate.providers.cache_control import check_cache_control
 from spendgate.providers.port import (
     CleanRequest,
     Json,
@@ -51,7 +53,8 @@ _CHAT_KEYS = frozenset(
         "model", "messages", "max_tokens", "max_completion_tokens", "stop", "seed", "n",
         "presence_penalty", "frequency_penalty", "logit_bias", "logprobs", "top_logprobs",
         "response_format", "parallel_tool_calls", "reasoning_effort", "verbosity",
-        "stream_options", "store", "modalities", "thinking", *_COMMON_SAMPLING,
+        "stream_options", "store", "modalities", "thinking", "top_k", "prompt_cache_key",
+        "safety_identifier", "output_config", *_COMMON_SAMPLING,
     }
 )  # fmt: skip
 _RESPONSES_KEYS = frozenset(
@@ -89,8 +92,10 @@ _TOOL_STRINGS = frozenset({"none", "auto", "required"})
 _VOICE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _LANGUAGE = re.compile(r"[a-z]{2,3}")
 _MAX_SPEECH_CHARS = 4096
-# Image detail levels the OpenAI vision guide documents; an unknown one could bill more (M-14).
-_DETAIL = frozenset({"auto", "low", "high", "original"})
+_MESSAGE_KEYS = frozenset(
+    {"role", "content", "name", "tool_calls", "tool_call_id", "refusal", "cache_control"}
+)
+_ASSISTANT_KEYS = _MESSAGE_KEYS | fields.ASSISTANT_KEYS
 
 
 def _obj(value: Json, param: str) -> Body:
@@ -112,18 +117,7 @@ def _only(obj: Body, allowed: Collection[str], param: str = "") -> None:
             _refuse(name, _REFUSED_WHY.get(key, "is not supported"))
 
 
-def _one_of(value: Json, allowed: Collection[str], param: str) -> None:
-    if not isinstance(value, str) or value not in allowed:
-        _refuse(param, f"must be one of {', '.join(sorted(allowed))}")
-
-
-def _data_url(value: Json, param: str, *, remote_ok: bool) -> None:
-    # Remote media would make the provider fetch a client-chosen URL (SSRF). Inline media must be
-    # an image even with `remote_ok`: only images are priced (M-14), video or PDF bills far more.
-    if remote_ok and isinstance(value, str) and is_remote(value):
-        return
-    if inline_image(value) is None:
-        _refuse(param, IMAGE_URL_RULE)
+_one_of = fields.one_of
 
 
 # --- shared pieces -------------------------------------------------------------------------------
@@ -142,8 +136,10 @@ def _tools(tools: Json, *, flat: bool) -> None:
         if flat:
             _only(tool, {"type", "name", "description", "parameters", "strict"}, param)
         else:
-            _only(tool, {"type", "function"}, param)
+            _only(tool, {"type", "function", "cache_control"}, param)
             _function(_obj(tool.get("function"), f"{param}.function"), f"{param}.function")
+            if "cache_control" in tool:
+                check_cache_control(tool["cache_control"], f"{param}.cache_control")
 
 
 def _tool_choice(choice: Json, *, flat: bool) -> None:
@@ -173,23 +169,24 @@ def _chat_part(raw: Json, param: str, *, remote_ok: bool) -> None:
     part = _obj(raw, param)
     kind = part.get("type")
     if kind == "text":
-        _only(part, {"type", "text"}, param)
+        _only(part, {"type", "text", "cache_control"}, param)
     elif kind == "image_url":
-        _only(part, {"type", "image_url"}, param)
-        image = _obj(part.get("image_url"), f"{param}.image_url")
-        _only(image, {"url", "detail"}, f"{param}.image_url")
-        _data_url(image.get("url"), f"{param}.image_url.url", remote_ok=remote_ok)
-        if "detail" in image:
-            _one_of(image["detail"], _DETAIL, f"{param}.image_url.detail")
-    else:  # input_audio and file parts land here
+        _only(part, {"type", "image_url", "cache_control"}, param)
+        fields.image_url(part.get("image_url"), f"{param}.image_url", remote_ok=remote_ok)
+    else:  # input_audio, file and document parts land here
         _refuse(f"{param}.type", "must be text or image_url")
+    if "cache_control" in part:  # priced or not: `OpenAIWire._check` (M-51)
+        check_cache_control(part["cache_control"], f"{param}.cache_control")
 
 
 def _chat_message(raw: Json, i: int, *, remote_ok: bool) -> None:
     param = f"messages[{i}]"
     msg = _obj(raw, param)
-    _only(msg, {"role", "content", "name", "tool_calls", "tool_call_id", "refusal"}, param)
+    _only(msg, _ASSISTANT_KEYS if msg.get("role") == "assistant" else _MESSAGE_KEYS, param)
     _one_of(msg.get("role"), _ROLES, f"{param}.role")
+    fields.assistant_fields(msg, param)
+    if "cache_control" in msg:
+        check_cache_control(msg["cache_control"], f"{param}.cache_control")
     content = msg.get("content")
     if isinstance(content, list):
         for j, part in enumerate(content):
@@ -197,9 +194,12 @@ def _chat_message(raw: Json, i: int, *, remote_ok: bool) -> None:
     elif content is not None and not isinstance(content, str):
         _refuse(f"{param}.content", "must be a string or a list of parts")
     for k, call in enumerate(_list(msg.get("tool_calls", []), f"{param}.tool_calls")):
-        c = _obj(call, f"{param}.tool_calls[{k}]")
-        _only(c, {"id", "type", "function"}, f"{param}.tool_calls[{k}]")
-        _only(_obj(c.get("function"), f"{param}.tool_calls[{k}].function"), {"name", "arguments"})
+        where = f"{param}.tool_calls[{k}]"
+        c = _obj(call, where)
+        _only(c, {"id", "type", "function", "provider_specific_fields"}, where)
+        function = _obj(c.get("function"), f"{where}.function")
+        _only(function, {"name", "arguments"}, f"{where}.function")
+        fields.tool_call_fields(c, where)
 
 
 def _chat(body: Body, *, remote_ok: bool) -> None:
@@ -223,6 +223,7 @@ def _chat(body: Body, *, remote_ok: bool) -> None:
         _tools(body["tools"], flat=False)
     if "tool_choice" in body:
         _tool_choice(body["tool_choice"], flat=False)
+    fields.chat_params(body)
     if "stream_options" in body:
         opts = _obj(body["stream_options"], "stream_options")
         _only(opts, {"include_usage"}, "stream_options")
@@ -273,9 +274,9 @@ def _response_parts(parts: list[Json], param: str, *, remote_ok: bool) -> None:
             _refuse(f"{param}[{j}].type", "is not a supported content part")  # input_file too
         _only(p, _PART_KEYS[ptype], f"{param}[{j}]")
         if ptype == "input_image":
-            _data_url(p.get("image_url"), f"{param}[{j}].image_url", remote_ok=remote_ok)
+            fields.data_url(p.get("image_url"), f"{param}[{j}].image_url", remote_ok=remote_ok)
             if "detail" in p:
-                _one_of(p["detail"], _DETAIL, f"{param}[{j}].detail")
+                _one_of(p["detail"], fields.DETAIL, f"{param}[{j}].detail")
 
 
 def _responses(body: Body, *, remote_ok: bool) -> None:

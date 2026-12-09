@@ -66,8 +66,11 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | `per_image` | per image | `images` (refused in every mode: see the mode rules) |
 
 Fallbacks when a meter is absent (never free): cached tokens bill at `input_per_mtok`; cache-write
-tokens at `input_per_mtok`, which is below the bill of a provider that charges a premium for writes, so
-price the meter for such a model (an `anthropic` entry must; give the 1-hour price, which nothing checks, M-27); reasoning tokens stay inside `output_tokens` at `output_per_mtok`.
+tokens at `input_per_mtok`, which is below the bill of a provider that charges a premium for writes; on
+an `openai` deployment off OpenAI's own hosts (a LiteLLM proxy) such a call costs at least its hold as well,
+and `check-config` and `serve` warn about the route (M-50). Price the meter for such a model, an `openai/...` override for a model behind a LiteLLM proxy
+included (an `anthropic` entry must; give the 1-hour price, which nothing checks, M-27; all writes are
+booked at it, M-50); reasoning tokens stay inside `output_tokens` at `output_per_mtok`.
 Provider adapters normalise usage into this partition (text counters include their cached subsets;
 audio counters are separate), so no token is billed twice. An unknown audio/text split is the adapter's
 job to resolve to the dearer meter.

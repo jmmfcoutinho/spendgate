@@ -18,6 +18,7 @@ from spendgate.core.media import IMAGE_MIME_TYPES, is_base64
 from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
+from spendgate.providers.cache_control import check_cache_control, check_one_hour
 from spendgate.providers.port import (
     AuthMode,
     CleanRequest,
@@ -141,13 +142,6 @@ def _number(value: Json, path: str, *, integer: bool = False) -> None:
         raise Untranslatable(f"{path} must be a number", path)
 
 
-def _cache_control(value: Json, path: str) -> None:
-    cc = _obj(value, path)
-    _only(cc, frozenset({"type", "ttl"}), path)
-    if cc.get("type") != "ephemeral" or cc.get("ttl", "5m") not in ("5m", "1h"):
-        raise Untranslatable(f"{path} must be ephemeral with ttl 5m or 1h", path)
-
-
 def _block(value: Json, path: str, *, kinds: frozenset[str]) -> None:
     block = _obj(value, path)
     kind = block.get("type")
@@ -155,7 +149,7 @@ def _block(value: Json, path: str, *, kinds: frozenset[str]) -> None:
         raise Untranslatable(f"{path}.type is not supported", f"{path}.type")
     _only(block, _BLOCK_KEYS[kind], path)
     if "cache_control" in block:
-        _cache_control(block["cache_control"], f"{path}.cache_control")
+        check_cache_control(block["cache_control"], f"{path}.cache_control")
     if kind == "image":  # url and file sources would make Anthropic fetch from the network
         source = _obj(block.get("source"), f"{path}.source")
         _only(source, frozenset({"type", "media_type", "data"}), f"{path}.source")
@@ -197,7 +191,7 @@ def _tools(value: Json) -> None:
         if tool.get("type", "custom") != "custom":
             raise Untranslatable("only custom tools are supported", f"{path}.type")
         if "cache_control" in tool:
-            _cache_control(tool["cache_control"], f"{path}.cache_control")
+            check_cache_control(tool["cache_control"], f"{path}.cache_control")
 
 
 def _small_objects(body: Mapping[str, Json]) -> None:
@@ -373,6 +367,7 @@ class AnthropicProvider:
             version = _version(req.headers, self._config)
             _betas(req.headers, self._config)
             _body(req.body, version)
+            check_one_hour(req)
         except Untranslatable as refused:
             return refused.refusal
         return None

@@ -14,6 +14,7 @@ from spendgate.core.errors import Refusal
 from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
+from spendgate.providers import openai_fields as fields
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers import openai_usage as wire
 from spendgate.providers.port import (
@@ -36,11 +37,18 @@ from spendgate.providers.sse import SseRelay
 # thinks, such as LiteLLM to Claude. Thinking tokens are output tokens, inside the one ceiling that
 # is held and forwarded (M-15); a budget below that ceiling keeps it so, whatever the server makes
 # of the field (M-48).
-_THINKING_KEYS = frozenset({"type", "budget_tokens", "display"})
-_THINKING_TYPES = ("enabled", "adaptive", "disabled")
-# The values of Anthropic's Messages API reference; its beta `updates` needs a beta header, so it
-# is left out (fail closed) until someone needs it.
-_THINKING_DISPLAYS = ("summarized", "omitted")
+# The fields each `type` takes in Anthropic's Messages API reference (`ThinkingConfig*`); any
+# other is refused here, before the hold, rather than by the provider behind the server (M-28).
+_THINKING_FIELDS: Mapping[str, frozenset[str]] = {
+    "enabled": frozenset({"type", "budget_tokens", "display"}),
+    "adaptive": frozenset({"type", "display"}),
+    "disabled": frozenset({"type"}),
+    "between_tools": frozenset({"type"}),  # Claude Sonnet 5.5's lowest setting
+}
+_THINKING_TYPES = tuple(_THINKING_FIELDS)
+# The values of Anthropic's Messages API reference and its beta `updates`, which the server must
+# send with its beta header. All three are billed alike: the full thinking, as output tokens.
+_THINKING_DISPLAYS = ("summarized", "omitted", "updates")
 
 
 def _check_thinking(req: CleanRequest) -> None:
@@ -50,14 +58,16 @@ def _check_thinking(req: CleanRequest) -> None:
     value = req.body["thinking"]
     if not isinstance(value, Mapping):
         raise Untranslatable("thinking must be an object", "thinking")
-    for key in value:
-        if key not in _THINKING_KEYS:
-            raise Untranslatable(f"thinking.{key} is not supported", f"thinking.{key}")
     kind = value.get("type")
-    if not isinstance(kind, str) or kind not in _THINKING_TYPES:
+    if not isinstance(kind, str) or kind not in _THINKING_FIELDS:
         raise Untranslatable(
             f"thinking.type must be one of {', '.join(_THINKING_TYPES)}", "thinking.type"
         )
+    for key in value:
+        if key not in _THINKING_FIELDS[kind]:
+            raise Untranslatable(
+                f"thinking.{key} is not supported with type {kind}", f"thinking.{key}"
+            )
     if value.get("display") is not None and value["display"] not in _THINKING_DISPLAYS:
         raise Untranslatable(
             f"thinking.display must be one of {', '.join(_THINKING_DISPLAYS)}", "thinking.display"
@@ -72,6 +82,31 @@ def _check_thinking(req: CleanRequest) -> None:
             raise Untranslatable(
                 "thinking.budget_tokens must be below the output ceiling", "thinking.budget_tokens"
             )
+
+
+def _check_cache_writes(req: CleanRequest) -> None:
+    """Raises `Untranslatable` for a cache mark the route's catalog entry cannot price (M-51).
+
+    The provider behind the server bills a cache write above the input price. The hold prices the
+    whole prompt at the dearest input meter, so it covers a prompt written in full only where the
+    entry has a cache write price; elsewhere the mark is refused before the hold.
+    """
+    if req.endpoint != shapes.CHAT:
+        return
+    if not req.cache_write_priced and (path := fields.cache_control_path(req.body)) is not None:
+        raise Untranslatable(
+            f"{path} needs a cache write price, and this model's catalog entry has none "
+            "(cache_write_per_mtok)",
+            path,
+        )
+    # A 1-hour write is billed at twice the input price; an entry priced for 5-minute writes
+    # (1.25 times) would hold and book it below its bill.
+    if not req.cache_write_one_hour and (path := fields.cache_control_path(req.body, "1h")):
+        raise Untranslatable(
+            f"{path} asks for a 1-hour cache write, which this model's catalog entry prices "
+            "below twice its input price (cache_write_per_mtok)",
+            path,
+        )
 
 
 class OpenAIWire:
@@ -99,6 +134,7 @@ class OpenAIWire:
         if "thinking" in req.body and not self._takes_thinking:
             raise Untranslatable(f"thinking is not supported by {self.name}", "thinking")
         _check_thinking(req)
+        _check_cache_writes(req)
 
     def _request(
         self, req: CleanRequest, url: str, auth: Mapping[str, str], model: str

@@ -255,6 +255,40 @@ def tier_factor(entry: PriceEntry, tier: str | None) -> tuple[Decimal, bool]:
     return max((Decimal(1), *(tiers or {}).values())), tiers is not None
 
 
+def compatible_server(entry: PriceEntry, *, openai_host: bool) -> bool:
+    """Where cache counts the entry cannot book make a call cost at least its hold (M-50).
+
+    Only an `openai` deployment off OpenAI's own hosts: a LiteLLM proxy or another compatible
+    server, which may serve a model that bills writes above the input price and counts them its
+    own way. OpenAI's own hosts, Azure OpenAI, Bedrock and the other adapters are booked as their
+    usage says (ADR-0042), as the maintainer decided (ADR-0060). Returning True here would apply
+    both rules (`unpriced_writes`, `parts_above_input`) to every adapter.
+    """
+    return entry.provider == "openai" and not openai_host
+
+
+def unpriced_writes(entry: PriceEntry, usage: Usage, *, openai_host: bool) -> bool:
+    """Reported cache writes that the entry gives no price for, where that matters (M-50).
+
+    `actual_cost` books them at the input price, its fallback. A provider that bills writes bills
+    them above it (Anthropic: 1.25 or 2 times), and the entry cannot say by how much, so such a
+    call also costs at least its hold (`pipeline.settle`), as a tier the entry cannot price does.
+    `openai_host`: the deployment is on OpenAI's own host (`compatible_server`).
+    """
+    unpriced = usage.cache_write_tokens > 0 and entry.meters.cache_write_per_mtok is None
+    return unpriced and compatible_server(entry, openai_host=openai_host)
+
+
+def parts_above_input(entry: PriceEntry, usage: Usage, *, openai_host: bool) -> bool:
+    """Reads and writes above the input total that should hold them, where that matters (M-50).
+
+    `_billable` then books the plain input as nothing: booked low, so such a call also costs at
+    least its hold (`pipeline.settle`). An answer whose counts add up never trips it.
+    """
+    above = usage.cached_input_tokens + usage.cache_write_tokens > usage.input_tokens
+    return above and compatible_server(entry, openai_host=openai_host)
+
+
 def actual_cost(entry: PriceEntry, usage: Usage) -> Money:
     """Cost of reported usage in the entry's currency (convert once with `Catalog.in_ledger`)."""
     lc = entry.long_context

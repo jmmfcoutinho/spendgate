@@ -6,17 +6,126 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
-**Upgrading from 0.9.0:** no ledger migration. One change can be noticed: a chat completion whose
-`thinking.display` is not `summarized`, `omitted` or null is now refused, where 0.9.0 forwarded any
-string; a null `display`, which 0.9.0 refused, is now accepted.
+## [0.9.1] - 2026-12-09
+
+A security release that also makes agent apps on LiteLLM work unchanged. Upgrade if an `openai`
+deployment points at a LiteLLM proxy or another OpenAI-compatible server rather than OpenAI's own
+hosts: the cache writes such a server reports could be booked below their bill, and if you route
+`/v1/messages` through your own `anthropic/...` catalog entries priced for 5-minute cache writes, a
+1-hour cache write could be too (see Security). Other setups were not found affected. Chat
+completions now accept what an agent app on the LiteLLM SDK sends in a tool loop (thinking history,
+Gemini 3 thought signatures), prompt caching where the route prices cache writes, `thinking`
+`between_tools` and a few more fields (see Added); they now check `thinking` and `reasoning_effort`
+values (see Changed). Read the note below before upgrading. No public issue is open. Two limits
+stay, both in ADR-0060: on an entry without `cache_write_per_mtok` the hold can be below the bill
+(now warned about at start), and a usage shape that LiteLLM 1.60.0 streams build would book reads
+low, though such streams are charged their hold as far as LiteLLM's source shows.
+
+**Upgrading from 0.9.0:** no ledger migration. Changes that can be noticed:
+
+- **Cache writes on an entry without a write price can cost the hold, behind an OpenAI-compatible
+  server.** On an `openai` deployment whose `base_url` is not OpenAI's own host (a LiteLLM proxy or
+  another compatible server), a call whose answer reports cache writes, on a catalog entry without
+  `cache_write_per_mtok`, now costs the larger of its hold and its usage. Most likely affected: an
+  `openai/...` override for an Anthropic model behind a LiteLLM proxy. Add `cache_write_per_mtok` to
+  such an entry, at the 1-hour price (twice the input price for the current Anthropic models; the
+  bundled `anthropic/...` entries have it), and its writes are booked at that price instead. A server
+  that bills writes at the input price can have `cache_write_per_mtok` at the input price. Calls
+  whose answers report no writes are unchanged, and on OpenAI's own hosts, Azure OpenAI and the other
+  providers an entry without a write price still books writes at its input price
+  ([ADR-0060](docs/adr/0060-cache-writes-wherever-they-are-reported.md)). `check-config`, `serve`
+  and library mode now warn about each such route whose entry has no `cache_write_per_mtok`: the
+  hold can be about half the bill for a long prompt written for 1 hour.
+- **Behind an OpenAI-compatible server, an answer whose input total is below its parts costs at
+  least the hold.** On the same deployments, usage that counts more cached and written tokens than
+  its input total (`prompt_tokens` or `input_tokens`) left the plain input unbooked; such a call now
+  costs the larger of its hold and its usage. A LiteLLM answer that names writes at the top and has
+  `text_tokens` is booked at least at that plain input. Answers whose counts fit are unchanged, and
+  so are OpenAI's own hosts and Azure OpenAI.
+- **`thinking` on chat.** A chat completion whose `thinking.display` is not `summarized`, `omitted`,
+  `updates` or null is now refused, where 0.9.0 forwarded any string; a null `display`, which 0.9.0
+  refused, is now accepted. `thinking.type` `between_tools` is accepted, and a `thinking` field the
+  type does not take in Anthropic's reference is refused.
+- **`reasoning_effort` on chat.** It must now be one of `none`, `minimal`, `low`, `medium`, `high`,
+  `xhigh` and `max`. An object or any other value, which 0.9.0 forwarded unchecked, is refused
+  `invalid_request` (`param` `reasoning_effort`) before the hold. Send one of those strings.
+- **Prompt caching on chat.** An app that marks blocks with `cache_control` on
+  `/v1/chat/completions` is served only on a route whose catalog entry prices
+  `cache_write_per_mtok`; on any other route the call is refused before the hold, as in 0.9.0. To
+  serve it, add the price to the route's entry. A mark with `ttl: 1h` is served only where that
+  price is at least twice the input price, what a one-hour write is billed; elsewhere it is refused
+  before the hold. Routes without cache marks are unchanged.
+- **Holds for agent loops** that send LiteLLM's thinking history back are larger: those fields are
+  held at their bytes. Charges are unchanged.
+
+### Security
+
+- A 1-hour cache write on `/v1/messages` is no longer held and booked below its bill. Anthropic bills
+  it at twice the input price; an operator's `anthropic/...` catalog entry with the 5-minute write
+  price (1.25 times) priced it below that. A `ttl: 1h` cache mark is now accepted only where the
+  entry's `cache_write_per_mtok` is at least twice its input price, and refused before the hold
+  elsewhere. The bundled Anthropic entries store the 1-hour price and are unchanged (M-51,
+  [ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
+- Cache writes reported by a LiteLLM proxy are booked at their price. Behind an `openai` deployment
+  that points at a LiteLLM proxy, the cache writes it reported for an Anthropic model were booked at
+  the plain input price, or not at all, while Anthropic bills them at 1.25 times the input price (5
+  minutes) or twice (1 hour); a budget could be passed by the difference. The reader took writes only
+  from `prompt_tokens_details.cache_write_tokens`, which LiteLLM sends from 1.95.0 on; earlier
+  versions report them as `cache_creation_tokens` or only as the top-level
+  `cache_creation_input_tokens`, which 1.72.0 and 1.76.0 also leave out of `prompt_tokens` (read in
+  LiteLLM's source). The reader now takes the largest count any of these fields gives, and books it at
+  the entry's write price; behind an OpenAI-compatible server, an entry without one charges at least
+  the hold, and so does usage that counts less input than its reads and writes (M-50, [ADR-0060](docs/adr/0060-cache-writes-wherever-they-are-reported.md)). Callers
+  cannot add `cache_control` through spendgate, but a LiteLLM proxy can cache prompts on its own.
+  Until upgraded, give every `openai/...` override for an Anthropic model `cache_write_per_mtok` and
+  run LiteLLM 1.95.0 or later, or turn its prompt caching off.
+
+### Added
+
+- `/v1/chat/completions` accepts what an agent app on the LiteLLM SDK sends when it appends the
+  model's answer to its history: on `assistant` messages, `reasoning_content`, `thinking_blocks` and
+  `provider_specific_fields` (`citations` null, `thinking_blocks`, `refusal`, `reasoning_content`),
+  and on tool calls Gemini 3's `provider_specific_fields.thought_signature`. 0.9.0 refused the second
+  turn of every such tool loop. Each field is checked to its documented shape; any other key
+  (`server_tool_calls`, `web_search_results`, `container`, ...) is refused naming its full path. The
+  hold counts each of these strings at no less than its bytes, so the thinking a signature stands
+  for is covered (M-42, [ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
+- `cache_control` (`{type: ephemeral}`, optional `ttl` `5m` or `1h`) on chat content parts, messages
+  and tool definitions, where the route's catalog entry prices `cache_write_per_mtok`; elsewhere it
+  is refused before the hold, naming the mark. A `ttl: 1h` mark also needs that price to be at least
+  twice the input price, what Anthropic bills a one-hour write. The hold prices the whole prompt at the cache write
+  price, so a prompt written to the cache in full stays within it. Top-level `cache_control` stays
+  refused (M-51, [ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
+- Chat also accepts `top_k` (a positive integer), `prompt_cache_key` and `safety_identifier`
+  (strings of 1 to 256 characters), `output_config` with only `effort`, an `image_url` given as the
+  URL string (same inline-image rule) and `image_url.format` of a priced image type (`image/png`,
+  `image/jpeg`, `image/webp`, `image/gif`), all of which 0.9.0 refused
+  ([ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
 
 ### Changed
 
-- `thinking.display` on `/v1/chat/completions` must be `summarized`, `omitted` or null, the values in
-  Anthropic's Messages API reference; any other value, the beta `updates` included, is refused
-  `invalid_request` (`param` `thinking.display`) before the hold. 0.9.0 forwarded any string, which
-  could not change the price but was not checked (M-48,
-  [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
+- `thinking` on `/v1/chat/completions` accepts `type` `between_tools`, Claude Sonnet 5.5's lowest
+  thinking setting (it rejects `disabled`), which 0.9.0 refused. Each type now takes only the fields
+  Anthropic's Messages API reference gives it: `budget_tokens` only with `enabled`, `display` only
+  with `enabled` or `adaptive`, and nothing else with `disabled` or `between_tools`. The provider
+  refuses those combinations, so they are refused before the hold, where 0.9.0 could forward them
+  and pay for the rejection (M-48, [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
+- `thinking.display` on `/v1/chat/completions` must be `summarized`, `omitted`, `updates` or null,
+  the values in Anthropic's Messages API reference (`updates` is a beta: the server behind spendgate
+  must send its header); any other value is refused `invalid_request` (`param` `thinking.display`)
+  before the hold. 0.9.0 forwarded any string, which could not change the price but was not checked
+  (M-48, [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md),
+  [ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
+- `reasoning_effort` on `/v1/chat/completions` must be one of `none`, `minimal`, `low`, `medium`,
+  `high`, `xhigh` and `max`; 0.9.0 passed any value through, an object included. Anything else is
+  now refused before the hold
+  ([ADR-0061](docs/adr/0061-message-history-and-prompt-caching-on-chat.md)).
+
+### Fixed
+
+- A refused field inside a chat tool call's `function` is now named by its full path
+  (`messages[2].tool_calls[0].function.strict`); 0.9.0 named it by its bare key, as if it were a
+  top-level field.
 
 ## [0.9.0] - 2026-12-09
 

@@ -34,6 +34,7 @@ from spendgate.config.settings import (
     Settings,
     WebhookTarget,
     residency_region,
+    unpriced_write_routes,
 )
 from spendgate.config.yamlio import load_yaml_bytes
 from spendgate.core.catalog import Catalog, CatalogError, parse
@@ -405,6 +406,7 @@ def _build(path: Path, env: Mapping[str, str], now_ms: int | None, unpriced: lis
             issues.append(("ledger.backend.path", problem))
     routes = _routes(cfg, catalog, Overrides(operator_entries(docs), name), now_ms, ctx)
     ctx.warnings.extend(_voice_warnings(cfg))
+    ctx.warnings.extend(unpriced_write_routes(routes, catalog, now_ms))
     webhook = _webhook(cfg, ctx)
     _bootstrap_issues(cfg, catalog, issues)
     if issues or pepper is None:

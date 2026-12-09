@@ -13,7 +13,7 @@ from pathlib import Path
 from spendgate.config.azure import broad_chain
 from spendgate.config.schema import Config
 from spendgate.config.secrets import AZURE_ENTRA, Secret
-from spendgate.core.catalog import Catalog, PriceEntry
+from spendgate.core.catalog import Catalog, ModelNotPriced, PriceEntry
 from spendgate.core.health import HealthConfig
 from spendgate.core.hosts import url_host
 from spendgate.core.money import FxSnapshot
@@ -58,6 +58,12 @@ def residency_region(provider: str, base_url: str) -> str | None:
     host = url_host(base_url)
     label = host.removesuffix(_OPENAI_HOST)
     return label if label != host and label else None
+
+
+def openai_own_host(base_url: str) -> bool:
+    """`api.openai.com` or one of its subdomains, read as `billing.openai_host` reads it."""
+    host = url_host(base_url)
+    return host == _OPENAI_HOST[1:] or host.endswith(_OPENAI_HOST)
 
 
 @dataclass(frozen=True, slots=True)
@@ -245,6 +251,44 @@ class Settings:
         ]
 
 
+def unpriced_write_routes(
+    routes: Mapping[str, Route], catalog: Catalog, now_ms: int | None
+) -> list[str]:
+    """A warning per chat or Responses `openai` route to a server other than OpenAI's own whose
+    price has no `cache_write_per_mtok` (M-50, ADR-0060).
+
+    Not an error: a model there may never write a cache. But writes it reports cost at least the
+    call's hold, which can be far below the bill (a long prompt written for 1 hour, a short answer).
+    Without a clock, only when no entry of the id has a write price: one that has it, such as an
+    override of a bundled entry, may be the one in force.
+    """
+    lines = []
+    for alias, route in routes.items():
+        if not any(
+            d.provider == "openai" and not openai_own_host(d.base_url) for d in route.deployments
+        ):
+            continue
+        try:
+            entries = (
+                [route.price(catalog, now_ms)]
+                if now_ms is not None
+                else [e for e in catalog.entries() if e.id == route.catalog_id]
+            )
+        except ModelNotPriced:
+            continue  # already refused
+        if entries and all(
+            e.mode in _CACHED_MODES and e.meters.cache_write_per_mtok is None for e in entries
+        ):
+            lines.append(
+                f"models.{alias}: {route.catalog_id} has no cache_write_per_mtok and is served by "
+                "an OpenAI-compatible server, not OpenAI: cache writes it reports cost at least "
+                "the call's hold, which can be below the bill; price them (for an Anthropic "
+                "model behind LiteLLM, its 1-hour write price)"
+            )
+    return lines
+
+
+_CACHED_MODES = ("chat", "responses")  # what a LiteLLM proxy may cache a prompt for
 _IDS_SHOWN = 5
 _REGIONS_SHOWN = 10
 
