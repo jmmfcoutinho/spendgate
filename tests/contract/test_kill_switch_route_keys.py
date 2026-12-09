@@ -21,7 +21,9 @@ def hold(rig: Rig, w: World, rid: str, route_keys: tuple[str, ...]) -> Held | Re
     return rig.run(rig.ledger.hold(request))
 
 
-def test_m49_a_model_switch_on_a_route_key_stops_the_hold_of_that_routes_model(rig: Rig) -> None:
+def test_t_kil_15_m49_a_model_switch_on_a_route_key_stops_the_hold_of_that_routes_model(
+    rig: Rig,
+) -> None:
     w = rig.world("10")
     switch = KillSwitch(KillTarget.MODEL, ROUTE_KEY)
     made = rig.run(rig.ledger.engage_kill_switch(switch, actor="ops", reason="r", now=T0))
@@ -33,7 +35,9 @@ def test_m49_a_model_switch_on_a_route_key_stops_the_hold_of_that_routes_model(r
     assert isinstance(hold(rig, w, "C", (ROUTE_KEY,)), Held)
 
 
-def test_m49_a_model_switch_on_the_catalog_id_still_stops_every_route_to_it(rig: Rig) -> None:
+def test_t_kil_15_m49_a_model_switch_on_the_catalog_id_still_stops_every_route_to_it(
+    rig: Rig,
+) -> None:
     w = rig.world("10")
     switch = KillSwitch(KillTarget.MODEL, CATALOG_ID)
     rig.run(rig.ledger.engage_kill_switch(switch, actor="ops", reason="r", now=T0))

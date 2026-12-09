@@ -38,7 +38,7 @@ async def chat(a: Admin, model: str) -> int:
 
 
 @async_test
-async def test_m49_a_model_switch_on_the_route_key_a_client_sends_stops_the_model(
+async def test_t_kil_15_m49_a_model_switch_on_the_route_key_a_client_sends_stops_the_model(
     tmp_path: Path,
 ) -> None:
     async with open_admin(tmp_path, models=MODELS, catalog_override=PRICES) as a:
@@ -56,7 +56,9 @@ async def test_m49_a_model_switch_on_the_route_key_a_client_sends_stops_the_mode
 
 
 @async_test
-async def test_m49_m31_a_model_switch_on_the_route_key_ends_an_open_stream(tmp_path: Path) -> None:
+async def test_t_kil_15_m49_m31_a_model_switch_on_the_route_key_ends_an_open_stream(
+    tmp_path: Path,
+) -> None:
     async with gated(tmp_path, models=MODELS, catalog_override=PRICES) as (s, up):
         body = {
             "model": "sonnet", "max_tokens": 100, "stream": True,
