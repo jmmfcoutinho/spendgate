@@ -6,6 +6,26 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A route key may contain `/`, so an app that names models the LiteLLM way
+  (`anthropic/claude-sonnet-5-5`, `gemini/gemini-3.1-pro-preview`) can send those names to a LiteLLM
+  proxy or another OpenAI-compatible server behind spendgate. Until now every such call was refused
+  `model_not_allowed`. Each name still needs its route and a priced catalog entry (an `openai/...`
+  override for a model behind the proxy); a name without a route is refused before anything is held
+  or sent, as before. A route key that is the catalog id of another route is refused at start, so
+  one name never means two prices. A key allow list glob such as `anthropic/*` also matches such a
+  route; budget filters and kill switches still match the catalog id. How to set it up:
+  [litellm-comparison.md](docs/litellm-comparison.md#model-names-as-a-litellm-app-sends-them) (#188,
+  [ADR-0057](docs/adr/0057-route-keys-with-slashes.md)).
+- `thinking` (`type`, `budget_tokens`, `display`) is accepted on `/v1/chat/completions` to an
+  OpenAI-compatible server and forwarded as sent, so a LiteLLM app that asks Claude to think is no
+  longer refused `invalid_request`. The hold is unchanged: thinking tokens are output tokens inside
+  the one output ceiling that is held and forwarded, and `budget_tokens` must be below that ceiling or
+  the call is refused before the hold. It is refused by `azure_openai` and on OpenAI's own hosts,
+  which do not take the field, before anything is sent (#189, M-48,
+  [ADR-0058](docs/adr/0058-thinking-on-chat-completions.md)).
+
 ## [0.8.0] - 2026-12-06
 
 **Upgrading from 0.7.3:** one ledger migration, 0005 (additive: a `key_retired_secrets` table,
@@ -216,7 +236,7 @@ or 0.8.0 refuses to start with the schema behind. Two defaults change, and both 
   did; other requests that do not fit meanwhile get 429 `rate_limited`. Per key, a body over about
   1.7 MiB (a quarter of the gate, 96 MiB, divided by 56; it was about 3 MiB) is admitted only when
   that key has nothing else in flight. The gate grows with `max_json_body_bytes` above about 6.8 MiB
-  instead of 12 MiB ([Request size and memory](docs/operations.md#request-size-and-memory)). No
+  instead of 12 MiB ([Request size and memory](docs/litellm-comparison.md#request-size-and-memory)). No
   effect on money (ADR-0055,
   `test_t_dos_07_the_gate_charges_a_json_byte_at_least_the_peak_of_the_bodies_named_here`).
 
@@ -366,7 +386,7 @@ calls that were free.
   `elevenlabs.voices`, with its credit multiplier on your plan: `1` for a voice at the standard rate,
   more for a Voice Library voice with its own rate. Until the list has a voice, every ElevenLabs call is
   refused, and `check-config`, `serve` and library mode warn once per ElevenLabs route. Before you
-  upgrade, list the voices your callers use; [ElevenLabs voices](docs/operations.md#elevenlabs-voices)
+  upgrade, list the voices your callers use; [ElevenLabs voices](docs/litellm-comparison.md#elevenlabs-voices)
   says how to find a multiplier. ElevenLabs retires its default voices on 2026-12-31: list the voices
   you replace them with too. The list is read at start, so a change needs a restart. A voice listed
   at `1` is held and charged as before (ADR-0054).
@@ -376,7 +396,7 @@ calls that were free.
   the second only with `UPDATE` on `keys`. A role without them starts and then refuses every call
   (`ledger_unavailable`). Where the gateway's role does not own the tables, run
   `GRANT UPDATE ON kill_switches, keys TO <role>` before you upgrade (see
-  [Upgrades and rollbacks](docs/operations.md#upgrades-and-rollbacks)).
+  [Upgrades and rollbacks](docs/litellm-comparison.md#upgrades-and-rollbacks)).
 - **Run `spendgate check-config` with the new version.** It now refuses, and `serve` does not start
   on (exit 3), a configuration or catalog with an amount above 2^63 - 1, a custom catalog entry the
   new checks refuse, `free_statuses` with 529 for a provider other than `anthropic`, and OpenAI
@@ -397,7 +417,7 @@ calls that were free.
   check with `spendgate check-config`. `migrate --bootstrap` and `serve` refuse such a
   `bootstrap.budgets` cap also where the budget exists from an earlier value: lower it. If a SQLite
   budget answers `ledger_unavailable`, or ever had more than 9.2 billion units in flight, see
-  [Largest amounts, full budgets and repairs](docs/operations.md#largest-amounts-full-budgets-and-repairs).
+  [Largest amounts, full budgets and repairs](docs/litellm-comparison.md#largest-amounts-full-budgets-and-repairs).
 - **Admin keys with `keys:write` but not `budgets:write`** can no longer raise or clear a session budget,
   raise or lift `max_new_sessions_per_hour` or drop `session_required`, and must repeat the stored
   values when they PATCH `session_defaults`. Give such changes to a key that also holds
@@ -692,7 +712,7 @@ calls that were free.
   not taken once more, after its drain. With a ledger that is away or silent a stop takes up to 10 s
   longer, about 20 s on Postgres (30 s more on SQLite, where closing the ledger waits for a try
   still running): see the grace period in
-  [Draining on restart](docs/operations.md#draining-on-restart).
+  [Draining on restart](docs/litellm-comparison.md#draining-on-restart).
 
 ### Security
 
@@ -937,7 +957,7 @@ else on 0.6.0 when convenient. Known issues that are not fixed here: #125, #126,
   identity answered, so a sign-in replaced after a rejection can otherwise move to another one on
   the same host. Set it to the kind the host uses (`ManagedIdentityCredential`,
   `WorkloadIdentityCredential` or `EnvironmentCredential`). Nothing is refused and the exit codes
-  are unchanged ([operations](docs/operations.md#rejected-cloud-credentials), ADR-0038).
+  are unchanged ([operations](docs/litellm-comparison.md#rejected-cloud-credentials), ADR-0038).
 
 ### Fixed
 
@@ -961,7 +981,7 @@ else on 0.6.0 when convenient. Known issues that are not fixed here: #125, #126,
   logins of `ledger.backend.auth` do it when a connect fails. Where the identity endpoint has its
   own cache (Azure managed identity, the Google, EC2 and ECS metadata endpoints, `az`) the gateway
   cannot force a new credential; the documents now say so and what to do
-  ([operations](docs/operations.md#rejected-cloud-credentials), ADR-0038, T-IDN-01, T-IDN-08).
+  ([operations](docs/litellm-comparison.md#rejected-cloud-credentials), ADR-0038, T-IDN-01, T-IDN-08).
 - A failed token refresh no longer fails calls while the token in hand has not expired (Azure,
   Vertex AI, database logins), and a provider token is then fetched again after 30 seconds instead
   of on every call. An empty or already expired database token falls back to the one in hand
@@ -1063,7 +1083,7 @@ does.
   trace: a caller can no longer force its call to be traced (with a parent-based sampler, a sampled
   `traceparent` used to win even at ratio 0) or keep it out of the operator's traces, and its trace
   id no longer reaches the provider, which still gets a `traceparent` naming the gateway's forward
-  span. On, the behaviour of ADR-0019 holds ([operations](docs/operations.md#metrics-and-logs),
+  span. On, the behaviour of ADR-0019 holds ([operations](docs/litellm-comparison.md#metrics-and-logs),
   ADR-0036, pen test T-083, #142, T-OBS-05).
 - **A model is sent only to endpoints of its catalog mode.** A chat model on `/v1/embeddings` or
   `/v1/audio/speech`, an embedding, speech or transcription model on chat or Responses, and the
@@ -1080,7 +1100,7 @@ does.
   still opens the breaker and moves traffic to the next deployment. A Google bad-key answer, which
   arrives as a 400, now counts too. A misconfiguration reported as a 403 or 404 without such a
   code no longer opens the breaker: each call to it fails at once with `502 upstream_unavailable`,
-  charged 0 ([operations](docs/operations.md#provider-failures-and-the-circuit-breaker),
+  charged 0 ([operations](docs/litellm-comparison.md#provider-failures-and-the-circuit-breaker),
   ADR-0033).
 
 ### Fixed
@@ -1094,7 +1114,7 @@ does.
   other provider or auth mode. A static bearer token for Azure OpenAI still works as before. An
   Azure Speech bearer credential other than `entra`, which used to be silently ignored, is refused
   at load (see Upgrading above;
-  [operations](docs/operations.md#azure-with-entra-id), ADR-0035).
+  [operations](docs/litellm-comparison.md#azure-with-entra-id), ADR-0035).
 - Azure Entra ID tokens (Azure Speech with `auth: bearer_token`, and the Azure OpenAI Entra path)
   were kept after the provider rejected them, refetched on every call when short-lived, and
   refetched on the event loop when the identity endpoint handed out an already-expired one (#140,
@@ -1108,7 +1128,7 @@ does.
   refused and logged (`error_class: ExpiredTokenError`); and a token is reused until the smaller
   of 5 minutes and half its lifetime before it expires. Money was never at risk: each rejected call
   was charged 0 (T-IDN-01 to T-IDN-05,
-  [operations](docs/operations.md#azure-with-entra-id)).
+  [operations](docs/litellm-comparison.md#azure-with-entra-id)).
 - `PATCH /admin/v1/keys/{key_id}` with `"expires_at": null`, or a later `expires_at`, brought back a
   key that a rotation had replaced or that had already expired, so its old secret spent again and a
   rotation done because a secret leaked could be undone by one call. On such a key the expiry can
@@ -1479,7 +1499,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   the previous release can run after an upgrade's migration. Postgres commits each migration on
   its own. A lint test checks new migrations (a Postgres `CHECK` needs `NOT VALID` and a later
   `VALIDATE`; a compatible migration may not be destructive or add a constraint). Upgrade and rollback runbook in
-  [operations](docs/operations.md#upgrades-and-rollbacks); see
+  [operations](docs/litellm-comparison.md#upgrades-and-rollbacks); see
   [ADR-0018](docs/adr/0018-migration-policy.md).
 - Cloud identity (#33). `credential: adc` for Vertex AI (`google` with `auth: bearer_token`)
   uses Google application default credentials (workload identity, the metadata server) instead
@@ -1487,14 +1507,14 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   every new Postgres connection in with a short-lived RDS IAM, Entra ID or Cloud SQL IAM token
   instead of a password; the DSN then names the user and carries no password. Each kind uses the
   extra of its cloud (`bedrock`, `azure`, `google`): no new dependency or extra. See
-  [cloud identity](docs/operations.md#cloud-identity) and
+  [cloud identity](docs/litellm-comparison.md#cloud-identity) and
   [ADR-0017](docs/adr/0017-cloud-identity.md).
 - `SIGHUP` re-reads `file:` secrets in a running `serve`, in a thread of its own (signals during a
   reload coalesce, and shutdown does not wait for a read stuck on a mount): provider credentials
   take effect for the next call, and a new database password for the next pooled connection (a DSN
   that changes anything but its password is refused and the old one kept). One `secrets_reloaded`
   log event names the config paths read and changed, never a value. See [rotating
-  secrets](docs/operations.md#rotating-secrets).
+  secrets](docs/litellm-comparison.md#rotating-secrets).
 - `ledger.pool_min`, `ledger.pool_max` and `ledger.pool_timeout_seconds` size the Postgres pool
   (defaults 1, 10 and 10 s, as before).
 - `server.keep_alive_seconds` (default 75) and `server.graceful_shutdown_seconds` (default 30),
@@ -1531,7 +1551,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   request path in a bounded queue and posted by a background task with bounded retries and
   backoff, so a slow or failing receiver never delays or fails a call; deliveries, failures and
   drops are counted in `spendgate_alert_webhooks_total{result}`. See
-  [operations](docs/operations.md#budget-warning-webhook) and
+  [operations](docs/litellm-comparison.md#budget-warning-webhook) and
   [ADR-0016](docs/adr/0016-alert-webhook.md).
 - Ledger health metrics at `/metrics`: `spendgate_ledger_latency_ms{op}` (hold, settle, release,
   lease renewal), `spendgate_ledger_errors_total{op}` (a hold past its deadline counts),
@@ -1539,7 +1559,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   `spendgate_ledger_pool_size`, `_in_use`, `_max`), `spendgate_sweeper_expired_total` (holds
   charged in full), `spendgate_unsettled_closes`, `spendgate_heartbeat_failures_total{step}` and
   `spendgate_gateway_overhead_ms` (time outside the upstream call). Labels are fixed sets in the
-  code. Example Prometheus alert rules are in [operations](docs/operations.md#metrics-and-logs).
+  code. Example Prometheus alert rules are in [operations](docs/litellm-comparison.md#metrics-and-logs).
   See [ADR-0019](docs/adr/0019-otel-extra.md).
 - Optional OpenTelemetry tracing: the `otel` extra and `observability.otel: {enabled,
   service_name}` (off by default). One span per hold, forward and settle, exported over OTLP/HTTP
@@ -1577,7 +1597,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   is one statement for all holds, and pooled connections are no longer pinged before each
   transaction (a connection found dead before its `COMMIT` was sent is replaced and the
   transaction re-run). Money rules and the header's meaning are unchanged. See
-  [operations](docs/operations.md#postgres-connections) and
+  [operations](docs/litellm-comparison.md#postgres-connections) and
   [the load review](docs/reviews/load-v0.1.md).
 - `calls.error_code` holds stable, documented codes
   ([ADR-0022](docs/adr/0022-stable-error-codes.md)). Transport and stream failures
@@ -1667,7 +1687,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   `scope_path`, `scope_kind`, `period`, `period_start`, `spent`, `cap`, `currency`); a session
   budget is named by its key's scope, never by the session or key id. Before,
   the soft threshold was only stored and a breach was only a metric. See
-  [operations](docs/operations.md#metrics-and-logs).
+  [operations](docs/litellm-comparison.md#metrics-and-logs).
 
 ### Changed
 
@@ -1800,7 +1820,7 @@ bytes, which 0.2.0 already refused with a traceback, is now reported by `check-c
   `idle_in_transaction_session_timeout` 10 s, TCP keepalives and `tcp_user_timeout` 30 s, unless
   the DSN or the server already sets them; a lock or statement timeout is not retried. Lease
   renewal skips a hold whose row another transaction has locked instead of waiting for it. See
-  [Postgres connections](docs/operations.md#postgres-connections) and
+  [Postgres connections](docs/litellm-comparison.md#postgres-connections) and
   [ADR-0012](docs/adr/0012-bounded-ledger-waits.md).
 - The pipeline verifies a request's key once. It verified it a second time after reading the
   body, with a later clock reading. After the body is read it now only re-checks, through the key
