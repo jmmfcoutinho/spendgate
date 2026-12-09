@@ -61,6 +61,7 @@ class Prepared:
     tokens: int  # estimated input plus output ceiling, for the TPM limit
     limits: Limits
     free_statuses: frozenset[int]
+    route_keys: tuple[str, ...] = ()  # every route key to the catalog id (`route_keys`)
 
 
 def find_route(routes: Mapping[str, Route], name: str) -> Route | None:
@@ -68,6 +69,13 @@ def find_route(routes: Mapping[str, Route], name: str) -> Route | None:
     if name in routes:
         return routes[name]
     return next((r for r in routes.values() if r.catalog_id == name), None)
+
+
+def route_keys(routes: Mapping[str, Route], catalog_id: str) -> tuple[str, ...]:
+    """Every route key to `catalog_id`: a model kill switch on one of them stops its calls too
+    (M-49). A client sends a route key as its model, and since ADR-0057 one can be the catalog id of
+    another entry, which is what an operator may name when stopping the model."""
+    return tuple(sorted(key for key, route in routes.items() if route.catalog_id == catalog_id))
 
 
 def routed_model(routes: Mapping[str, Route], body: Mapping[str, Json]) -> str | None:
@@ -322,6 +330,7 @@ def _price(
         max(tokens, 1),
         _limits(routed.plan.limits, settings),
         settings.catalog.free_statuses(route.catalog_id.partition("/")[0]),
+        route_keys(settings.routes, route.catalog_id),
     )
 
 
@@ -446,4 +455,5 @@ def hold_request(  # noqa: PLR0913, PLR0917 - the facts the admission transactio
         tuple(sorted({t.provider for t in targets})),
         meta,
         prepared.labels.session,
+        route_keys=prepared.route_keys,
     )
