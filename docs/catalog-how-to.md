@@ -390,7 +390,7 @@ Some providers let an account choose a dearer way to run every call that does no
   `service_tier: "default"`, so calls run at Standard whatever the project's default is, and an
   answer that names no tier is booked at the model's dearest tier. Through another host the
   answer's `service_tier` prices the call (`service_tiers` in the
-  [schema](catalog-schema.md#servicetiers)), and an answer that names none is booked at the
+  [schema](catalog-schema.md#service_tiers)), and an answer that names none is booked at the
   standard price.
 - **Azure OpenAI deployment set to priority processing.** Microsoft documents that its answers say
   `priority` (not measured by spendgate: no Azure answer was read), and the call is booked at the
