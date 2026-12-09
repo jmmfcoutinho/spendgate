@@ -130,6 +130,8 @@ class HoldRequest:
     meta: HoldMeta
     session: str | None = None  # the X-Spendgate-Session value
     plan: Plan | None = None
+    # Every route key to `model`: a model switch on one of them applies too (M-49).
+    route_keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

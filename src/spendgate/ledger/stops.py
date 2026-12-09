@@ -41,6 +41,7 @@ def stopped(
         req.model,
         req.providers,
         key_lineage=lineage,
+        route_keys=req.route_keys,
     )
     if hit is None:
         return None

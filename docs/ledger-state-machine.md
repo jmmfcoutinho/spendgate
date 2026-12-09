@@ -76,7 +76,9 @@ BEGIN                                  -- SQLite: BEGIN IMMEDIATE
                                         -> ROLLBACK, kill_switch   (checks outside this tx are only a cache)
     a key switch matches the key or any key it replaced by rotation (`replaces_key_id`, read in the
     same batch; written once, so it never changes), so rotating a killed key keeps it killed (M-18);
-    a key rotated in place (ADR-0056) keeps its id, so its switch needs no lineage
+    a key rotated in place (ADR-0056) keeps its id, so its switch needs no lineage;
+    a model switch matches the hold's catalog id or any of its `route_keys`, the keys of every route
+    to that catalog id, which the pipeline sends with the hold (M-49, ADR-0059)
  2. session (header present; key must have session_defaults, checked earlier -> invalid_request):
     lock the key row (serialises the new-session count and insert per key, M-20), then lock the
     session scope row and read the switches; a switch on that session, or its disabled flag, refuses here,

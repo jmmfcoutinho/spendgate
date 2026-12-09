@@ -26,9 +26,13 @@ OpenAI's own hosts and on Azure OpenAI, as it was.
   override for a model behind the proxy); a name without a route is refused before anything is held
   or sent, as before. A route key that is the catalog id of another route is refused at start, so
   one name never means two prices. A key allow list glob such as `anthropic/*` also matches such a
-  route; budget filters and kill switches still match the catalog id. How to set it up:
+  route; budget filters still match the catalog id. How to set it up:
   [litellm-comparison.md](docs/litellm-comparison.md#model-names-as-a-litellm-app-sends-them) (#188,
   [ADR-0057](docs/adr/0057-route-keys-with-slashes.md)).
+- A kill switch by model stops a route whether it names the route's catalog id or the route key a
+  client sends: a switch on `anthropic/claude-sonnet-5-5` stops the route of that name even when it is
+  priced as `openai/anthropic/claude-sonnet-5-5`. It is checked in the hold and at each beat of a call
+  in flight (M-49, [ADR-0059](docs/adr/0059-a-model-switch-stops-every-name-of-the-model.md)).
 - `thinking` (`type`, `budget_tokens`, `display`) is accepted on `/v1/chat/completions` to an
   OpenAI-compatible server and forwarded as sent, so a LiteLLM app that asks Claude to think is no
   longer refused `invalid_request`. The hold is unchanged: thinking tokens are output tokens inside

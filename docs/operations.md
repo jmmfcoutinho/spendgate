@@ -268,7 +268,11 @@ spendgate kill off SWITCH_ID
 ```
 
 A provider switch stops every deployment of that provider's models: all deployments of one alias are
-of one provider.
+of one provider. A model switch (`--model CATALOG_ID`) stops every alias priced at that catalog id. A
+route key may itself be a catalog id (`anthropic/claude-sonnet-5-5` routed to a LiteLLM proxy as
+`openai/anthropic/claude-sonnet-5-5`): a switch on it stops that route's model too, under every name a
+client can send for it (M-49). A model behind a LiteLLM proxy is stopped by `--provider openai`, not by
+the provider of the model it serves.
 
 A switch that could stop nothing is refused with an error instead of "engaged": an unknown scope or
 key, an admin key, a provider spendgate has no adapter for, a model that is not in the catalog. (A
