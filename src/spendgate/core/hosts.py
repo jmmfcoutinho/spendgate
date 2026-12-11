@@ -24,3 +24,29 @@ def url_host(url: str) -> str:
         return ""
     # `hostname` lower-cases only up to a `%` (an IPv6 zone): `KR%.API.OPENAI.COM` stays upper case
     return _OTHER_DOTS.sub(".", host).rstrip(".").lower()
+
+
+# The providers' own API hosts; a domain counts with its subdomains. They are as narrow as we could
+# write them, so that a server a customer runs under the same parent is not taken for the API (a VM
+# is `<name>.<region>.cloudapp.azure.com`); that none is inside them is our reading.
+OPENAI = ("api.openai.com",)
+ANTHROPIC = ("api.anthropic.com",)
+AZURE_OPENAI = (
+    "openai.azure.com",
+    "openai.azure.us",
+    "openai.azure.cn",
+    "services.ai.azure.com",
+    "cognitiveservices.azure.com",
+    "cognitiveservices.azure.us",
+    "cognitiveservices.azure.cn",
+)
+
+
+def at_host(base_url: str, *domains: str) -> bool:
+    """Whether `base_url` is the provider's own API (a domain or a subdomain of it).
+
+    A documented "not billed" is the provider's promise for its own service. Behind a `base_url`
+    of anyone else (LiteLLM, another cloud, a proxy) the same status can follow billed work.
+    """
+    host = url_host(base_url)  # as residency_region reads it (M-45)
+    return any(host == d or host.endswith("." + d) for d in domains)
