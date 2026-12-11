@@ -11,6 +11,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from spendgate.core.hosts import url_host
+
 REF_HELP = (
     "must be a secret reference: 'env:NAME' or 'file:/absolute/path' (never the secret itself)"
 )
@@ -70,11 +72,42 @@ AZURE_ENTRA = frozenset({"azure_openai", "azure_speech"})  # adapters that sign 
 _SPEECH_BEARER = "azure_speech with auth bearer_token signs in with Entra ID: set credential: entra"
 
 
-def credential_issues(
-    provider: str, auth: str, ref: str | None, at: str, where: str
+# Anthropic's API takes an API key in `x-api-key` only; `bearer_token` is for a compatible proxy.
+_ANTHROPIC_HOST = "api.anthropic.com"
+_ANTHROPIC_SIGV4 = (
+    "anthropic deployments use auth api_key (x-api-key) or bearer_token (Authorization: Bearer); "
+    "sigv4 is for bedrock"
+)
+_ANTHROPIC_BEARER = (
+    "auth bearer_token sends Authorization: Bearer, and api.anthropic.com takes an API key only in "
+    "x-api-key: use auth api_key there (bearer_token is for an Anthropic-compatible proxy such as "
+    "LiteLLM)"
+)
+
+
+def _anthropic_auth(auth: str, base_url: str) -> str | None:
+    host = url_host(base_url)
+    if auth == "sigv4":
+        return _ANTHROPIC_SIGV4
+    if auth == "bearer_token" and (host == _ANTHROPIC_HOST or host.endswith(f".{_ANTHROPIC_HOST}")):
+        return _ANTHROPIC_BEARER
+    return None
+
+
+def credential_issues(  # noqa: PLR0913, PLR0917 - one deployment's facts
+    provider: str, auth: str, ref: str | None, at: str, where: str, base_url: str = ""
 ) -> list[tuple[str, str]]:
     """A missing credential (at `at`), a host-identity marker where it does not apply, or a
-    credential that would be ignored (at `where`, the key that names it)."""
+    credential that would be ignored (at `where`, the key that names it). For `anthropic`, also an
+    auth mode the host cannot take (ADR-0062)."""
+    if provider == "anthropic" and (problem := _anthropic_auth(auth, base_url)) is not None:
+        return [(at, problem)]
+    return _credential_issues(provider, auth, ref, at, where)
+
+
+def _credential_issues(
+    provider: str, auth: str, ref: str | None, at: str, where: str
+) -> list[tuple[str, str]]:
     if ref is None:
         if auth == "sigv4":
             return []

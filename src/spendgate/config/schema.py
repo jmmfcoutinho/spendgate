@@ -70,7 +70,28 @@ def _voice_multiplier(value: object) -> Decimal:
     return multiplier
 
 
+# Betas whose feature Anthropic bills in a way the catalog cannot price (ADR-0062): listing one in
+# `anthropic.allowed_betas` fails the load, whatever its date. Every other beta is the operator's
+# call; the adapter still refuses in the body what a listed beta would let through unpriced.
+PRICED_BETAS = {
+    "context-1m-": "a 1M-token context is billed at long-context rates the catalog does not price",
+    "fast-mode-": "fast mode is billed at premium rates the catalog does not price",
+    "compact-": "server-side compaction runs extra model calls the catalog cannot price",
+    "code-execution-": "code execution containers are billed separately",
+    "skills-": "skills run in code execution containers, billed separately",
+    "mcp-client-": "MCP connector tools are billed per use",
+}
+
+
+def _beta(value: str) -> str:
+    for prefix, why in PRICED_BETAS.items():
+        if value.startswith(prefix):
+            raise ValueError(f"{value} changes what a call costs and cannot be allowed: {why}")
+    return value
+
+
 Amount = Annotated[Money, BeforeValidator(_money)]
+AnthropicBeta = Annotated[str, Field(strict=True, min_length=1), AfterValidator(_beta)]
 VoiceId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9]{10,40}$")]
 VoiceMultiplier = Annotated[Decimal, BeforeValidator(_voice_multiplier)]
 SecretRef = Annotated[str, AfterValidator(check_ref)]
@@ -316,7 +337,7 @@ class Observability(_Strict):
 
 class Anthropic(_Strict):
     allowed_versions: list[str] = Field(default_factory=lambda: list(ANTHROPIC_VERSIONS))
-    allowed_betas: list[str] = Field(default_factory=list)
+    allowed_betas: list[AnthropicBeta] = Field(default_factory=list)
 
 
 class ElevenLabs(_Strict):
