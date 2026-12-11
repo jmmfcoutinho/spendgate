@@ -3,7 +3,7 @@
 `auth: bearer_token` sends `Authorization: Bearer` for an Anthropic-compatible proxy (LiteLLM);
 spendgate sends Anthropic's own API an API key in `x-api-key`, so it is refused there, and `sigv4`
 is refused everywhere. A beta whose feature Anthropic bills in a way the catalog cannot price fails
-the load (ADR-0062).
+the load (ADR-0062). `forward_count_tokens` is for `anthropic` only (M-53, T-PRV-06).
 """
 
 from pathlib import Path

@@ -4,7 +4,7 @@ The upstream is an Anthropic-compatible server on a host of its own that wants a
 the LiteLLM model name as it is. The bodies, query string and headers are the ones recorded
 2026-12-11 (CLI 2.1.341, claude-agent-sdk 0.2.192). Cache reads and writes are booked at their own
 prices; a token count is relayed and never held or charged (M-53), and reaches a server other than
-api.anthropic.com only where the deployment has `forward_count_tokens: true`.
+api.anthropic.com only where the deployment has `forward_count_tokens: true` (T-PRV-06).
 """
 
 import io
