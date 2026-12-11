@@ -1,7 +1,9 @@
 # ADR-0061: Message history and prompt caching on chat completions
 
 **Status:** Proposed (extends [ADR-0058](0058-thinking-on-chat-completions.md); amends
-[ADR-0049](0049-hold-covers-what-is-sent.md) for the fields below)
+[ADR-0049](0049-hold-covers-what-is-sent.md) for the fields below); decision 3 amended by
+[ADR-0064](0064-cache-write-prices-per-ttl.md): a `ttl: 1h` mark is also accepted where the entry
+has `cache_write_1h_per_mtok`
 **Date:** 2026-12-09
 
 ## Context

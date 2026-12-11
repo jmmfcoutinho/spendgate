@@ -1,7 +1,9 @@
 # ADR-0060: Cache writes are read wherever an answer reports them
 
 **Status:** Proposed (extends [ADR-0042](0042-hold-covers-every-meter.md) and
-[ADR-0048](0048-provider-answers-read-on-the-safe-side.md))
+[ADR-0048](0048-provider-answers-read-on-the-safe-side.md)); decision 3 amended by
+[ADR-0064](0064-cache-write-prices-per-ttl.md): the split by lifetime is priced where the entry has
+a price for each
 **Date:** 2026-12-09
 
 ## Context

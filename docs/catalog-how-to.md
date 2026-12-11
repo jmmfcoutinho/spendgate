@@ -50,7 +50,9 @@ The rules that trip people up:
   ([catalog schema](catalog-schema.md#meters)).
 - **Anthropic entries price cache writes.** `cache_write_per_mtok` is required there. Only its
   presence is checked: give the 1-hour price (twice the input price), because callers choose the
-  cache lifetime.
+  cache lifetime. Add `cache_write_5m_per_mtok` (1.25 times the input price) and
+  `cache_write_1h_per_mtok` (twice it), as the bundled entries do, so that writes the answer reports
+  by lifetime are booked at their own price; `cache_write_per_mtok` must be at least both (M-54).
 - **The provider slug in `id` is an adapter name:** `openai`, `azure_openai`, `anthropic`,
   `bedrock`, `google`, `azure_speech` or `elevenlabs`.
 - **Currency.** If it differs from `ledger.currency`, the config needs an `fx:` rate or startup
