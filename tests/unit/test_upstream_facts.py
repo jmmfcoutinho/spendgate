@@ -140,7 +140,7 @@ def test_every_listed_litellm_header_may_be_relayed() -> None:
 @pytest.mark.parametrize(
     "value",
     [
-        "https://user:pw@backend.example.test/v1",  # a URL with userinfo
+        "https://user:pw@backend.example.test/v1",  # userinfo  # pragma: allowlist secret
         "https://backend.example.test/v1",
         "backend.example.test/v1?api-key=fake-not-real",
         "ops@example.test",
