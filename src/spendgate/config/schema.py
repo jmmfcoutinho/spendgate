@@ -12,6 +12,7 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from spendgate.config.secrets import check_credential_ref, check_ref
+from spendgate.core.hosts import ANTHROPIC, AZURE_OPENAI, OPENAI, at_host
 from spendgate.core.money import INT64_MAX, AmountTooLarge, Money, MoneyError, parse_limit
 from spendgate.core.upstream_facts import LITELLM, LITELLM_PROVIDERS, MAX_RELAYED, relay_name_issue
 
@@ -224,6 +225,15 @@ def _relay_names(names: list[str]) -> list[str]:
 RelayNames = Annotated[list[str], AfterValidator(_relay_names)]
 
 
+# `upstream: litellm` books a LiteLLM response-cache hit at zero (M-52): a provider's own API bills
+# every answer, so its answers are never read as a LiteLLM proxy's.
+_FIRST_PARTY = (*OPENAI, *AZURE_OPENAI, *ANTHROPIC)
+_LITELLM_FIRST_PARTY = (
+    "upstream: litellm is for a LiteLLM proxy you run, not a provider's own API "
+    "(api.openai.com, Azure OpenAI or api.anthropic.com): use upstream: direct"
+)
+
+
 def _litellm_only(provider: str, upstream: str | None) -> None:
     if upstream == LITELLM and provider not in LITELLM_PROVIDERS:
         raise ValueError(
@@ -258,6 +268,13 @@ class DeploymentSpec(_Strict):
     def _upstream_provider(self) -> Self:
         _litellm_only(self.provider, self.upstream)
         return self
+
+    def upstream_issues(self, provider: Provider, base_url: str, at: str) -> list[tuple[str, str]]:
+        """`upstream: litellm`, its own or its provider's, on a provider's own API host."""
+        if (self.upstream or provider.upstream) != LITELLM or not at_host(base_url, *_FIRST_PARTY):
+            return []
+        where = f"{at}.upstream" if self.upstream else f"providers.{self.provider}.upstream"
+        return [(where, _LITELLM_FIRST_PARTY)]
 
     def upstream_of(self, provider: Provider) -> tuple[str, tuple[str, ...]]:
         """The upstream and the relayed header names, each its own or else its provider's."""

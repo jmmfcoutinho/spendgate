@@ -7,6 +7,7 @@ import pytest
 from spendgate.config import ConfigError, load
 from spendgate.core.upstream_facts import (
     NO_FACTS,
+    RELAYABLE,
     UpstreamFacts,
     clean,
     facts,
@@ -106,7 +107,9 @@ def test_a_header_value_is_kept_only_as_short_printable_ascii(
     "name",
     [
         "x-api-key",
-        "x-litellm-cache-key",
+        "x-litellm-model-api-base",  # a backend URL
+        "x-litellm-key-spend",
+        "x-ratelimit-remaining-requests",
         "x-auth",
         "x-session-id",
         "x-my-token",
@@ -123,10 +126,33 @@ def test_a_header_value_is_kept_only_as_short_printable_ascii(
         "x-a_b",
     ],
 )
-def test_a_header_that_may_carry_a_secret_or_is_spendgates_own_is_never_relayed(
-    name: str,
-) -> None:
-    assert relay_name_issue(name) is not None
+def test_a_header_name_off_the_litellm_list_is_never_relayed(name: str) -> None:
+    issue = relay_name_issue(name)
+    assert issue is not None
+    assert "x-litellm-model-id" in issue  # the message lists the names that may be relayed
+
+
+def test_every_listed_litellm_header_may_be_relayed() -> None:
+    assert len(RELAYABLE) == 10
+    assert all(relay_name_issue(name) is None for name in RELAYABLE)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://user:pw@backend.example.test/v1",  # a URL with userinfo
+        "https://backend.example.test/v1",
+        "backend.example.test/v1?api-key=fake-not-real",
+        "ops@example.test",
+        "x?TOKEN=fake",
+        "a-Secret-thing",
+        "PASSWORD",
+    ],
+)
+def test_a_relayed_value_that_may_hold_a_url_or_a_credential_is_dropped(value: str) -> None:
+    upstream = {"x-litellm-model-group": value, "x-litellm-model-id": "dep-1"}
+    names = ("x-litellm-model-group", "x-litellm-model-id")
+    assert relay(upstream, names) == {"x-litellm-model-id": "dep-1"}
 
 
 def test_relay_copies_only_named_clean_headers_by_their_configured_name() -> None:
@@ -198,9 +224,10 @@ def test_upstream_litellm_is_refused_on_a_deployment_of_another_provider(tmp_pat
     "names",
     [
         "[x-api-key]",
+        "[x-litellm-model-api-base]",
         "[X-Litellm-Model-Id]",
         "[x-spendgate-cost]",
-        "[x-a, x-a]",
+        "[x-litellm-model-id, x-litellm-model-id]",
         "[" + ", ".join(f"x-h{n}" for n in range(17)) + "]",
     ],
 )
@@ -211,3 +238,44 @@ def test_a_relayed_header_list_that_could_leak_or_is_too_long_is_refused(
         load(write(tmp_path, f", relay_upstream_headers: {names}"), env=ENV)
     with pytest.raises(ConfigError, match="relay_upstream_headers"):
         load(write(tmp_path, deployment=f", relay_upstream_headers: {names}"), env=ENV)
+
+
+ANTHROPIC_ROUTE = """  claude:
+    catalog_id: anthropic/claude-sonnet-5-5
+    deployments:
+      - {{provider: anthropic, base_url: "{url}", credential: "env:OPENAI_API_KEY"{extra}}}
+"""
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.openai.com/v1",
+        "https://EU.api.openai.com./v1",
+        "https://my-resource.openai.azure.com/openai/v1",
+        "https://my-resource.services.ai.azure.com/openai/v1",
+    ],
+)
+def test_m52_upstream_litellm_is_refused_on_openais_or_azures_own_api(
+    tmp_path: Path, url: str
+) -> None:
+    path = write(tmp_path, ", upstream: litellm")
+    path.write_text(path.read_text().replace("https://litellm.example.test", url))
+    with pytest.raises(ConfigError, match=r"providers\.openai\.upstream: .*LiteLLM proxy you run"):
+        load(path, env=ENV)
+    path = write(tmp_path, deployment=f', base_url: "{url}", upstream: litellm')
+    with pytest.raises(ConfigError, match=r"gpt\.deployments\.0\.upstream"):
+        load(path, env=ENV)
+
+
+def test_m52_upstream_litellm_is_refused_on_anthropics_own_api(tmp_path: Path) -> None:
+    path = write(tmp_path)
+    route = ANTHROPIC_ROUTE.format(url="https://api.anthropic.com", extra=", upstream: litellm")
+    path.write_text(path.read_text() + route)
+    with pytest.raises(ConfigError, match="not a provider's own API"):
+        load(path, env=ENV)
+    path.write_text(
+        path.read_text().replace("https://api.anthropic.com", "https://ll.example.test")
+    )
+    (d,) = load(path, env=ENV).routes["claude"].deployments
+    assert d.upstream == "litellm"

@@ -225,6 +225,7 @@ def _deployment(
         issues.append((f"{at}.base_url", problem))
     where = credential_path(spec, at)
     issues.extend(credential_issues(spec.provider, auth, ref, at, where, base_url or ""))
+    issues.extend(spec.upstream_issues(prov, base_url or "", at))
     ambient = ref in AMBIENT
     credential = None if ambient else _secret(ref, where, ctx)
     if base_url is None:

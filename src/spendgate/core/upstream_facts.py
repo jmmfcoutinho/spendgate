@@ -29,11 +29,17 @@ RESPONSE_COST: Final = "x-litellm-response-cost"
 
 MAX_HEADER_CHARS: Final = 200
 MAX_RELAYED: Final = 16
-_RELAY_NAME: Final = re.compile(r"x-[a-z0-9-]{1,60}")
-# A relayed header must never carry a credential, a session or spendgate's own facts.
-_FORBIDDEN_PARTS: Final = (
-    "auth", "key", "token", "secret", "cookie", "session", "credential", "signature", "password",
+# The headers an operator may relay: LiteLLM's names for what served a call, what it says it cost
+# and how long it took. None is meant to carry a credential; `x-litellm-model-api-base` (a backend
+# URL) and every other name are refused at config load.
+RELAYABLE: Final = (
+    "x-litellm-model-id", "x-litellm-model-name", "x-litellm-model-group",
+    "x-litellm-response-cost", "x-litellm-cache-key", "x-litellm-call-id", "x-litellm-version",
+    "x-litellm-response-duration-ms", "x-litellm-attempted-retries",
+    "x-litellm-attempted-fallbacks",
 )  # fmt: skip
+# A value with one of these (any case) may hold a URL with a user or a credential: never relayed.
+_UNSAFE_VALUE_PARTS: Final = ("@", "://", "key=", "token=", "secret", "password")
 # Plain decimal text as LiteLLM writes a float (`0.0`, `0.0096`, `1.5e-05`); no sign, NaN or inf.
 _COST: Final = re.compile(r"[0-9]{1,30}(\.[0-9]{1,30})?([eE][-+]?[0-9]{1,3})?")
 _NANO: Final = 9
@@ -96,16 +102,20 @@ def facts(upstream: str, headers: Mapping[str, str], *, answered: bool) -> Upstr
 
 
 def relay_name_issue(name: str) -> str | None:
-    """Why `name` may not be relayed to clients, or None."""
-    if _RELAY_NAME.fullmatch(name) is None:
-        return "must be a lower-case x- header name (x-[a-z0-9-], at most 62 characters)"
-    if name.startswith("x-spendgate-"):
-        return "x-spendgate-* headers are spendgate's own"
-    part = next((p for p in _FORBIDDEN_PARTS if p in name), None)
-    return None if part is None else f"may carry a credential or a session (contains {part!r})"
+    """Why `name` may not be relayed to clients, or None: only the `RELAYABLE` names may."""
+    return None if name in RELAYABLE else "is not one of " + ", ".join(RELAYABLE)
+
+
+def relayable(value: str | None) -> str | None:
+    """`value` cleaned, or None when it may carry a URL with a user or a credential."""
+    text = clean(value)
+    if text is None or any(part in text.lower() for part in _UNSAFE_VALUE_PARTS):
+        return None
+    return text
 
 
 def relay(headers: Mapping[str, str], names: Iterable[str]) -> dict[str, str]:
-    """The configured headers the upstream sent with a clean value, by their configured name."""
-    found = ((name, clean(header(headers, name))) for name in names)
+    """The configured headers the upstream sent with a clean, safe value, by their configured
+    name; a value that fails either check is dropped, never relayed."""
+    found = ((name, relayable(header(headers, name))) for name in names)
     return {name: value for name, value in found if value is not None}
