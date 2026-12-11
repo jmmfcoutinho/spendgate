@@ -88,6 +88,8 @@ Used at `providers.<name>`.
 | `credential` | secret reference (`env:NAME` or `file:/path`), `adc` or `entra` (optional) | unset | Secret reference for the key or token. Not used with `sigv4`, which reads the standard AWS credential chain. For Vertex AI (`google` with `bearer_token`) it is the service-account JSON, or `adc` for application default credentials (workload identity, the metadata server). For `azure_openai` and `azure_speech` with `bearer_token`, `entra` signs in with the host's Microsoft Entra ID identity (`DefaultAzureCredential`); Azure OpenAI also takes a static token as a secret reference, Azure Speech takes `entra` only. A `file:` credential is read again on `SIGHUP`. |
 | `region` | string (optional) | unset | Provider region, where the adapter needs one (Bedrock, Azure, Vertex AI). Also selects a catalog entry scoped to this Region (`regions`), if there is one. A Vertex AI deployment (`google` with `bearer_token`) must use a Region an entry of its id lists: it never takes the region-less (Gemini API) price, and is refused at start otherwise. An `openai` deployment on `<label>.api.openai.com` (a data residency or FedRAMP host) has the region `<label>`: another value is an error, and it is priced only by an entry that lists that region, never at the global price (ADR-0051). |
 | `api_version` | string (optional) | unset | Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version must accept `max_completion_tokens`, the only output ceiling field the proxy sends; the minimum version is not verified here, so prefer the v1 API. |
+| `upstream` | `direct` or `litellm` | `"direct"` | What answers `base_url`: `direct` (the provider, or any server whose headers are not read) or `litellm` (a LiteLLM proxy, `openai` and `anthropic` only). On `litellm` a 2xx with LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is a response-cache hit, settled at zero (M-52); LiteLLM's model id and stated cost are recorded per call, never charged (ADR-0063). |
+| `relay_upstream_headers` | list of string | `[]` | Upstream response headers copied onto the client's answer (a stream's from its head), e.g. `[x-litellm-model-id, x-litellm-response-cost]`. At most 16 lower-case `x-` names; none containing `auth`, `key`, `token`, `secret`, `cookie`, `session`, `credential`, `signature` or `password`, and no `x-spendgate-*`. A value is copied only when it is 1 to 200 printable ASCII characters; spendgate's own headers win. |
 
 ## ModelRoute
 
@@ -214,6 +216,8 @@ Used at `models.<name>.deployments[]`.
 | `credential` | secret reference (`env:NAME` or `file:/path`), `adc` or `entra` (optional) | unset | Overrides `providers.<slug>.credential` for this deployment. |
 | `region` | string (optional) | unset | Overrides `providers.<slug>.region` for this deployment, including for pricing. |
 | `api_version` | string (optional) | unset | Overrides `providers.<slug>.api_version` for this deployment. |
+| `upstream` | `direct` or `litellm` (optional) | unset | Overrides `providers.<slug>.upstream` for this deployment. |
+| `relay_upstream_headers` | list of string (optional) | unset | Overrides `providers.<slug>.relay_upstream_headers` for this deployment (`[]` relays none). |
 
 ## DefaultLimits
 

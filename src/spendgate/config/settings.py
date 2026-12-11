@@ -35,6 +35,8 @@ class ResolvedDeployment:
     api_version: str | None
     credential: Secret | None
     ambient: bool = False  # `credential: adc`: the host's own cloud identity, no stored secret
+    upstream: str = "direct"  # `litellm`: a LiteLLM proxy's headers are read (ADR-0063)
+    relay_headers: tuple[str, ...] = ()
 
 
 def is_vertex(provider: str, auth: str) -> bool:

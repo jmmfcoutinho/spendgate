@@ -232,6 +232,20 @@ D: dict[str, str] = {
         "the region `<label>`: another value is an error, and it is priced only by an entry "
         "that lists that region, never at the global price (ADR-0051)."
     ),
+    "Provider.upstream": (
+        "What answers `base_url`: `direct` (the provider, or any server whose headers are not "
+        "read) or `litellm` (a LiteLLM proxy, `openai` and `anthropic` only). On `litellm` a 2xx "
+        "with LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is "
+        "a response-cache hit, settled at zero (M-52); LiteLLM's model id and stated cost are "
+        "recorded per call, never charged (ADR-0063)."
+    ),
+    "Provider.relay_upstream_headers": (
+        "Upstream response headers copied onto the client's answer (a stream's from its head), "
+        "e.g. `[x-litellm-model-id, x-litellm-response-cost]`. At most 16 lower-case `x-` names; "
+        "none containing `auth`, `key`, `token`, `secret`, `cookie`, `session`, `credential`, "
+        "`signature` or `password`, and no `x-spendgate-*`. A value is copied only when it is 1 to "
+        "200 printable ASCII characters; spendgate's own headers win."
+    ),
     "Provider.api_version": (
         "Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version "
         "must accept `max_completion_tokens`, the only output ceiling field the proxy sends; the "
@@ -250,6 +264,11 @@ D: dict[str, str] = {
         "Overrides `providers.<slug>.region` for this deployment, including for pricing."
     ),
     "DeploymentSpec.api_version": "Overrides `providers.<slug>.api_version` for this deployment.",
+    "DeploymentSpec.upstream": "Overrides `providers.<slug>.upstream` for this deployment.",
+    "DeploymentSpec.relay_upstream_headers": (
+        "Overrides `providers.<slug>.relay_upstream_headers` for this deployment "
+        "(`[]` relays none)."
+    ),
     # ModelRoute
     "ModelRoute.catalog_id": (
         "Catalog id, `provider/model`. One price entry prices every deployment; no entry in "

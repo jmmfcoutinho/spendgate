@@ -222,4 +222,6 @@ def _deployment(d: ResolvedDeployment) -> Deployment:
         d.api_version,
         d.credential.reveal() if d.credential is not None else "",
         d.ambient,
+        d.upstream,
+        d.relay_headers,
     )

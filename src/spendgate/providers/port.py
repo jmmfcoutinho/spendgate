@@ -154,6 +154,8 @@ class Deployment:
     api_version: str | None = None  # Azure OpenAI query version; None for the v1 path
     credential: str = field(default="", repr=False)  # secret or token; kept out of reprs and logs
     ambient: bool = False  # no stored credential: the host's cloud identity (`adc`, `entra`)
+    upstream: str = "direct"  # `litellm`: its answers' LiteLLM headers are read (ADR-0063)
+    relay_headers: tuple[str, ...] = ()  # upstream headers copied onto the client's answer
 
 
 @dataclass(frozen=True, slots=True)

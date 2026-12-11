@@ -13,6 +13,7 @@ from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Fie
 
 from spendgate.config.secrets import check_credential_ref, check_ref
 from spendgate.core.money import INT64_MAX, AmountTooLarge, Money, MoneyError, parse_limit
+from spendgate.core.upstream_facts import LITELLM, LITELLM_PROVIDERS, MAX_RELAYED, relay_name_issue
 
 # Must match providers.anthropic: older SDKs send 2023-06-01; 2026-10-21 is the current version.
 ANTHROPIC_VERSIONS = ("2023-06-01", "2026-10-21")
@@ -186,6 +187,27 @@ ProviderSlug = Literal[
     "openai", "azure_openai", "anthropic", "bedrock", "google", "azure_speech", "elevenlabs"
 ]
 AuthName = Literal["api_key", "bearer_token", "sigv4"]
+UpstreamName = Literal["direct", "litellm"]  # what answers a deployment's URL (ADR-0063)
+
+
+def _relay_names(names: list[str]) -> list[str]:
+    """`relay_upstream_headers`: at most 16 distinct names, none that may carry a secret."""
+    if len(names) > MAX_RELAYED or len(set(names)) != len(names):
+        raise ValueError(f"at most {MAX_RELAYED} header names, each once")
+    for name in names:
+        if (issue := relay_name_issue(name)) is not None:
+            raise ValueError(f"{name!r} {issue}")
+    return names
+
+
+RelayNames = Annotated[list[str], AfterValidator(_relay_names)]
+
+
+def _litellm_only(provider: str, upstream: str | None) -> None:
+    if upstream == LITELLM and provider not in LITELLM_PROVIDERS:
+        raise ValueError(
+            f"upstream: litellm is for the openai and anthropic providers, not {provider}"
+        )
 
 
 class Provider(_Strict):
@@ -196,6 +218,8 @@ class Provider(_Strict):
     credential: CredentialRef | None = None  # none for sigv4 (the standard AWS chain)
     region: str | None = None
     api_version: str | None = None
+    upstream: UpstreamName = "direct"
+    relay_upstream_headers: RelayNames = Field(default_factory=list)
 
 
 class DeploymentSpec(_Strict):
@@ -206,6 +230,19 @@ class DeploymentSpec(_Strict):
     credential: CredentialRef | None = None
     region: str | None = None
     api_version: str | None = None
+    upstream: UpstreamName | None = None  # default: the provider's
+    relay_upstream_headers: RelayNames | None = None  # default: the provider's
+
+    @model_validator(mode="after")
+    def _upstream_provider(self) -> Self:
+        _litellm_only(self.provider, self.upstream)
+        return self
+
+    def upstream_of(self, provider: Provider) -> tuple[str, tuple[str, ...]]:
+        """The upstream and the relayed header names, each its own or else its provider's."""
+        names = self.relay_upstream_headers
+        relayed = provider.relay_upstream_headers if names is None else names
+        return self.upstream or provider.upstream, tuple(relayed)
 
 
 class ModelRoute(_Strict):
@@ -362,3 +399,9 @@ class Config(_Strict):
     routing: Routing = Field(default_factory=Routing)
     alerts: Alerts = Field(default_factory=Alerts)
     observability: Observability = Field(default_factory=Observability)
+
+    @model_validator(mode="after")
+    def _upstream_providers(self) -> Self:
+        for slug, provider in self.providers.items():
+            _litellm_only(slug, provider.upstream)
+        return self

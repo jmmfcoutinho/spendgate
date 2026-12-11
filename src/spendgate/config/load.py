@@ -238,6 +238,7 @@ def _deployment(
         spec.api_version or prov.api_version,
         credential,
         ambient,
+        *spec.upstream_of(prov),
     )
 
 
