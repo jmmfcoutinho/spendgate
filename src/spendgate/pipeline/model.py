@@ -17,6 +17,7 @@ from spendgate.core.estimate import RequestKind
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
 from spendgate.ledger.key_types import Principal
+from spendgate.ledger.port import AttemptRecord
 from spendgate.pipeline.faults import InternalEvent
 from spendgate.providers.port import Json
 
@@ -156,6 +157,7 @@ class SettledEvent:
     ttft_ms: int | None = None  # streams: request start to the first byte sent to the client
     http_status: int | None = None  # the provider's status on the last attempt; None: no answer
     upstream_ms: int = 0  # summed attempt latencies; latency_ms minus this is gateway overhead
+    last: AttemptRecord | None = None  # the last attempt's row: its upstream facts (ADR-0063)
 
 
 @dataclass(frozen=True, slots=True)

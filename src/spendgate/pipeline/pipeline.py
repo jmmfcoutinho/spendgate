@@ -19,6 +19,7 @@ from spendgate.core.errors import ErrorCode, Refusal, Shape
 from spendgate.core.limits import Admit, LimitStore
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
+from spendgate.core.upstream_facts import relay
 from spendgate.ledger.key_types import Principal
 from spendgate.ledger.port import Held, MoneyLedger
 from spendgate.pipeline import answers, intake, replies, steps, tracing
@@ -280,7 +281,7 @@ class Pipeline:
             return self._stream_reply(call, book, result, pre)
         if isinstance(result, Failed) and result.fault is not None:  # after the close: charged?
             report_internal(self._observer, InternalEvent(call.id, result.fault, closed.charged))
-        return answers.finished_reply(call, result, closed)
+        return answers.finished_reply(call, result, closed, book.relayed)
 
     async def _close(
         self, call: Call, book: Book, interrupted: Outcome | None, ttft_ms: int | None = None
@@ -308,6 +309,7 @@ class Pipeline:
         )
         body = StreamBody(env, call.id, call.inbound.endpoint, book, live, call.started)
         headers = replies.stream_headers(call.id, pre[0] if pre else None, pre[1] if pre else None)
+        headers = relay(live.response.headers, live.target.relay_headers) | headers  # ADR-0063
         return Reply(200, headers, stream=body)
 
     async def _standing(self, call: Call, job: Job, held: Held) -> StreamFacts | Fault:

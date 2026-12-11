@@ -108,6 +108,7 @@ class GatewayObserver:
             cost=event.charged,
             latency_ms=event.latency_ms,
             http_status=event.http_status,
+            last=event.last,
         )
 
     def on_internal(self, event: InternalEvent) -> None:

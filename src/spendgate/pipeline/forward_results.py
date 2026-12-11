@@ -13,7 +13,7 @@ from spendgate.core.outcomes import Least, Outcome
 from spendgate.pipeline.candidates import Cause, Router, Target
 from spendgate.pipeline.faults import Fault
 from spendgate.pipeline.model import Clock
-from spendgate.pipeline.settle import Book, Reading, read_usage
+from spendgate.pipeline.settle import Book, Reading, read_usage, upstream_reading
 from spendgate.pipeline.steps import Prepared
 from spendgate.pipeline.waiting import Waiting
 from spendgate.providers.billing import named_tier, openai_host, promised, reports_usage
@@ -143,6 +143,8 @@ def worth(
     least = job.provider.least(job.request, target.deployment, response)
     host = openai_host(target.deployment.base_url)
     reading = read_usage(catalog, book.pricing.entry, usage, openai_host=host)
+    said = response.headers, response.status
+    reading = upstream_reading(reading, book.pricing, target.deployment, *said)
     return reading, least, named_tier(response) if reading.cost is None else None
 
 

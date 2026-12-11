@@ -325,6 +325,7 @@ class Closer:
             ttft_ms,
             decision.attempts[-1].http_status if decision.attempts else None,
             sum(a.latency_ms or 0 for a in decision.attempts),
+            decision.attempts[-1] if decision.attempts else None,
         )
         with contextlib.suppress(Exception):  # observers never affect money handling
             self._observer.on_settled(event)

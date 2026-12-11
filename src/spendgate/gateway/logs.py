@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
+from spendgate.ledger.port import AttemptRecord
 from spendgate.pipeline.alerts import BUDGET_LOGGER, FIELDS_ATTR
 from spendgate.pipeline.faults import InternalEvent
 
@@ -23,6 +24,8 @@ ALLOWED_FIELDS: frozenset[str] = frozenset(
         "input_tokens", "output_tokens", "cached_tokens", "cost", "currency", "latency_ms",
         "ttft_ms", "status", "http_status", "reason", "level", "ts", "logger",
         "where", "error_class", "frames", "charged",
+        # What an `upstream: litellm` deployment's headers said (ADR-0063), cleaned at read.
+        "cache_hit", "upstream_model_id", "upstream_cost",
         "job",  # which background job failed (`background_job_failed`)
         # Budget warnings (pipeline.alerts): budget facts only, never request or key data.
         "budget_id", "period", "period_start", "spent", "cap", "scope_kind",
@@ -98,9 +101,12 @@ def log_call(  # noqa: PLR0913 - the documented call-log fields, all keyword-onl
     ttft_ms: float | None = None,
     cached_tokens: int = 0,
     http_status: int | None = None,
+    last: AttemptRecord | None = None,
 ) -> None:
-    """The one-line record of a finished call (cost as a decimal string plus currency)."""
+    """The one-line record of a finished call (cost as a decimal string plus currency), with the
+    last attempt's upstream facts (ADR-0063): the stated cost is in USD, never charged."""
     amount = cost.format().rsplit(" ", 1)[0]
+    stated = None if last is None else last.upstream_cost_nano
     log_event(
         logger,
         "call",
@@ -118,6 +124,9 @@ def log_call(  # noqa: PLR0913 - the documented call-log fields, all keyword-onl
         latency_ms=latency_ms,
         ttft_ms=ttft_ms,
         http_status=http_status,
+        cache_hit=last is not None and last.cache_hit,
+        upstream_model_id=None if last is None else last.upstream_model_id,
+        upstream_cost=None if stated is None else Money(stated, "USD").format().split(" ")[0],
     )
 
 

@@ -52,7 +52,14 @@ from spendgate.pipeline.encoding import decoded
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
 from spendgate.pipeline.leases import Leases
 from spendgate.pipeline.model import AttemptEvent, Clock, Endpoint, Observer, report_internal
-from spendgate.pipeline.settle import Book, Closed, Flight, attempt_record, read_usage
+from spendgate.pipeline.settle import (
+    Book,
+    Closed,
+    Flight,
+    attempt_record,
+    read_usage,
+    upstream_reading,
+)
 from spendgate.pipeline.transport import classify
 from spendgate.providers.billing import openai_host
 from spendgate.providers.port import (
@@ -376,6 +383,8 @@ class StreamBody:
             self._fault = self._fault or fault_of("stream.usage", exc)
         host = openai_host(live.target.base_url)
         reading = read_usage(self._env.catalog, book.pricing.entry, usage, openai_host=host)
+        said = live.response.headers, live.response.status_code  # the stream's head (M-52)
+        reading = upstream_reading(reading, book.pricing, live.target, *said)
         book.note(reading, least, tier)
         outcome = outcome or (Outcome.OK if reading.cost else Outcome.OK_NO_USAGE)
         first = self._first_upstream
