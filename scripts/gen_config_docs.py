@@ -212,7 +212,13 @@ D: dict[str, str] = {
         "so an OpenAI-compatible server (vLLM, LiteLLM, ...) that ignores it does not enforce "
         "the ceiling (protocol.md 2.1)."
     ),
-    "Provider.auth": "How the proxy authenticates to the provider.",
+    "Provider.auth": (
+        "How the proxy authenticates to the provider. For `anthropic`: `api_key` sends the "
+        "credential in `x-api-key`, `bearer_token` as `Authorization: Bearer` (an "
+        "Anthropic-compatible proxy such as LiteLLM), never both; `bearer_token` is refused on "
+        "`api.anthropic.com`, which takes an API key in `x-api-key` only, and `sigv4` is refused "
+        "(ADR-0062)."
+    ),
     "Provider.credential": (
         "Secret reference for the key or token. Not used with `sigv4`, which reads the standard "
         "AWS credential chain. For Vertex AI (`google` with `bearer_token`) it is the "
@@ -362,7 +368,13 @@ D: dict[str, str] = {
     ),
     # Anthropic
     "Anthropic.allowed_versions": "`anthropic-version` header values the proxy accepts.",
-    "Anthropic.allowed_betas": "`anthropic-beta` header values the proxy accepts. Empty: none.",
+    "Anthropic.allowed_betas": (
+        "`anthropic-beta` header values the proxy accepts; a request with any other is refused, "
+        "naming it. Empty: none. A beta whose feature Anthropic bills in a way the catalog cannot "
+        "price (`context-1m-*`, `fast-mode-*`, `compact-*`, `code-execution-*`, `skills-*`, "
+        "`mcp-client-*`) fails the load. The list the `claude` CLI and the Agent SDK send is in "
+        "[the recipe](litellm-comparison.md#the-claude-cli-through-a-litellm-proxy) (ADR-0062)."
+    ),
     # ElevenLabs
     "ElevenLabs.voices": (
         "Voice id to credit multiplier: what the voice costs per character on your plan against "

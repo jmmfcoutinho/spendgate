@@ -84,7 +84,7 @@ Used at `providers.<name>`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `base_url` | string (optional) | unset | Provider API root. `https` only, or `http` for loopback. May be `env:NAME`, read at start. For `openai` and `azure_openai` the upstream must honour `max_completion_tokens`: the proxy sends the held output ceiling in that field only, so an OpenAI-compatible server (vLLM, LiteLLM, ...) that ignores it does not enforce the ceiling (protocol.md 2.1). |
-| `auth` | `api_key` or `bearer_token` or `sigv4` | `"api_key"` | How the proxy authenticates to the provider. |
+| `auth` | `api_key` or `bearer_token` or `sigv4` | `"api_key"` | How the proxy authenticates to the provider. For `anthropic`: `api_key` sends the credential in `x-api-key`, `bearer_token` as `Authorization: Bearer` (an Anthropic-compatible proxy such as LiteLLM), never both; `bearer_token` is refused on `api.anthropic.com`, which takes an API key in `x-api-key` only, and `sigv4` is refused (ADR-0062). |
 | `credential` | secret reference (`env:NAME` or `file:/path`), `adc` or `entra` (optional) | unset | Secret reference for the key or token. Not used with `sigv4`, which reads the standard AWS credential chain. For Vertex AI (`google` with `bearer_token`) it is the service-account JSON, or `adc` for application default credentials (workload identity, the metadata server). For `azure_openai` and `azure_speech` with `bearer_token`, `entra` signs in with the host's Microsoft Entra ID identity (`DefaultAzureCredential`); Azure OpenAI also takes a static token as a secret reference, Azure Speech takes `entra` only. A `file:` credential is read again on `SIGHUP`. |
 | `region` | string (optional) | unset | Provider region, where the adapter needs one (Bedrock, Azure, Vertex AI). Also selects a catalog entry scoped to this Region (`regions`), if there is one. A Vertex AI deployment (`google` with `bearer_token`) must use a Region an entry of its id lists: it never takes the region-less (Gemini API) price, and is refused at start otherwise. An `openai` deployment on `<label>.api.openai.com` (a data residency or FedRAMP host) has the region `<label>`: another value is an error, and it is priced only by an entry that lists that region, never at the global price (ADR-0051). |
 | `api_version` | string (optional) | unset | Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version must accept `max_completion_tokens`, the only output ceiling field the proxy sends; the minimum version is not verified here, so prefer the v1 API. |
@@ -136,7 +136,7 @@ Used at `anthropic`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `allowed_versions` | list of string | `["2023-06-01", "2026-10-21"]` | `anthropic-version` header values the proxy accepts. |
-| `allowed_betas` | list of string | `[]` | `anthropic-beta` header values the proxy accepts. Empty: none. |
+| `allowed_betas` | list of string | `[]` | `anthropic-beta` header values the proxy accepts; a request with any other is refused, naming it. Empty: none. A beta whose feature Anthropic bills in a way the catalog cannot price (`context-1m-*`, `fast-mode-*`, `compact-*`, `code-execution-*`, `skills-*`, `mcp-client-*`) fails the load. The list the `claude` CLI and the Agent SDK send is in [the recipe](litellm-comparison.md#the-claude-cli-through-a-litellm-proxy) (ADR-0062). |
 
 ## ElevenLabs
 
