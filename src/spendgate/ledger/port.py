@@ -194,6 +194,10 @@ class Usage:
     audio_ms: int = 0
     characters: int = 0
     images: int = 0
+    # The writes the answer reported as 5-minute and 1-hour writes, part of `tokens_cache_write`
+    # (M-54). Last, so that positional construction keeps its meaning.
+    tokens_cache_write_5m: int = 0
+    tokens_cache_write_1h: int = 0
 
 
 @dataclass(frozen=True, slots=True)

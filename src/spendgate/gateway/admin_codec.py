@@ -136,6 +136,8 @@ def _usage_row_json(row: UsageRow, currency: str) -> Json:
         "tokens_out": row.tokens_out,
         "tokens_cached": row.tokens_cached,
         "tokens_cache_write": row.tokens_cache_write,
+        "tokens_cache_write_5m": row.tokens_cache_write_5m,
+        "tokens_cache_write_1h": row.tokens_cache_write_1h,
         "audio_ms": row.audio_ms,
         "characters": row.characters,
         "cost": money_json(row.cost_nano, currency),

@@ -178,6 +178,8 @@ CREATE TABLE calls (
   tokens_out          BIGINT NOT NULL DEFAULT 0 CHECK (tokens_out >= 0),
   tokens_cached       BIGINT NOT NULL DEFAULT 0 CHECK (tokens_cached >= 0),
   tokens_cache_write  BIGINT NOT NULL DEFAULT 0 CHECK (tokens_cache_write >= 0),
+  tokens_cache_write_5m BIGINT,                      -- migration 0007 (ADR-0064, M-54): writes the answer reported as 5-minute writes, part of tokens_cache_write; 0 when it gave no split; NULL on rows from before 0007 or written by the previous release
+  tokens_cache_write_1h BIGINT,                      -- migration 0007: the same for 1-hour writes
   tokens_reasoning    BIGINT NOT NULL DEFAULT 0 CHECK (tokens_reasoning >= 0),
   audio_tokens_in     BIGINT NOT NULL DEFAULT 0 CHECK (audio_tokens_in >= 0),
   audio_tokens_out    BIGINT NOT NULL DEFAULT 0 CHECK (audio_tokens_out >= 0),

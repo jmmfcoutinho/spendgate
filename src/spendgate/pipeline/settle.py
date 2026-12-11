@@ -165,6 +165,8 @@ def ledger_usage(usage: Usage) -> LedgerUsage:
         tokens_out=usage.output_tokens,
         tokens_cached=usage.cached_input_tokens,
         tokens_cache_write=usage.cache_write_tokens,
+        tokens_cache_write_5m=usage.cache_write_5m_tokens,
+        tokens_cache_write_1h=usage.cache_write_1h_tokens,
         tokens_reasoning=usage.reasoning_tokens,
         audio_tokens_in=usage.audio_input_tokens + usage.cached_audio_input_tokens,
         audio_tokens_out=usage.audio_output_tokens,

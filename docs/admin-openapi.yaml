@@ -811,6 +811,8 @@ components:
               tokens_out: {type: integer}
               tokens_cached: {type: integer}
               tokens_cache_write: {type: integer}
+              tokens_cache_write_5m: {type: integer, description: 'Part of tokens_cache_write the answers reported as 5-minute writes (M-54); calls recorded before migration 0007 count 0'}
+              tokens_cache_write_1h: {type: integer, description: 'Part of tokens_cache_write the answers reported as 1-hour writes (M-54)'}
               audio_ms: {type: integer}
               characters: {type: integer}
               cost: {$ref: '#/components/schemas/Money'}
@@ -844,6 +846,8 @@ components:
         tokens_out: {type: integer, minimum: 0}
         tokens_cached: {type: integer, minimum: 0}
         tokens_cache_write: {type: integer, minimum: 0}
+        tokens_cache_write_5m: {type: [integer, 'null'], minimum: 0, description: 'Part of tokens_cache_write the answer reported as 5-minute writes (M-54); 0 when it gave no split; null on rows from before migration 0007'}
+        tokens_cache_write_1h: {type: [integer, 'null'], minimum: 0, description: 'Part of tokens_cache_write the answer reported as 1-hour writes (M-54); null as above'}
         tokens_reasoning: {type: integer, minimum: 0}
         audio_tokens_in: {type: integer, minimum: 0}
         audio_tokens_out: {type: integer, minimum: 0}

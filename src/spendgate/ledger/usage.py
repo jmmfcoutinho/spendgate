@@ -102,6 +102,8 @@ class UsageRow:
     tokens_out: int
     tokens_cached: int
     tokens_cache_write: int
+    tokens_cache_write_5m: int  # part of tokens_cache_write (M-54); NULL rows add 0
+    tokens_cache_write_1h: int
     tokens_reasoning: int
     audio_ms: int
     characters: int
@@ -202,6 +204,8 @@ _SUMS: Final = (
     "tokens_out",
     "tokens_cached",
     "tokens_cache_write",
+    "tokens_cache_write_5m",
+    "tokens_cache_write_1h",
     "tokens_reasoning",
     "audio_ms",
     "characters",
@@ -315,6 +319,8 @@ def decode_row(row: dict[str, Value], group_by: tuple[str, ...]) -> UsageRow:
         tokens_out=total("tokens_out"),
         tokens_cached=total("tokens_cached"),
         tokens_cache_write=total("tokens_cache_write"),
+        tokens_cache_write_5m=total("tokens_cache_write_5m"),
+        tokens_cache_write_1h=total("tokens_cache_write_1h"),
         tokens_reasoning=total("tokens_reasoning"),
         audio_ms=total("audio_ms"),
         characters=total("characters"),

@@ -318,6 +318,8 @@ _ATTEMPT_COLS = [
     "tokens_out",
     "tokens_cached",
     "tokens_cache_write",
+    "tokens_cache_write_5m",
+    "tokens_cache_write_1h",
     "tokens_reasoning",
     "audio_tokens_in",
     "audio_tokens_out",
