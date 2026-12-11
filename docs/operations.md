@@ -374,10 +374,37 @@ spendgate usage --by tag --tag import=1 --basis usage
 `model`, `provider`, `deployment`, `outcome`, `tag` and `day`. A tag filter is `name=value`; a tag
 from `X-Spendgate-Tags` is stored as `<tag>=1`.
 `--basis charged` (default) sums the money booked to budgets; `usage` sums the cost of the usage the provider reported, so a call with no reported usage adds 0 and the total is a lower bound. The same
-data is `GET /admin/v1/usage`; one call is `GET /admin/v1/calls/{request_id}` (a streaming reply
+data is `GET /admin/v1/usage`. `CACHE_HITS` (`cache_hits` in JSON) counts the calls a LiteLLM
+response cache answered at no cost ([LiteLLM upstreams](#litellm-upstreams)). One call is `GET /admin/v1/calls/{request_id}` (a streaming reply
 carries its request id in `X-Spendgate-Request-Id`). Both need an admin key with `usage:read`
 ([admin API](admin-openapi.yaml)). On Postgres a report statement may run for 60 s (see
 [Postgres connections](#postgres-connections)).
+
+## LiteLLM upstreams
+
+When `base_url` is a LiteLLM proxy, say so: `upstream: litellm` under `providers.openai` or
+`providers.anthropic` (or on one deployment). spendgate then reads LiteLLM's headers on each answer
+(M-52, [ADR-0063](adr/0063-litellm-response-cache-hits-and-upstream-headers.md)):
+
+```yaml
+providers:
+  openai:
+    base_url: https://litellm.internal.example
+    credential: env:LITELLM_KEY
+    upstream: litellm
+    relay_upstream_headers: [x-litellm-model-id, x-litellm-response-cost]
+```
+
+- A response-cache hit (LiteLLM's `x-litellm-cache-key` and `x-litellm-response-cost: 0.0`) is
+  settled at zero; any other answer is priced from its usage, a zero cost alone included (LiteLLM
+  states 0 for a model it has no price for).
+- Every call row keeps `cache_hit`, `upstream_model_id` and `upstream_cost_nano`, LiteLLM's stated
+  cost, never charged. Compare it with `charged_nano` to see where LiteLLM's prices and the catalog
+  drift apart.
+- `relay_upstream_headers` copies the named headers to clients. Names that could carry a credential
+  or a session, and `x-spendgate-*`, are refused at start.
+- Only list `upstream: litellm` for a LiteLLM proxy you run: such a server can make a call free by
+  sending both headers. Check the rule again when you upgrade LiteLLM (it was read on 1.113.2).
 
 ## Retention
 
@@ -1108,7 +1135,9 @@ call and for events such as `sweep_failed`. Only an allowlist of fields can appe
 `currency`, `latency_ms`, `ttft_ms`, `status`, `reason`, `level`, `ts`, for internal errors
 `where`, `error_class`, `frames`, `charged`, `job` (a background job that failed), the
 budget-warning fields below (`budget_id`, `scope_kind`, `period`, `period_start`, `spent`, `cap`),
-`reloaded` and `changed` for [secret reloads](#rotating-secrets), and the refused-admin-request
+`reloaded` and `changed` for [secret reloads](#rotating-secrets), on the call line `cache_hit`,
+`upstream_model_id` and `upstream_cost` (what an `upstream: litellm` deployment's headers said,
+[LiteLLM upstreams](#litellm-upstreams)), and the refused-admin-request
 fields below (`http_status`, `method`, `route`, `client`, `presented_prefix`, `key_id`,
 `required_scope`, `suppressed`). Prompts, response bodies,
 headers and secrets are never logged: a field not on the list is dropped, and strings shaped like

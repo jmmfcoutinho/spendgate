@@ -185,6 +185,28 @@ models:
 - **Sessions.** Send the `X-Spendgate-Session` header on each call, for example with the LiteLLM
   SDK's `extra_headers` argument, for session limits to apply.
 
+### Response caching in a LiteLLM proxy
+
+A LiteLLM proxy with its response cache on answers a byte-identical request from the cache without
+calling the provider, and replays the first answer's `usage`. Priced from that usage, four
+identical calls would be booked four times while the provider billed one. Declare the proxy with
+`upstream: litellm` on its `openai` or `anthropic` provider block (or deployment): a 2xx that
+carries LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is then
+settled at zero, its replayed usage recorded but not priced (M-52,
+[ADR-0063](adr/0063-litellm-response-cache-hits-and-upstream-headers.md)).
+
+- Both signals are needed. LiteLLM also states a cost of 0 for a model it has no price for, so a
+  zero alone is priced as before; so is a missing or malformed header, and any answer on an
+  `upstream: direct` deployment (the default).
+- spendgate keeps charging its own catalog price, never LiteLLM's stated cost: that cost is recorded
+  per call (`upstream_cost_nano`, with `upstream_model_id` from `x-litellm-model-id`) so the two can
+  be compared.
+- A provider's own prompt cache is different: the provider is called and bills the cached reads it
+  reports, and they are booked at the entry's cache-read price.
+- `relay_upstream_headers: [x-litellm-model-id, x-litellm-response-cost]` passes those headers on to
+  clients; `GET /admin/v1/usage` and `spendgate usage` count the hits (`cache_hits`).
+- Read in LiteLLM 1.113.2's source and observed on a running 1.113.2 proxy; recheck on an upgrade.
+
 ## Switching
 
 Both expose OpenAI-compatible endpoints (spendgate also Anthropic's), so moving a client is
