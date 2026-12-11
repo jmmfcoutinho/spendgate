@@ -6,6 +6,7 @@ retired secret keeps its own deadline, and a rotation with no grace ends every o
 keys and keys rotated before this behaviour (new rows linked by `replaces_key_id`) are unchanged.
 """
 
+import re
 import sqlite3
 
 import pytest
@@ -14,6 +15,7 @@ from spendgate.core.errors import ErrorCode
 from spendgate.core.policy import KillSwitch, KillTarget
 from spendgate.ledger.key_types import AdminScope, KeyKind, NewKey
 from spendgate.ledger.keys import KeyService
+from spendgate.ledger.migrations import load
 from spendgate.ledger.port import ConflictError
 from tests.contract.rig import T0, Rig
 from tests.contract.test_keys import (
@@ -189,6 +191,36 @@ def test_another_process_takes_the_new_secret_at_once(rig: Rig) -> None:
     principal(rig.run(there.verify_api(fresh.secret, T0 + 1)))
 
 
+_ADD_COLUMN = re.compile(r"^ALTER TABLE (\w+) ADD COLUMN (\w+) ", re.MULTILINE)
+
+
+def added_after(version: int) -> list[tuple[str, str]]:
+    """The (table, column) pairs the SQLite migrations after `version` add, in order.
+
+    The rewind below undoes them by dropping each column, which is only an undo when a migration
+    does nothing else: one that does fails here, so the rewind is extended with it.
+    """
+    added: list[tuple[str, str]] = []
+    for step in load("sqlite"):
+        if step.version <= version:
+            continue
+        code = [
+            line for line in step.sql.splitlines() if line.strip() and not line.startswith("--")
+        ]
+        found = [(m[1], m[2]) for m in map(_ADD_COLUMN.match, code) if m is not None]
+        assert found, f"migration {step.version} adds no column"
+        assert len(found) == len(code), f"migration {step.version} does more than add columns"
+        added += found
+    return added
+
+
+def test_the_rewind_undoes_every_later_migration() -> None:
+    """Every SQLite migration after 0005 only adds columns, so dropping them undoes it."""
+    later = [step.version for step in load("sqlite") if step.version > 5]
+    assert later  # 0006 and 0007 at least
+    assert added_after(5)
+
+
 def test_the_migration_applies_to_an_existing_ledger(rig: Rig) -> None:
     """A ledger made before the retired-secrets table gets it at the next start."""
     if rig.kind != "sqlite":
@@ -197,9 +229,9 @@ def test_the_migration_applies_to_an_existing_ledger(rig: Rig) -> None:
     made = api_key(rig, svc, make_scope(rig))
     conn = sqlite3.connect(rig.location)
     try:
-        # Back to the schema before migration 0005: later steps are undone first.
-        for column in ("cache_hit", "upstream_model_id", "upstream_cost_nano"):  # 0006
-            conn.execute(f"ALTER TABLE calls DROP COLUMN {column}")
+        # Back to the schema before migration 0005: every later step is undone first.
+        for table, column in reversed(added_after(5)):
+            conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
         conn.execute("DROP TABLE key_retired_secrets")
         conn.execute("DELETE FROM schema_migrations WHERE version >= 5")
         conn.commit()
