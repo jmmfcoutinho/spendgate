@@ -72,7 +72,10 @@ _CACHE_KEYS = ("cache_creation_input_tokens", "cache_read_input_tokens")
 _ENDPOINTS = frozenset({PATH, COUNT_PATH})
 # How the deployment's credential is sent: Anthropic's API reads `x-api-key`; a compatible proxy
 # (LiteLLM) may want a bearer token instead (ADR-0062). Never both.
-_AUTH_HEADERS = {AuthMode.API_KEY: "x-api-key", AuthMode.BEARER_TOKEN: "authorization"}
+_AUTH_HEADERS = {
+    AuthMode.API_KEY: "x-api-key",  # pragma: allowlist secret
+    AuthMode.BEARER_TOKEN: "authorization",
+}
 
 
 def _count(obj: Mapping[str, Json], key: str) -> int | None:
