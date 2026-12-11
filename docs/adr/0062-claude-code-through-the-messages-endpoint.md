@@ -140,8 +140,11 @@ gateway answers 400 to `safeguards`.
 
 - Whether `safeguards` (the server-side classifier review) is billed, and how. Until Anthropic
   documents it, it stays refused.
-- What `afk-mode`, `thinking-token-count` and `redact-thinking` change at Anthropic: they enable no
-  field spendgate accepts, and were not looked up.
+- What `afk-mode`, `thinking-token-count`, `redact-thinking`, `per-turn-control`,
+  `mid-conversation-tool-changes` and `dangerous-tool-use` change at Anthropic, and whether that
+  changes the price: not looked up. An allowed beta is forwarded as a header, so it can change what
+  the server does without a body field; the recipe marks these six "not looked up: allow only if
+  you accept that".
 - A five-minute and a one-hour cache write price in the catalog would book the client's writes
   exactly. Answered by [ADR-0064](0064-cache-write-prices-per-ttl.md): each is charged at its own
   price where the answer reports the split, the rest at the one-hour price.
