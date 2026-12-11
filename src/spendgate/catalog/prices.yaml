@@ -3585,7 +3585,7 @@ models:
   # Page: platform.claude.com/docs/en/about-claude/pricing; limits from /docs/en/models/overview (max output 128K, context 1M;
   # retirement not sooner than 2027-11-09 for Fable 5.2 and 2027-10-07 for Haiku 5.5, so no deprecation_date).
   # cache_write_5m_per_mtok and cache_write_1h_per_mtok are the two cache-write prices; cache_write_per_mtok repeats the
-# dearer 1h price for writes the answer does not split by lifetime (M-54).
+  # dearer 1h price for writes the answer does not split by lifetime (M-54).
   # max_image_tokens: platform.claude.com/docs/en/build-with-claude/vision, read 2026-11-22: Claude 4.7 and later use the
   # high-resolution tier, at most 4,784 visual tokens per image; 6,000 = +25%. Same value for the Bedrock entries below.
   - id: anthropic/claude-fable-5-2
@@ -3595,7 +3595,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-13"
-    note: "Flagship. Input 8, cache write 5m 10 (1h 16 stored), cache hit 0.20 (0.025x), output 40."
+    note: "Flagship. Input 8, cache write 5m 10 (1h 16 stored), cache hit 0.20 (0.025x), output 40. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "8", cached_input_per_mtok: "0.2", cache_write_per_mtok: "16", cache_write_5m_per_mtok: "10", cache_write_1h_per_mtok: "16", output_per_mtok: "40" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-haiku-5-5
@@ -3605,7 +3605,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-13"
-    note: "Small. Prompts over 100,000 tokens: 5x on every meter (0.50/2.50 etc.). Cache write: 1h price 0.20 stored (5m 0.125)."
+    note: "Small. Prompts over 100,000 tokens: 5x on every meter (0.50/2.50 etc.). Cache write: 1h price 0.20 stored (5m 0.125). The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "0.1", cached_input_per_mtok: "0.01", cache_write_per_mtok: "0.2", cache_write_5m_per_mtok: "0.125", cache_write_1h_per_mtok: "0.2", output_per_mtok: "0.5" }
     long_context: { threshold_input_tokens: 100000, input_multiplier: "5", output_multiplier: "5" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
@@ -3628,7 +3628,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Input 4, cache write 5m 5 (1h 8 stored), cache hit 0.20 (0.05x), output 20. Retirement not sooner than 2027-09-22."
+    note: "Input 4, cache write 5m 5 (1h 8 stored), cache hit 0.20 (0.05x), output 20. Retirement not sooner than 2027-09-22. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "4", cached_input_per_mtok: "0.2", cache_write_per_mtok: "8", cache_write_5m_per_mtok: "5", cache_write_1h_per_mtok: "8", output_per_mtok: "20" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-sonnet-5-5
@@ -3638,7 +3638,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Input 2, cache write 5m 2.50 (1h 4 stored), cache hit 0.10 (0.05x), output 10. Retirement not sooner than 2027-09-28."
+    note: "Input 2, cache write 5m 2.50 (1h 4 stored), cache hit 0.10 (0.05x), output 10. Retirement not sooner than 2027-09-28. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.1", cache_write_per_mtok: "4", cache_write_5m_per_mtok: "2.5", cache_write_1h_per_mtok: "4", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-mythos-5-2
@@ -3648,7 +3648,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Limited availability (verification programs). Same price as Fable 5.2: input 8, cache write 5m 10 (1h 16 stored), cache hit 0.20 (0.025x), output 40."
+    note: "Limited availability (verification programs). Same price as Fable 5.2: input 8, cache write 5m 10 (1h 16 stored), cache hit 0.20 (0.025x), output 40. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "8", cached_input_per_mtok: "0.2", cache_write_per_mtok: "16", cache_write_5m_per_mtok: "10", cache_write_1h_per_mtok: "16", output_per_mtok: "40" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-fable-5-1
@@ -3658,7 +3658,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 10, cache write 5m 12.50 (1h 20 stored), cache hit 0.25 (0.025x), output 50. Retirement not sooner than 2027-09-01."
+    note: "Legacy. Input 10, cache write 5m 12.50 (1h 20 stored), cache hit 0.25 (0.025x), output 50. Retirement not sooner than 2027-09-01. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "10", cached_input_per_mtok: "0.25", cache_write_per_mtok: "20", cache_write_5m_per_mtok: "12.5", cache_write_1h_per_mtok: "20", output_per_mtok: "50" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-mythos-5-1
@@ -3668,7 +3668,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Limited availability (verification programs). Same price as Fable 5.1."
+    note: "Limited availability (verification programs). Same price as Fable 5.1. The 5m and 1h meters (M-54) are set from the prices of the Fable 5.1 note, not read again."
     meters: { input_per_mtok: "10", cached_input_per_mtok: "0.25", cache_write_per_mtok: "20", cache_write_5m_per_mtok: "12.5", cache_write_1h_per_mtok: "20", output_per_mtok: "50" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-fable-5
@@ -3678,7 +3678,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 10, cache write 5m 12.50 (1h 20 stored), cache hit 1 (0.1x), output 50. Retirement not sooner than 2027-06-09."
+    note: "Legacy. Input 10, cache write 5m 12.50 (1h 20 stored), cache hit 1 (0.1x), output 50. Retirement not sooner than 2027-06-09. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "10", cached_input_per_mtok: "1", cache_write_per_mtok: "20", cache_write_5m_per_mtok: "12.5", cache_write_1h_per_mtok: "20", output_per_mtok: "50" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-mythos-5
@@ -3688,7 +3688,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Limited availability (verification programs). Same price as Fable 5."
+    note: "Limited availability (verification programs). Same price as Fable 5. The 5m and 1h meters (M-54) are set from the prices of the Fable 5 note, not read again."
     meters: { input_per_mtok: "10", cached_input_per_mtok: "1", cache_write_per_mtok: "20", cache_write_5m_per_mtok: "12.5", cache_write_1h_per_mtok: "20", output_per_mtok: "50" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-opus-5
@@ -3698,7 +3698,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-07-24."
+    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-07-24. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "10", cache_write_5m_per_mtok: "6.25", cache_write_1h_per_mtok: "10", output_per_mtok: "25" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-opus-4-8
@@ -3708,7 +3708,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-05-28."
+    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-05-28. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "10", cache_write_5m_per_mtok: "6.25", cache_write_1h_per_mtok: "10", output_per_mtok: "25" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-opus-4-7
@@ -3718,7 +3718,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-04-16."
+    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-04-16. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "10", cache_write_5m_per_mtok: "6.25", cache_write_1h_per_mtok: "10", output_per_mtok: "25" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-opus-4-6
@@ -3728,7 +3728,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-02-05."
+    note: "Legacy. Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. Retirement not sooner than 2027-02-05. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "10", cache_write_5m_per_mtok: "6.25", cache_write_1h_per_mtok: "10", output_per_mtok: "25" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-opus-4-5-20251101
@@ -3738,7 +3738,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Deprecated, retires 2027-01-22 (model page). Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25."
+    note: "Deprecated, retires 2027-01-22 (model page). Input 5, cache write 5m 6.25 (1h 10 stored), cache hit 0.50, output 25. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "5", cached_input_per_mtok: "0.5", cache_write_per_mtok: "10", cache_write_5m_per_mtok: "6.25", cache_write_1h_per_mtok: "10", output_per_mtok: "25" }
     limits: { max_output_tokens: 64000, context_window: 200000, max_image_tokens: 6000 }
     deprecation_date: "2027-01-22"
@@ -3749,7 +3749,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 2, cache write 5m 2.50 (1h 4 stored), cache hit 0.20, output 10 (the launch price is now standard; the planned rise to 3/15 will not occur). Retirement not sooner than 2027-06-30."
+    note: "Legacy. Input 2, cache write 5m 2.50 (1h 4 stored), cache hit 0.20, output 10 (the launch price is now standard; the planned rise to 3/15 will not occur). Retirement not sooner than 2027-06-30. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", cache_write_per_mtok: "4", cache_write_5m_per_mtok: "2.5", cache_write_1h_per_mtok: "4", output_per_mtok: "10" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-sonnet-4-6
@@ -3759,7 +3759,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 3, cache write 5m 3.75 (1h 6 stored), cache hit 0.30, output 15. Retirement not sooner than 2027-02-17."
+    note: "Legacy. Input 3, cache write 5m 3.75 (1h 6 stored), cache hit 0.30, output 15. Retirement not sooner than 2027-02-17. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "3", cached_input_per_mtok: "0.3", cache_write_per_mtok: "6", cache_write_5m_per_mtok: "3.75", cache_write_1h_per_mtok: "6", output_per_mtok: "15" }
     limits: { max_output_tokens: 128000, context_window: 1000000, max_image_tokens: 6000 }
   - id: anthropic/claude-sonnet-4-5-20250929
@@ -3769,7 +3769,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Deprecated, retires 2026-11-30 (model page). Input 3, cache write 5m 3.75 (1h 6 stored), cache hit 0.30, output 15."
+    note: "Deprecated, retires 2026-11-30 (model page). Input 3, cache write 5m 3.75 (1h 6 stored), cache hit 0.30, output 15. The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "3", cached_input_per_mtok: "0.3", cache_write_per_mtok: "6", cache_write_5m_per_mtok: "3.75", cache_write_1h_per_mtok: "6", output_per_mtok: "15" }
     limits: { max_output_tokens: 64000, context_window: 200000, max_image_tokens: 6000 }
     deprecation_date: "2026-11-30"
@@ -3780,7 +3780,7 @@ models:
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: true
     checked_on: "2026-11-26"
-    note: "Legacy. Input 1, cache write 5m 1.25 (1h 2 stored), cache hit 0.10, output 5. Retirement not sooner than 2026-10-15 (no date announced)."
+    note: "Legacy. Input 1, cache write 5m 1.25 (1h 2 stored), cache hit 0.10, output 5. Retirement not sooner than 2026-10-15 (no date announced). The 5m and 1h meters (M-54) are set from the prices in this note, not read again."
     meters: { input_per_mtok: "1", cached_input_per_mtok: "0.1", cache_write_per_mtok: "2", cache_write_5m_per_mtok: "1.25", cache_write_1h_per_mtok: "2", output_per_mtok: "5" }
     limits: { max_output_tokens: 64000, context_window: 200000, max_image_tokens: 6000 }
 
