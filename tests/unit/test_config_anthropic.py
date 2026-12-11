@@ -1,8 +1,8 @@
 """`anthropic` deployments: how the credential is sent, and the betas an operator may allow.
 
 `auth: bearer_token` sends `Authorization: Bearer` for an Anthropic-compatible proxy (LiteLLM);
-Anthropic's own API takes an API key only in `x-api-key`, so it is refused there, and `sigv4` is
-refused everywhere. A beta whose feature Anthropic bills in a way the catalog cannot price fails
+spendgate sends Anthropic's own API an API key in `x-api-key`, so it is refused there, and `sigv4`
+is refused everywhere. A beta whose feature Anthropic bills in a way the catalog cannot price fails
 the load (ADR-0062).
 """
 
@@ -45,7 +45,7 @@ def test_bearer_token_auth_loads_for_an_anthropic_compatible_proxy(tmp_path: Pat
 def test_bearer_token_auth_is_refused_on_anthropics_own_api(tmp_path: Path, url: str) -> None:
     message = failure(config(tmp_path, url=url))
     assert "models.anthropic/claude-sonnet-5-5.deployments.0" in message
-    assert "takes an API key only in x-api-key: use auth api_key" in message
+    assert "sends api.anthropic.com an API key in x-api-key: use auth api_key" in message
     assert SECRET not in message
 
 

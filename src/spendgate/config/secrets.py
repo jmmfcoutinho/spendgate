@@ -72,16 +72,18 @@ AZURE_ENTRA = frozenset({"azure_openai", "azure_speech"})  # adapters that sign 
 _SPEECH_BEARER = "azure_speech with auth bearer_token signs in with Entra ID: set credential: entra"
 
 
-# Anthropic's API takes an API key in `x-api-key` only; `bearer_token` is for a compatible proxy.
+# spendgate sends api.anthropic.com an API key in `x-api-key`; `bearer_token` is for a compatible
+# proxy. (From memory: Anthropic's API also takes OAuth access tokens as Bearer, which spendgate
+# does not store.)
 _ANTHROPIC_HOST = "api.anthropic.com"
 _ANTHROPIC_SIGV4 = (
     "anthropic deployments use auth api_key (x-api-key) or bearer_token (Authorization: Bearer); "
     "sigv4 is for bedrock"
 )
 _ANTHROPIC_BEARER = (
-    "auth bearer_token sends Authorization: Bearer, and api.anthropic.com takes an API key only in "
-    "x-api-key: use auth api_key there (bearer_token is for an Anthropic-compatible proxy such as "
-    "LiteLLM)"
+    "auth bearer_token sends Authorization: Bearer, and spendgate sends api.anthropic.com an API "
+    "key in x-api-key: use auth api_key there (bearer_token is for an Anthropic-compatible proxy "
+    "such as LiteLLM)"
 )
 
 
