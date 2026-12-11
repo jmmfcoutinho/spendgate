@@ -130,3 +130,6 @@ gateway answers 400 to `safeguards`.
   field spendgate accepts, and were not looked up.
 - A five-minute and a one-hour cache write price in the catalog would book the client's writes
   exactly; today both are booked at the one-hour price.
+- Whether every Anthropic-compatible server leaves a count unbilled. Anthropic's own API does; what
+  a LiteLLM proxy does with `count_tokens` (answer it itself or forward it) was not looked up, and a
+  server that billed counts would see them unbooked here.
