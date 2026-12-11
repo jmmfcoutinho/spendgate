@@ -55,6 +55,7 @@ from spendgate.providers.port import (
     with_field,
 )
 from spendgate.providers.sse import SseRelay, says_nothing
+from spendgate.providers.write_split import SplitSeen, ttl_split
 
 # Re-exported: callers name the adapter module, not where its request checks live.
 __all__ = ["COUNT_PATH", "CURRENT_VERSION", "PATH", "AnthropicConfig", "AnthropicProvider"]
@@ -78,12 +79,14 @@ def _count(obj: Mapping[str, Json], key: str) -> int | None:
     return count_of(obj.get(key))
 
 
-def _normalise(input_tokens: int, output: int, cache_write: int, cache_read: int) -> Usage:
+def _normalise(inp: int, output: int, write: int, read: int, split: tuple[int, int]) -> Usage:
     return Usage(
-        input_tokens=input_tokens + cache_write + cache_read,
+        input_tokens=inp + write + read,
         output_tokens=output,
-        cached_input_tokens=cache_read,
-        cache_write_tokens=cache_write,
+        cached_input_tokens=read,
+        cache_write_tokens=write,
+        cache_write_5m_tokens=split[0],
+        cache_write_1h_tokens=split[1],
     )
 
 
@@ -115,6 +118,7 @@ class _Collector:
         self._stopped = False  # a stop reason arrived, and no content since
         self._output_seen = False  # an output count arrived, and no content since
         self._broken = False
+        self._split = SplitSeen()  # `cache_creation`, by lifetime (M-54)
         self.failed = False  # an `error` event, at any point of the stream
 
     def feed(self, event: SseEvent) -> None:
@@ -140,6 +144,7 @@ class _Collector:
         for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
             if key in usage:
                 self._take(usage, key)
+        self._split.take(usage.get("cache_creation"))
         if delta:
             self._output_seen = self._take(usage, "output_tokens") or self._output_seen
 
@@ -159,12 +164,9 @@ class _Collector:
         f = self._fields
         if "input_tokens" not in f or "output_tokens" not in f:
             return None
-        return _normalise(
-            f["input_tokens"],
-            f["output_tokens"],
-            f.get("cache_creation_input_tokens", 0),
-            f.get("cache_read_input_tokens", 0),
-        )
+        written, read = f.get("cache_creation_input_tokens", 0), f.get("cache_read_input_tokens", 0)
+        split = self._split.result(written)
+        return _normalise(f["input_tokens"], f["output_tokens"], written, read, split)
 
 
 def _error_fields(body: bytes) -> tuple[str, str]:
@@ -250,14 +252,14 @@ class AnthropicProvider:
         usage = _usage_obj(data.get("usage")) if isinstance(data, Mapping) else None
         if usage is None:
             return None
-        # The 5m and 1h cache-write split is ignored: the catalog has one cache-write price,
-        # the dearer 1h one, so every cache-write token is billed at it (never under-charged).
-        # A cache field that is present but garbled makes the usage unreadable (full hold).
+        # A cache count that is present but garbled makes the usage unreadable (full hold); a
+        # garbled split by lifetime only makes every write unsplit (M-54).
         cache = [_count(usage, k) if k in usage else 0 for k in _CACHE_KEYS]
         base = (_count(usage, "input_tokens"), _count(usage, "output_tokens"))
         if None in cache or None in base:
             return None
-        return _normalise(base[0] or 0, base[1] or 0, cache[0] or 0, cache[1] or 0)
+        split = ttl_split(usage.get("cache_creation"), cache[0] or 0)
+        return _normalise(base[0] or 0, base[1] or 0, cache[0] or 0, cache[1] or 0, split)
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:

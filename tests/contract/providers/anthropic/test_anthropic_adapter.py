@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -400,9 +401,10 @@ def test_response_is_the_upstream_answer_unchanged() -> None:
     assert PROVIDER.response(request(MIN), resp) is resp
 
 
-def test_recorded_response_fixture_ignores_the_ttl_split_and_extra_fields() -> None:
+def test_m54_recorded_response_fixture_reads_the_ttl_split_and_ignores_extra_fields() -> None:
     body = json.dumps(load("message_response_20261117.json")).encode()
-    assert PROVIDER.usage(REQ, UpstreamResponse(200, {}, body)) == EXPECTED
+    split = replace(EXPECTED, cache_write_5m_tokens=400, cache_write_1h_tokens=600)
+    assert PROVIDER.usage(REQ, UpstreamResponse(200, {}, body)) == split
 
 
 @pytest.mark.parametrize(
