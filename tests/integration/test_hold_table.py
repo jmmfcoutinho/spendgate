@@ -299,7 +299,8 @@ async def test_m25_a_clip_held_as_text_does_not_count_towards_tpm(tmp_path: Path
 
 def test_m25_the_cases_cover_every_adapter_endpoint_and_mode() -> None:
     assert {c.provider for c in CASES} == set(PROVIDERS)
-    assert {c.path for c in CASES} == set(ENDPOINTS)
+    # count_tokens is free at Anthropic: it holds nothing (M-53).
+    assert {c.path for c in CASES} == {path for path, e in ENDPOINTS.items() if e.billed}
     assert {c.mode for c in CASES} == set(HELD_METERS)
     assert all(serves(c.mode, ENDPOINTS[c.path].kind) for c in CASES)
     assert len({c.alias for c in CASES}) == len(CASES)

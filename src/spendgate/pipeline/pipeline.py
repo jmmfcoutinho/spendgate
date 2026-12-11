@@ -27,14 +27,9 @@ from spendgate.pipeline.alerts import log_alerts
 from spendgate.pipeline.assembly import Parts, PipelineOptions, assemble, request_id, system_ms
 from spendgate.pipeline.auth import authenticate, recheck
 from spendgate.pipeline.closing import Call, Sleeper, drain
+from spendgate.pipeline.counting import Counter
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
-from spendgate.pipeline.forward_results import (
-    Answered,
-    Failed,
-    Job,
-    job_for,
-    unavailable,
-)
+from spendgate.pipeline.forward_results import Answered, Failed, Job, job_for, unavailable
 from spendgate.pipeline.holding import HOLD_SECONDS
 from spendgate.pipeline.model import (
     Clock,
@@ -120,6 +115,7 @@ class Pipeline:
         self._closer, self._leases, self._upkeep = parts.closer, parts.leases, parts.upkeep
         self._holder, self._ping_seconds = parts.holder, parts.ping_seconds
         self._max_request_s, self._body_timeout_s = parts.max_request_s, parts.body_timeout_s
+        self._counter = Counter(parts)
 
     # --- step 1 and the adapter-facing entry points -------------------------------------------
 
@@ -188,6 +184,11 @@ class Pipeline:
     async def _handle(self, inbound: Inbound, rid: str, who: Principal) -> Reply:
         """Steps 3 to 10 for a parsed request whose key `serve` already verified (step 2)."""
         endpoint = inbound.endpoint
+        if not endpoint.billed:  # a free count: nothing is held or charged (M-53)
+            counted = await self._counter.count(self.settings, inbound, rid, who)
+            return (
+                counted if isinstance(counted, Reply) else self._refuse(rid, endpoint, counted, who)
+            )
         now = self._now()
         context = steps.Context(
             self.settings, self._providers, inbound, who.policy, rid, now, self._observer

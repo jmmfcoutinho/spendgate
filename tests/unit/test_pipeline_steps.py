@@ -209,7 +209,7 @@ def test_prepared_facts(tmp_path: Path) -> None:
     assert p.pricing.worst.nano > 0 and p.pricing.worst.currency == "USD"
     # The config's defaults.limits fill the key's gaps: rpm from the file, concurrency built in.
     assert p.limits == Limits(5, None, DEFAULT_CONCURRENCY)
-    assert steps._limits(Limits(9, 3, 2), s) == Limits(9, 3, 2)
+    assert steps.key_limits(Limits(9, 3, 2), s) == Limits(9, 3, 2)
 
 
 def test_refusals_in_the_documented_order(tmp_path: Path) -> None:

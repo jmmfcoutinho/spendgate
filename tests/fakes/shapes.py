@@ -1,7 +1,7 @@
 """Registry: which shape answers which path."""
 
 from tests.fakes.shape_types import Shape
-from tests.fakes.shapes_anthropic import Messages
+from tests.fakes.shapes_anthropic import CountTokens, Messages
 from tests.fakes.shapes_openai import Chat, Embeddings, Responses, Speech, Transcriptions
 from tests.fakes.shapes_other import AzureSpeech, BedrockConverse, ElevenLabs, Gemini
 
@@ -12,6 +12,7 @@ SHAPES: tuple[Shape, ...] = (
     Transcriptions(),
     Speech(),
     Messages(),
+    CountTokens(),
     BedrockConverse(),
     Gemini(),
     AzureSpeech(),

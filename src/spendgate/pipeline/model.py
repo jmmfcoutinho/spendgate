@@ -27,12 +27,16 @@ type IdGenerator = Callable[[], str]
 
 @dataclass(frozen=True, slots=True)
 class Endpoint:
-    """One data-plane route: its protocol path, what it prices and which error shape it uses."""
+    """One data-plane route: its protocol path, what it prices and which error shape it uses.
+
+    An endpoint that is not `billed` is free at its provider: it never reaches a price, a hold or a
+    charge (count_tokens, M-53)."""
 
     path: str
     kind: RequestKind
     shape: Shape = "openai"
     multipart: bool = False
+    billed: bool = True
 
 
 CHAT = Endpoint("/v1/chat/completions", RequestKind.CHAT)
@@ -41,6 +45,9 @@ EMBEDDINGS = Endpoint("/v1/embeddings", RequestKind.EMBEDDING)
 TRANSCRIPTIONS = Endpoint("/v1/audio/transcriptions", RequestKind.TRANSCRIPTION, multipart=True)
 SPEECH = Endpoint("/v1/audio/speech", RequestKind.SPEECH)
 MESSAGES = Endpoint("/v1/messages", RequestKind.MESSAGES, "anthropic")
+COUNT_TOKENS = Endpoint(
+    "/v1/messages/count_tokens", RequestKind.MESSAGES, "anthropic", billed=False
+)
 
 
 def models_endpoint(shape: Shape) -> Endpoint:
@@ -48,7 +55,9 @@ def models_endpoint(shape: Shape) -> Endpoint:
     return Endpoint("/v1/models", RequestKind.CHAT, shape)
 
 
-ENDPOINTS = {e.path: e for e in (CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH, MESSAGES)}
+ENDPOINTS = {
+    e.path: e for e in (CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH, MESSAGES, COUNT_TOKENS)
+}
 
 
 @dataclass(frozen=True, slots=True)
