@@ -4,7 +4,7 @@ import itertools
 import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -475,3 +475,33 @@ def test_a_seven_day_service_and_model_report_over_100k_calls_searches_by_finish
     (step,) = calls_plan(tmp_path / "ledger.db")
     assert "calls_finished" in step and not step.startswith("SCAN")
     assert best_ms < REPORT_MS
+
+
+def test_m52_cache_hits_are_counted_apart_at_no_cost_and_read_back(rig: Rig) -> None:
+    """A LiteLLM response-cache hit is one of the calls, adds nothing to either basis, and keeps
+    the upstream facts it was recorded with; older rows read them as unknown (ADR-0063)."""
+    api, _ = make_tree(rig)
+    call(rig, api, "miss", D0 + 1_000, "1.00", usage="1.00")
+    for n in range(3):
+        rid = f"hit{n}"
+        rig.hold_ok(api, rid, "5", D0 + 2_000 + n)
+        hit = replace(
+            attempt(1, Outcome.OK, 0, D0 + 2_000 + n, usage_cost_nano=0),
+            cache_hit=True,
+            upstream_model_id="dep-fake-1",
+            upstream_cost_nano=0,
+        )
+        rig.run(rig.ledger.settle(rid, E("0"), (hit,), D0 + 2_000 + n))
+    for basis in Basis:
+        total = usage(rig, basis=basis).total
+        assert (total.calls, total.cache_hits, total.cost_nano) == (4, 3, E("1"))
+    (row,) = usage(rig, group_by=("model",)).rows
+    assert (row.calls, row.cache_hits) == (4, 3)
+    (hit_row,) = rig.run(rig.ledger.get_calls("hit0"))
+    assert (hit_row.cache_hit, hit_row.upstream_model_id, hit_row.upstream_cost_nano) == (
+        True,
+        "dep-fake-1",
+        0,
+    )
+    (miss_row,) = rig.run(rig.ledger.get_calls("miss"))
+    assert (miss_row.cache_hit, miss_row.upstream_model_id) == (False, None)
