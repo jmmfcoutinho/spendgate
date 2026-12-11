@@ -55,7 +55,7 @@ from spendgate.providers.port import (
     with_field,
 )
 from spendgate.providers.sse import SseRelay, says_nothing
-from spendgate.providers.write_split import SplitSeen, ttl_split
+from spendgate.providers.write_split import NO_SPLIT, SplitSeen, iterated, ttl_split
 
 # Re-exported: callers name the adapter module, not where its request checks live.
 __all__ = ["COUNT_PATH", "CURRENT_VERSION", "PATH", "AnthropicConfig", "AnthropicProvider"]
@@ -147,7 +147,7 @@ class _Collector:
         for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
             if key in usage:
                 self._take(usage, key)
-        self._split.take(usage.get("cache_creation"))
+        self._split.take(usage)
         if delta:
             self._output_seen = self._take(usage, "output_tokens") or self._output_seen
 
@@ -261,8 +261,9 @@ class AnthropicProvider:
         base = (_count(usage, "input_tokens"), _count(usage, "output_tokens"))
         if None in cache or None in base:
             return None
-        split = ttl_split(usage.get("cache_creation"), cache[0] or 0)
-        return _normalise(base[0] or 0, base[1] or 0, cache[0] or 0, cache[1] or 0, split)
+        written = cache[0] or 0
+        split = NO_SPLIT if iterated(usage) else ttl_split(usage.get("cache_creation"), written)
+        return _normalise(base[0] or 0, base[1] or 0, written, cache[1] or 0, split)
 
     @never_raises_error
     def error(self, response: UpstreamResponse) -> UpstreamError:

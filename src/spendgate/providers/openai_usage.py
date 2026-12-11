@@ -40,7 +40,7 @@ from spendgate.providers.port import (
     retry_after_seconds,
 )
 from spendgate.providers.sse import says_nothing
-from spendgate.providers.write_split import FIVE_MINUTES, ONE_HOUR
+from spendgate.providers.write_split import FIVE_MINUTES, NO_SPLIT, ONE_HOUR, iterated
 
 _CONTEXT_CODES = frozenset({"context_length_exceeded", "string_above_max_length"})
 # `error.code` values that say our key or configured model is wrong whatever was sent, so the
@@ -110,12 +110,14 @@ def _writes(u: Mapping[str, Json], inp: Mapping[str, Json]) -> tuple[int, int]:
     return max(named, top), max(top - named, 0)
 
 
-def _by_lifetime(inp: Mapping[str, Json]) -> tuple[int, int]:
+def _by_lifetime(u: Mapping[str, Json], inp: Mapping[str, Json]) -> tuple[int, int]:
     """The 5-minute and 1-hour writes in LiteLLM's `cache_creation_token_details` (M-54; read in
     its source, `types/utils.py`). `_writes` counts at least their sum. A count there that is no
-    count makes the usage unreadable, as for every write counter (M-50)."""
+    count makes the usage unreadable, as for every write counter (M-50). A usage that reports
+    `iterations` has no split (`write_split`): LiteLLM may have filled in its 5-minute count."""
     split = _details(inp, "cache_creation_token_details")
-    return _count(split, FIVE_MINUTES), _count(split, ONE_HOUR)
+    counts = _count(split, FIVE_MINUTES), _count(split, ONE_HOUR)
+    return NO_SPLIT if iterated(u) else counts
 
 
 def _text_usage(
@@ -128,7 +130,7 @@ def _text_usage(
     inp = _details(u, *_INPUT_DETAILS)
     out = _details(u, "completion_tokens_details", "output_tokens_details")
     written, outside = _writes(u, inp)
-    five, hour = _by_lifetime(inp)
+    five, hour = _by_lifetime(u, inp)
     total = _count(u, in_key, required=True) + outside
     cached = _count(inp, "cached_tokens", null_is_zero=True)
     if not audio and "cache_creation_input_tokens" in u and "text_tokens" in inp:
@@ -316,8 +318,15 @@ class OpenAIStreamUsage:
 
     def result(self) -> Usage | None:
         """The final usage at the tier the stream named, wherever it named it, as `tier` says for a
-        cut stream: a Responses stream whose last event names none takes its echo."""
+        cut stream: a Responses stream whose last event names none takes its echo.
+
+        Its cache writes are unsplit (M-54, ADR-0064): LiteLLM 1.113.2 rebuilds a stream's final
+        usage without `iterations` (read in its source), so a split it filled in from them cannot
+        be told from one the backend reported.
+        """
         usage = self._final.result()
+        if usage is not None:
+            usage = replace(usage, cache_write_5m_tokens=0, cache_write_1h_tokens=0)
         named = self.tier()
         if usage is None or usage.service_tier is None or named is None:
             return usage

@@ -210,6 +210,8 @@ async def test_m54_a_bundled_anthropic_write_is_charged_at_the_price_of_its_life
             "cache_creation": {"ephemeral_5m_input_tokens": "x"}
         }
         assert await call(s, "haiku", anthropic_body(garbled, stream), stream=stream) == hour
+        iterated = anthropic_usage(WRITTEN, 0) | {"iterations": [{"type": "compaction"}]}
+        assert await call(s, "haiku", anthropic_body(iterated, stream), stream=stream) == hour
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -233,8 +235,15 @@ async def test_m54_a_litellm_answer_is_charged_by_the_lifetime_it_reports(
     async with open_stack(tmp_path, models=ROUTES, catalog_override=PRICES) as s:
         raw = litellm_usage("1.95", plain=PLAIN, read=0, five_min=1_000, one_hour=3_000, out=OUT)
         charged = await call(s, "litellm", chat_body(raw, stream), stream=stream)
-        assert charged == 1_000 * 125 + 3_000 * 200 + PLAIN * 100 + OUT * 500
-        assert charged == priced(s, "litellm", usage(1_000, 3_000))
+        if stream:  # a LiteLLM stream's split is not read (ADR-0064): every write at the fallback
+            assert charged == WRITTEN * 200 + PLAIN * 100 + OUT * 500
+        else:
+            assert charged == 1_000 * 125 + 3_000 * 200 + PLAIN * 100 + OUT * 500
+            assert charged == priced(s, "litellm", usage(1_000, 3_000))
+        iterated = raw | {"iterations": [{"type": "compaction", "cache_creation_input_tokens": 9}]}
+        assert await call(s, "litellm", chat_body(iterated, stream), stream=stream) == (
+            WRITTEN * 200 + PLAIN * 100 + OUT * 500
+        )  # iterations: no split
         old = litellm_usage("1.76", plain=PLAIN, read=0, five_min=1_000, one_hour=3_000, out=OUT)
         assert await call(s, "litellm", chat_body(old, stream), stream=stream) == (
             WRITTEN * 200 + PLAIN * 100 + OUT * 500

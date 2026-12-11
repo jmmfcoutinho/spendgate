@@ -6,6 +6,12 @@ Anthropic's `usage.cache_creation` and a LiteLLM proxy's
 its own meter where the entry has one; the writes the split does not name are priced at
 `cache_write_per_mtok`, which the catalog keeps at least as dear as either. So a split that cannot
 be read is no split: every write is then priced as unsplit, never below its bill.
+
+An answer that reports `usage.iterations` (server-side compaction and other features that run
+several model calls) is no split either, wherever the field sits in its usage. LiteLLM 1.113.2
+counts the writes of an iteration that carries no split as 5-minute writes (read in its source,
+`llms/anthropic/chat/transformation.py`, lines 3303-3316), and Anthropic's top-level split need not
+cover every iteration, so neither is known to name the lifetime of every write.
 """
 
 from collections.abc import Mapping
@@ -15,6 +21,25 @@ from spendgate.providers.port import Json, count_of
 FIVE_MINUTES = "ephemeral_5m_input_tokens"
 ONE_HOUR = "ephemeral_1h_input_tokens"
 NO_SPLIT = (0, 0)
+ITERATIONS = "iterations"
+
+
+def iterated(usage: Json) -> bool:
+    """Whether `usage` holds an `iterations` field that is neither null nor empty, at any depth.
+
+    A garbled one counts: it only makes every write unsplit, which costs at least as much.
+    """
+    pending = [usage]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, Mapping):
+            found = value.get(ITERATIONS)
+            if found is not None and found != []:
+                return True
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return False
 
 
 def _counts(details: Json) -> tuple[int, int] | None:
@@ -48,8 +73,12 @@ class SplitSeen:
         self._most = NO_SPLIT
         self._broken = False
 
-    def take(self, details: Json) -> None:
-        """One reading of `cache_creation`; None (absent) says nothing."""
+    def take(self, usage: Mapping[str, Json]) -> None:
+        """One reading of a usage's `cache_creation`; None (absent) says nothing. A usage that
+        reports iterations voids the split for the whole stream."""
+        details = usage.get("cache_creation")
+        if iterated(usage):
+            self._broken = True
         if details is None:
             return
         counts = _counts(details)

@@ -102,7 +102,8 @@ def test_m50_cache_writes_a_litellm_proxy_reports_are_read_wherever_it_puts_them
     1.60.0's, named only at the top, are taken as outside it: their input price too many."""
     usage = read(litellm_usage(version), stream)
     extra = WRITTEN if version == "1.60" else 0
-    split = version in {"1.95", "1.80"}  # the split by lifetime is read too (M-54)
+    # The split by lifetime is read too, in a plain answer only (M-54, ADR-0064).
+    split = version in {"1.95", "1.80"} and not stream
     assert usage == EXPECTED.__class__(
         input_tokens=EXPECTED.input_tokens + extra,
         output_tokens=OUT,

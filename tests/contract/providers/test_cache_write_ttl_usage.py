@@ -130,13 +130,82 @@ def test_m54_a_stream_whose_split_moves_between_events_reads_as_no_split() -> No
     assert streamed(anthropic_usage(split(0, WRITTEN)), "garbled") == BASE
 
 
-@pytest.mark.parametrize("stream", [False, True])
 @pytest.mark.parametrize("version", ["1.95", "1.80"])
-def test_m54_a_litellm_answer_carries_the_split_by_lifetime(version: str, stream: bool) -> None:
-    usage = read(litellm_usage(version), stream)
+def test_m54_a_litellm_answer_carries_the_split_by_lifetime(version: str) -> None:
+    usage = read(litellm_usage(version), stream=False)
     assert usage is not None
     assert (usage.cache_write_5m_tokens, usage.cache_write_1h_tokens) == (FIVE_MIN, ONE_HOUR)
     assert usage.cache_write_tokens == FIVE_MIN + ONE_HOUR
+
+
+@pytest.mark.parametrize("version", ["1.95", "1.80"])
+def test_m54_a_litellm_stream_charges_every_write_at_the_fallback(version: str) -> None:
+    """LiteLLM 1.113.2 rebuilds a stream's final usage without `iterations` (read in its source,
+    `streaming_chunk_builder_utils.py`), so a split it filled in from them cannot be told apart:
+    an OpenAI-shaped stream's split is not read, and every write is priced at the fallback."""
+    usage = read(litellm_usage(version), stream=True)
+    assert usage is not None
+    assert usage.unsplit_writes == usage.cache_write_tokens == FIVE_MIN + ONE_HOUR
+
+
+ITERATIONS: list[Json] = [
+    {"type": "message", "input_tokens": 10, "output_tokens": 5},
+    {"type": "compaction", "input_tokens": 10, "cache_creation_input_tokens": 600},
+]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("where", ["usage", "nested"])
+def test_m54_an_anthropic_answer_with_iterations_charges_every_write_at_the_fallback(
+    stream: bool, where: str
+) -> None:
+    """Iterations may write without a split of their own, and LiteLLM counts those as 5-minute
+    writes: an answer that reports any, wherever in its usage, is no split."""
+    usage = anthropic_usage(split(400, 600))
+    if where == "usage":
+        usage["iterations"] = ITERATIONS
+    else:
+        usage["server_tool_use"] = {"detail": {"iterations": ITERATIONS}}
+    assert (streamed(usage) if stream else plain(usage)) == BASE
+
+
+def test_m54_an_anthropic_stream_whose_delta_reports_iterations_is_no_split() -> None:
+    """Only the last delta reports iterations: the split `message_start` gave is not read."""
+    relay = ANTHROPIC.relay(STREAM)
+    start = anthropic_usage(split(400, 600))
+    delta: dict[str, Json] = {"output_tokens": 5, "iterations": ITERATIONS}
+    events = [
+        ("message_start", {"type": "message_start", "message": {"usage": start}}),
+        (
+            "message_delta",
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}, "usage": delta},
+        ),
+        ("message_stop", {"type": "message_stop"}),
+    ]
+    for name, data in events:
+        relay.feed(serialise(SseEvent(name, json.dumps(data))))
+    relay.close()
+    assert relay.usage() == BASE
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("empty", [None, []])
+def test_m54_an_empty_or_null_iterations_field_keeps_the_split(stream: bool, empty: Json) -> None:
+    usage = anthropic_usage(split(400, 600)) | {"iterations": empty}
+    assert (streamed(usage) if stream else plain(usage)) == with_split(400, 600)
+
+
+@pytest.mark.parametrize("garbled", [ITERATIONS, "compaction", {"n": 2}])
+def test_m54_a_litellm_answer_with_iterations_charges_every_write_at_the_fallback(
+    garbled: Json,
+) -> None:
+    """LiteLLM 1.113.2 keeps `iterations` on a plain answer's usage (read in its source,
+    `transformation.py` line 3427 and `types/utils.py` lines 2199-2200); its split may then count
+    writes of unknown lifetime as 5-minute ones."""
+    raw = litellm_usage("1.95") | {"iterations": garbled}
+    usage = read(raw, stream=False)
+    assert usage is not None
+    assert usage.unsplit_writes == usage.cache_write_tokens == FIVE_MIN + ONE_HOUR
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -146,14 +215,13 @@ def test_m54_a_litellm_answer_without_the_split_is_unsplit(version: str, stream:
     assert usage is not None and usage.unsplit_writes == usage.cache_write_tokens > 0
 
 
-@pytest.mark.parametrize("stream", [False, True])
-def test_m54_litellm_writes_of_another_lifetime_stay_unsplit(stream: bool) -> None:
+def test_m54_litellm_writes_of_another_lifetime_stay_unsplit() -> None:
     """LiteLLM's details also name 30-minute and 12-hour writes: priced at the fallback."""
     raw = litellm_usage("1.95", five_min=100, one_hour=200)
     details = raw["prompt_tokens_details"]
     assert isinstance(details, dict)
     details["cache_creation_token_details"] = split(100, 200) | {"ephemeral_12h_input_tokens": 50}
-    usage = read(raw, stream)
+    usage = read(raw, stream=False)
     assert usage is not None
     assert (usage.cache_write_5m_tokens, usage.cache_write_1h_tokens) == (100, 200)
     assert usage.unsplit_writes == 50
