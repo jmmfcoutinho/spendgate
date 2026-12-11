@@ -12,6 +12,11 @@ from spendgate.providers.port import CleanRequest, Json, Untranslatable
 
 _KEYS = frozenset({"type", "ttl"})
 _TTLS = ("5m", "1h")
+# Why a 1-hour mark is refused, after "<path> asks for a 1-hour cache write, ".
+ONE_HOUR_PRICE = (
+    "which this model's catalog entry does not price: it needs cache_write_1h_per_mtok, or "
+    "cache_write_per_mtok of at least twice the input price"
+)
 
 
 def check_cache_control(value: Json, path: str) -> None:
@@ -43,11 +48,7 @@ def one_hour_mark(value: Json, path: str = "") -> str | None:
 
 def check_one_hour(req: CleanRequest) -> None:
     """Raises `Untranslatable` for a 1-hour cache mark the route's entry does not price: Anthropic
-    bills a 1-hour write at twice the input price, so the entry's `cache_write_per_mtok` must be at
-    least that (`CleanRequest.cache_write_one_hour`, M-51)."""
+    bills a 1-hour write at twice the input price, so the entry needs `cache_write_1h_per_mtok` or
+    a `cache_write_per_mtok` of at least that (`CleanRequest.cache_write_one_hour`, M-51, M-54)."""
     if not req.cache_write_one_hour and (path := one_hour_mark(req.body)) is not None:
-        raise Untranslatable(
-            f"{path} asks for a 1-hour cache write, which needs a cache write price of at least "
-            "twice the input price (cache_write_per_mtok)",
-            path,
-        )
+        raise Untranslatable(f"{path} asks for a 1-hour cache write, {ONE_HOUR_PRICE}", path)

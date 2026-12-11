@@ -17,6 +17,7 @@ from spendgate.providers import billing
 from spendgate.providers import openai_fields as fields
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers import openai_usage as wire
+from spendgate.providers.cache_control import ONE_HOUR_PRICE
 from spendgate.providers.port import (
     CleanRequest,
     Deployment,
@@ -100,13 +101,9 @@ def _check_cache_writes(req: CleanRequest) -> None:
             path,
         )
     # A 1-hour write is billed at twice the input price; an entry priced for 5-minute writes
-    # (1.25 times) would hold and book it below its bill.
+    # (1.25 times) alone would hold and book it below its bill (M-51, M-54).
     if not req.cache_write_one_hour and (path := fields.cache_control_path(req.body, "1h")):
-        raise Untranslatable(
-            f"{path} asks for a 1-hour cache write, which this model's catalog entry prices "
-            "below twice its input price (cache_write_per_mtok)",
-            path,
-        )
+        raise Untranslatable(f"{path} asks for a 1-hour cache write, {ONE_HOUR_PRICE}", path)
 
 
 class OpenAIWire:

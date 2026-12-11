@@ -295,9 +295,10 @@ def _clean_request(
 
 
 def _one_hour_writes(entry: PriceEntry) -> bool:
-    """Whether the entry's cache write price covers a 1-hour write, billed at twice the input."""
+    """Whether the entry prices a 1-hour write: its own price, or writes at twice input (M-54)."""
     write, plain = entry.meters.cache_write_per_mtok, entry.meters.input_per_mtok
-    return write is not None and plain is not None and write >= 2 * plain
+    own = entry.meters.cache_write_1h_per_mtok
+    return own is not None or (write is not None and plain is not None and write >= 2 * plain)
 
 
 def _price(

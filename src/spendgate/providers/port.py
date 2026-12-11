@@ -184,8 +184,9 @@ class CleanRequest:
     # Set by the pipeline from the route's catalog entry: it prices cache writes, so a chat body may
     # mark blocks for caching (M-51, ADR-0061). False for direct callers: such marks are refused.
     cache_write_priced: bool = False
-    # Its cache write price is at least twice its input price, what a 1-hour write is billed: only
-    # then may a mark ask for `ttl: 1h` (M-51). False for direct callers.
+    # It prices 1-hour writes (`cache_write_1h_per_mtok`, or a cache write price of at least twice
+    # its input price, what such a write is billed): only then may a mark ask for `ttl: 1h` (M-51,
+    # M-54). False for direct callers.
     cache_write_one_hour: bool = False
 
     @property
