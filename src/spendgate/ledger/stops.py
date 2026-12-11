@@ -11,8 +11,8 @@ from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.policy import KillSwitch, KillTarget, matching_kill_switch
 from spendgate.ledger import sql, sql_stops
 from spendgate.ledger.common import s
-from spendgate.ledger.port import HoldRequest, NotFoundError, Refused
-from spendgate.ledger.scope_chain import Link, forbidden
+from spendgate.ledger.port import HoldRequest, NotFoundError, Refused, StopQuery
+from spendgate.ledger.scope_chain import Link, forbidden, key_chain
 from spendgate.ledger.sql import Flow, Row, Stmt, Value, q
 
 _RESTARTED = (
@@ -27,7 +27,7 @@ def fenced(leaf_id: str) -> tuple[Stmt, Stmt, Stmt]:
 
 
 def stopped(
-    req: HoldRequest, chain: list[Link], kills: list[Row], lineage: tuple[str, ...]
+    req: HoldRequest | StopQuery, chain: list[Link], kills: list[Row], lineage: tuple[str, ...]
 ) -> Refused | None:
     """Any `disabled_at` counts, whatever its time: the caller's clock may be behind the one that
     disabled the scope, and a hold's `now` is older than the locks it waited for."""
@@ -47,6 +47,20 @@ def stopped(
         return None
     message = f"A {hit.target_kind.value} kill switch applies."
     return Refused(Refusal(ErrorCode.KILL_SWITCH, message))
+
+
+def stopped_flow(query: StopQuery) -> Flow[Refused | None]:
+    """The hold's first stop check, without a lock and without a hold (`MoneyLedger.stopped`)."""
+    chain_rows, kill_rows, lineage_rows = yield from sql.batch(
+        q(sql.CHAIN, leaf=query.key.scope_id),
+        q(sql_stops.KILL_ACTIVE),
+        q(sql.KEY_LINEAGE, id=query.key.id),
+    )
+    lineage = tuple(s(r, "id") for r in lineage_rows if s(r, "id") != query.key.id)
+    chain = key_chain(query.key.scope_id, chain_rows)
+    if isinstance(chain, Refused):
+        return chain
+    return stopped(query, chain, kill_rows, lineage)
 
 
 def switches_of(rows: list[Row]) -> tuple[KillSwitch, ...]:

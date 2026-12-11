@@ -136,6 +136,17 @@ class HoldRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class StopQuery:
+    """What a kill switch or a disabled scope can name about a call that holds nothing (a token
+    count, ADR-0062): its key, catalog id, candidate providers and every route key to the id."""
+
+    key: KeyPolicy
+    model: str
+    providers: tuple[str, ...]
+    route_keys: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class BudgetRoom:
     """Room in one budget as the transition that returned it left it: cap minus spent minus held.
 
@@ -291,7 +302,7 @@ class SweepStopped(LedgerUnavailable):
 class MoneyLedger(Protocol):
     """The transactions and reads a call needs: everything the pipeline and the sweeper use.
 
-    Narrow on purpose: a test double for the money path implements these eight methods, and
+    Narrow on purpose: a test double for the money path implements these nine methods, and
     nothing on the request path can reach an admin write. `admin_port.AdminLedger` adds the rest.
     """
 
@@ -320,6 +331,12 @@ class MoneyLedger(Protocol):
     async def totals(self, scope_id: str, now: int) -> tuple[BudgetTotals, ...]: ...
 
     async def get_scope(self, scope_id: str) -> ScopeRow | None: ...
+
+    async def stopped(self, query: StopQuery) -> Refused | None:
+        """What stops a call before its budgets, as a hold would find it: the key's scope chain
+        read whole, a disabled scope on it, a kill switch on it, the key or one it replaced, the
+        model or every provider. Reads only; no session (a session is entered only by a hold)."""
+        ...
 
     async def active_kill_switches(self, scope_ids: Collection[str] = ()) -> tuple[KillSwitch, ...]:
         """Every switch in force now; the pipeline re-checks its calls in flight against them.

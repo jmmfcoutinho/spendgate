@@ -34,11 +34,13 @@ from spendgate.ledger.port import (
     ReservationRow,
     ScopeRow,
     Settlement,
+    StopQuery,
     SweepResult,
     SweepStopped,
 )
 from spendgate.ledger.settle_flow import release_flow, settle_flow
 from spendgate.ledger.sql import Flow
+from spendgate.ledger.stops import stopped_flow
 from spendgate.ledger.usage import RetentionResult, UsageQuery, UsageResult, retention_boundary
 
 
@@ -349,6 +351,9 @@ class LedgerEngine(AdminReadsMixin, ABC):
 
     async def get_scope(self, scope_id: str) -> ScopeRow | None:
         return await self._run(partial(admin.get_scope_flow, scope_id), write=False)
+
+    async def stopped(self, query: StopQuery) -> Refused | None:
+        return await self._run(partial(stopped_flow, query), write=False)
 
     async def active_kill_switches(self, scope_ids: Collection[str] = ()) -> tuple[KillSwitch, ...]:
         flow = partial(admin_reads.active_kill_switches_flow, scope_ids)

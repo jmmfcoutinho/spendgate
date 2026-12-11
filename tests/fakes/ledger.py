@@ -17,6 +17,7 @@ from spendgate.ledger.port import (
     Refused,
     ScopeRow,
     Settlement,
+    StopQuery,
     SweepResult,
 )
 
@@ -54,6 +55,9 @@ class MoneyLedgerProxy(MoneyLedger):
 
     async def get_scope(self, scope_id: str) -> ScopeRow | None:
         return await self.inner.get_scope(scope_id)
+
+    async def stopped(self, query: StopQuery) -> Refused | None:
+        return await self.inner.stopped(query)
 
     async def active_kill_switches(self, scope_ids: Collection[str] = ()) -> tuple[KillSwitch, ...]:
         return await self.inner.active_kill_switches(scope_ids)
