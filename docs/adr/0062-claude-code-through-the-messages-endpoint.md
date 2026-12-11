@@ -108,8 +108,11 @@ gateway answers 400 to `safeguards`.
 - A token count costs no money but takes a place in the key's request rate and concurrency, and a
   provider answer that is not a count reaches the client as an error.
 - `MoneyLedger` has a ninth method; test doubles built on `MoneyLedgerProxy` inherit it.
-- The bundled Anthropic entries store the one-hour cache write price, so the client's five-minute
-  writes are booked above their bill (the existing rule of M-27, unchanged).
+- Cache writes are charged per lifetime where the answer reports the split
+  ([ADR-0064](0064-cache-write-prices-per-ttl.md), M-54): the bundled Anthropic entries price
+  five-minute and one-hour writes each at its own price. Writes the answer does not split (no
+  split, one that cannot be read, an answer that reports `usage.iterations`, a LiteLLM stream) are
+  booked at the one-hour price, above their bill when they were five-minute writes.
 
 ## Rejected
 
@@ -129,7 +132,8 @@ gateway answers 400 to `safeguards`.
 - What `afk-mode`, `thinking-token-count` and `redact-thinking` change at Anthropic: they enable no
   field spendgate accepts, and were not looked up.
 - A five-minute and a one-hour cache write price in the catalog would book the client's writes
-  exactly; today both are booked at the one-hour price.
+  exactly. Answered by [ADR-0064](0064-cache-write-prices-per-ttl.md): each is charged at its own
+  price where the answer reports the split, the rest at the one-hour price.
 - Whether every Anthropic-compatible server leaves a count unbilled. Anthropic's own API does; what
   a LiteLLM proxy does with `count_tokens` (answer it itself or forward it) was not looked up, and a
   server that billed counts would see them unbooked here.

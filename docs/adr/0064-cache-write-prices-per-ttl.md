@@ -48,7 +48,8 @@ Both answer shapes already say how many writes were of each lifetime:
    the input price as before (ADR-0042). Long-context multipliers and service tiers apply to the new
    meters as to `cache_write_per_mtok` (the `in` side). An entry without the new meters charges
    every write at `cache_write_per_mtok`, exactly as before.
-3. **The adapters fill the split only when the answer gives it.** Anthropic, plain and streamed:
+3. **The adapters fill the split only when the answer gives it** (and not at all in the cases of
+   decisions 8 and 9). Anthropic, plain and streamed:
    from `usage.cache_creation`; a stream keeps each count at the most it was, as its other counts.
    A split that is not an object, holds a count that is neither null nor a count, or counts more
    than the writes together is no split: every write is unsplit, priced at the fallback, and the
@@ -76,6 +77,50 @@ Both answer shapes already say how many writes were of each lifetime:
    1-hour price in `cache_write_per_mtok`. The Bedrock entries are generated from AWS's price list,
    which this change did not read for the two prices, and the Converse adapter reads no split; they
    keep one price.
+8. **No split where the answer reports iterations.** An answer, either shape, plain or streamed,
+   whose usage holds a non-empty `iterations` field anywhere in it (server-side compaction and
+   other features that run several model calls) is charged every write at `cache_write_per_mtok`;
+   a value that is not a list counts too. LiteLLM 1.113.2 sums the writes of the iterations and
+   counts those of an iteration without a `cache_creation` of its own as 5-minute writes
+   (`llms/anthropic/chat/transformation.py`, `_aggregate_cache_creation_token_details`, lines
+   3303-3316, used by `_resolve_cache_creation_token_details`, lines 3319-3332, ahead of the
+   top-level `cache_creation`), and whether Anthropic's own top-level split covers the writes of
+   every iteration was not checked. In a stream, one event that reports iterations voids the
+   split of the whole stream.
+9. **No split in an OpenAI-shaped stream.** Where LiteLLM 1.113.2 fills in
+   `cache_creation_token_details` itself was read in its source (not run):
+   - It fills in a split in one place only, the iterations sum above. Otherwise it passes the
+     backend's own `cache_creation` through (`transformation.py`, lines 3326-3332), or reads a
+     nested `cache_creation` a backend put in the prompt details (`types/utils.py`, lines
+     2009-2010, `_nested_cache_creation_token_details`, lines 1916-1923). Bedrock Invoke and
+     Vertex AI answers for Claude are read by subclasses of the same `AnthropicConfig`
+     (`llms/bedrock/chat/invoke_transformations/anthropic_claude_transformation.py`, line 86;
+     `llms/vertex_ai/vertex_ai_partner_models/anthropic/transformation.py`, line 83), so the same
+     iterations sum applies. Bedrock Converse builds the split from AWS's `cacheDetails` and gives
+     none unless its 5-minute and 1-hour parts add up to the writes
+     (`llms/bedrock/chat/converse_transformation.py`, `_parse_cache_details`, lines 3016-3033).
+     The other places that build the two counts are not the answer a client receives: the
+     `/v1/messages` stream assembly for LiteLLM's own cost record fills an absent count with 0
+     (`llms/anthropic/messages/stream_assembly.py`, lines 396-400), and a cost prediction
+     (`llms/anthropic/prompt_cache_pricing.py`, lines 62-74). Searched across the whole package
+     for `CacheCreationTokenDetails(`, `ephemeral_5m_input_tokens` and
+     `cache_creation_token_details`.
+   - A plain answer keeps `iterations` on its usage: `calculate_usage` passes it to `Usage`
+     (`transformation.py`, line 3427), which sets every extra field as an attribute
+     (`types/utils.py`, lines 2199-2200), so decision 8 sees it.
+   - A stream's final usage, the one the client receives, is rebuilt from the chunks
+     (`litellm_core_utils/streaming_handler.py`, lines 2717-2730, and line 2963 when async, from
+     `stream_chunk_builder`;
+     `streaming_chunk_builder_utils.py`, `ChunkProcessor.calculate_usage` from line 1206, a fresh
+     `Usage()` at line 1218, from `UsagePerChunk`, lines 1100-1113, which has no `iterations`),
+     while the split of the last chunk that had one is kept (lines 1083-1092). Usage on the
+     earlier chunks is taken off them (`streaming_handler.py`, lines 3142-3151).
+
+   So a stream's split may have been filled in from iterations that the stream no longer shows,
+   and nothing in it tells the two apart: an OpenAI-shaped stream's
+   `cache_creation_token_details` is not read, and every write in it is charged at
+   `cache_write_per_mtok`. Its counts must still be counts (M-50). A plain OpenAI-shaped answer's
+   split is read, unless it reports iterations (decision 8).
 
 ## Consequences
 
@@ -88,13 +133,16 @@ Both answer shapes already say how many writes were of each lifetime:
 - An operator may price 1-hour writes below twice the input (`cache_write_1h_per_mtok`), for a
   contract price, and 1-hour marks are then served on that entry.
 - `spendgate migrate` is needed (migration 0007). The previous release runs on the new schema.
-- Not guaranteed: that the split a server reports is the one it bills. LiteLLM 1.113.2 adds writes
-  of the `usage.iterations` entries that carry no split to the 5-minute count
-  (`transformation.py`, lines 3303-3316): if those were 1-hour writes, a proxy route whose entry
-  prices `cache_write_5m_per_mtok` books them at the 5-minute price. Anthropic sends `iterations`
-  for server-side features (from memory, not checked) that spendgate refuses on both endpoints
-  (`context_management`); a proxy could still add them by its own config. An entry without the
-  5-minute meter is not exposed.
+- Not guaranteed: that the split a server reports is the one it bills. Anthropic sends
+  `iterations` for server-side features (from memory, not checked). Server-side compaction is
+  refused on `/v1/messages`, but `context_management` is accepted there with the
+  `clear_tool_uses_20250919` and `clear_thinking_20251015` edits
+  ([ADR-0062](0062-claude-code-through-the-messages-endpoint.md)), and a proxy can add features by
+  its own config. Decision 8 covers every answer that shows `iterations`; decision 9 covers
+  LiteLLM streams, which may not. What remains trusted is a plain answer, or an Anthropic-shaped
+  stream, that shows no iterations and whose split adds up.
+- A LiteLLM stream's five-minute writes are booked at the fallback (the one-hour price on the
+  bundled entries), as before this record; only plain LiteLLM answers get the 5-minute price.
 - Not done: holding at the 5-minute price where the provider always reports the split (Anthropic's
   own API). It would lower holds for cached prompts; a possible follow-up.
 
@@ -108,5 +156,8 @@ Both answer shapes already say how many writes were of each lifetime:
 - **Making a garbled Anthropic split unreadable (the full hold).** The write count beside it is
   readable, and pricing it at the fallback is never below the bill; refusing the whole usage would
   charge the hold for a field that only lowers the price.
+- **Trusting an OpenAI-shaped split whose 1-hour count is present, or that adds up to the
+  writes.** LiteLLM's sum over iterations sets both counts and always adds up to the writes
+  (`transformation.py`, lines 3309-3316), so neither tells it from the backend's own split.
 - **Reading the split in the Bedrock adapter.** Not read from AWS's documentation for this change;
   Bedrock entries keep one price, the dearer.

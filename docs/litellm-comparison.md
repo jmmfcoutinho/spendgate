@@ -291,8 +291,11 @@ memory and `ANTHROPIC_SMALL_FAST_MODEL` was seen in the recording.
   is free at Anthropic, so spendgate relays it and never holds, charges or books it; the key, the
   model, its kill switches and the key's request rate apply (M-53).
 - **What is charged.** The usage each answer reports, at the route's catalog entry: cache reads at
-  the cache read price, cache writes at the write price the entry stores (the bundled entries store
-  the one-hour price, so a five-minute write is booked above its bill, never below).
+  the cache read price, cache writes at the price of their lifetime where the answer reports the
+  split and the entry prices it ([ADR-0064](adr/0064-cache-write-prices-per-ttl.md); the bundled
+  Anthropic entries do). Writes without a split, including those of an answer that reports
+  `usage.iterations` and of a LiteLLM stream, are booked at `cache_write_per_mtok` (the one-hour
+  price on the bundled entries): above the bill for a five-minute write, never below.
 - **Output ceiling.** The client asks for `max_tokens: 128000` on every turn (32,000 on a small-model
   request), and the hold is sized on it: 128,000 output tokens of Opus 5.5 is 2.56 USD held per
   call. A key's `limits.max_output_tokens` (or `defaults.max_output_tokens`) caps that, but a request
