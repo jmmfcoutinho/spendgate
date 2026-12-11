@@ -6,6 +6,129 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-11
+
+A feature release for teams that run agents through a LiteLLM proxy. Upgrade if you want Anthropic's
+coding agent (the `claude` CLI) or the Claude Agent SDK to run through spendgate, if a LiteLLM proxy
+with its response cache sits behind spendgate, or if your agents use Anthropic prompt caching: the
+`claude` CLI and the Agent SDK now work through `/v1/messages`, including token counting; LiteLLM
+response-cache hits are no longer billed; and 5-minute cache writes on the bundled Anthropic models
+are charged at 1.25 times the input price instead of twice it. Two ledger migrations (0006 and 0007)
+add columns only. No public issue is known and not fixed.
+
+**Upgrading from 0.9.1:** run `spendgate migrate` (migrations 0006 and 0007 add nullable columns to
+`calls`; expand steps, so 0.9.1 keeps running on the migrated schema). Changes that can be noticed:
+
+- **Bundled Anthropic models: 5-minute cache writes cost less.** Every `anthropic/claude-*` entry
+  now prices the two cache-write lifetimes apart (`cache_write_5m_per_mtok`,
+  `cache_write_1h_per_mtok`). Writes an answer reports as 5-minute writes (the default
+  `cache_control: {type: ephemeral}`) are booked at the 5-minute price instead of the 1-hour price,
+  37.5% less for those tokens (Sonnet 5.5: 2.50 instead of 4 per million). 1-hour writes, writes an
+  answer does not split, writes of answers that report `usage.iterations`, and writes in a LiteLLM
+  proxy's OpenAI-shaped streamed answers (whose split LiteLLM may build itself) are booked at the
+  1-hour price as before. Holds do not change.
+- **Catalog overrides keep working unchanged.** An entry with only `cache_write_per_mtok` charges
+  every write at that price, as before. An entry that sets one of the new meters must also set
+  `cache_write_per_mtok` at least as high, or the catalog does not load.
+- **Config that loaded may now fail to load.** An `anthropic` deployment (or `providers.anthropic`)
+  with `auth: sigv4`, or with `auth: bearer_token` and a `base_url` on `api.anthropic.com`, is
+  refused at start; both failed at the first call before. An `anthropic.allowed_betas` entry that
+  starts with `context-1m-`, `fast-mode-`, `compact-`, `code-execution-`, `skills-` or `mcp-client-`
+  is refused at start: those features change the price in ways the catalog cannot price. An empty
+  string in `anthropic.allowed_betas` is refused too.
+- **Behind a LiteLLM proxy with its response cache, nothing changes until you declare it:** add
+  `upstream: litellm` to the `openai` or `anthropic` provider block (or deployment) whose `base_url`
+  is your LiteLLM proxy. Its cache hits are then charged nothing instead of the replayed usage. Only
+  do this for a LiteLLM proxy you run: such a server can make a call free by sending LiteLLM's
+  cache-hit headers (ADR-0063). `upstream: litellm` is refused at start on `api.openai.com`, Azure
+  OpenAI hosts and `api.anthropic.com`, and `relay_upstream_headers` takes only names from a fixed
+  list of LiteLLM headers (`x-litellm-model-id`, `x-litellm-response-cost` and eight more).
+- **`/v1/messages/count_tokens` was a 404 and is now served** for any key that may use the model,
+  sent only to Anthropic's own API or to a deployment marked `forward_count_tokens: true` (set it on
+  a LiteLLM deployment only if your proxy does not bill counts); elsewhere it is refused and the
+  client estimates the count itself. It counts against the key's `rpm` and concurrency, not its
+  `tpm`, kill switches apply to it, and each count sent is logged as a `count` line.
+- **New fields in reports and logs.** `GET /admin/v1/usage` gains `cache_hits` per row,
+  `total_cache_hits`, and the 5-minute and 1-hour cache-write token counts; `spendgate usage` a
+  `CACHE_HITS` column; the `call` log line `cache_hit`, `upstream_model_id` and `upstream_cost`. A
+  client or log pipeline that checks for exactly the documented fields must accept them.
+- **The `claude` CLI asks for `max_tokens: 128000`.** A key with a lower `max_output_tokens` refuses
+  such a request (413) as before; set `CLAUDE_CODE_MAX_OUTPUT_TOKENS` on the client to the key's cap.
+- `MoneyLedger` (the money port) has a new read-only method, `stopped`; a custom implementation of
+  the port must add it.
+
+### Added
+
+- **Anthropic's coding agent (the `claude` CLI) and the Claude Agent SDK through `/v1/messages`.**
+  The requests they send (recorded 2026-12-11 with CLI 2.1.341 and claude-agent-sdk 0.2.192) are
+  accepted on the first try and charged from usage, cache reads and writes at their own prices:
+  `system` messages within the conversation (with a per-turn `output_config.effort`, content empty
+  or not), `context_management` edits that only clear input (`clear_tool_uses_20250919`,
+  `clear_thinking_20251015`, each field checked), tool definitions with `defer_loading`,
+  `eager_input_streaming` and `input_examples`, and `metadata.user_id` as any string of up to 1,024
+  characters. The recipe "The `claude` CLI through a LiteLLM proxy" in
+  [litellm-comparison.md](docs/litellm-comparison.md) lists the routes, environment and the 14
+  betas to allow ([ADR-0062](docs/adr/0062-claude-code-through-the-messages-endpoint.md)).
+- **`POST /v1/messages/count_tokens`.** Anthropic does not bill token counting, so spendgate relays
+  the count and never holds, charges or records it (M-53). It is sent only to Anthropic's own API or
+  to a deployment marked with the new `forward_count_tokens: true`, and refused elsewhere. The key,
+  the model, kill switches and disabled scopes, and the key's `rpm` and concurrency apply; an answer
+  that is not a count is an error, never a made-up number; each count sent is logged.
+- **`auth: bearer_token` for `anthropic` deployments**, which sends the credential as
+  `Authorization: Bearer` (never also `x-api-key`), for an Anthropic-compatible proxy such as
+  LiteLLM.
+- `upstream: direct | litellm` (default `direct`) under `providers.<slug>` and per deployment, for
+  `openai` and `anthropic`, for a LiteLLM proxy you run (refused on OpenAI's, Azure OpenAI's and
+  Anthropic's own hosts). On `litellm`, a 2xx that carries LiteLLM's `x-litellm-cache-key` and an
+  `x-litellm-response-cost` of exactly zero was answered from LiteLLM's response cache without
+  calling the provider: it is settled at zero and its hold released, the replayed usage recorded
+  but not priced. Before, four identical calls were booked four times while the provider billed
+  one. A zero cost alone (LiteLLM's answer for a model it has no price for), a missing or malformed
+  header, any other answer, and every `direct` deployment are priced from their usage as before.
+  spendgate keeps charging its own price; LiteLLM's stated cost is never charged (M-52, ADR-0063).
+- Each call row records `cache_hit`, `upstream_model_id` (`x-litellm-model-id`) and
+  `upstream_cost_nano` (LiteLLM's stated cost in USD nano, rounded up), and the `call` log line
+  carries them, so the drift between LiteLLM's prices and the catalog is visible. Only clean values
+  (1 to 200 printable ASCII characters) are kept (ADR-0063).
+- `relay_upstream_headers` (per provider and deployment, default none): LiteLLM headers from a fixed
+  list (`x-litellm-model-id`, `x-litellm-response-cost`, `x-litellm-cache-key` and seven more) copied
+  onto the client's answer, a stream's from its head. Any other name is refused at start, a value
+  that looks like a URL or a credential is dropped, and spendgate's own headers always win
+  (ADR-0063).
+- Cache writes are charged by the lifetime the answer reports: two optional catalog meters,
+  `cache_write_5m_per_mtok` and `cache_write_1h_per_mtok`, price the 5-minute and 1-hour writes that
+  Anthropic (`usage.cache_creation`, buffered and streamed) and a LiteLLM proxy
+  (`cache_creation_token_details`, buffered answers) report. Writes the answer does not split,
+  splits in a way that cannot be read, writes of an answer that reports `usage.iterations`, and
+  writes in a LiteLLM proxy's OpenAI-shaped streamed answers are charged at `cache_write_per_mtok`,
+  which must be at least both. Long-context multipliers and service tiers apply to the new meters as
+  to `cache_write_per_mtok` (M-54, [ADR-0064](docs/adr/0064-cache-write-prices-per-ttl.md)).
+- The ledger records each call's 5-minute and 1-hour cache writes (`calls.tokens_cache_write_5m`,
+  `tokens_cache_write_1h`, migration 0007), and GET /usage rows and totals sum them beside
+  `tokens_cache_write`.
+
+### Changed
+
+- A query string on a data-plane path (`?beta=true`, which the Anthropic SDK's beta client sends) is
+  pinned by tests as ignored and never forwarded.
+- Refusals on `/v1/messages` now give the reason: a server tool names its type and that it is billed
+  per use, a `document` block that PDF pages cannot be held, compaction (`compact_*` edits) that it
+  runs extra billed model calls, and an unlisted beta names `anthropic.allowed_betas`.
+  `context_management` is no longer refused as a whole; `safeguards` (Anthropic's classifier review
+  in the CLI's interactive auto mode) is refused by name.
+- `GET /admin/v1/usage` counts LiteLLM response-cache hits in each row (`cache_hits`) and in the
+  result (`total_cache_hits`); `spendgate usage` shows them as `CACHE_HITS`; `GET
+  /admin/v1/calls/{request_id}` shows each attempt's `cache_hit`, `upstream_model_id` and
+  `upstream_cost_nano` (null on rows written before this release) (ADR-0063).
+- The bundled `anthropic/claude-*` entries price 5-minute writes at 1.25 times the input price and
+  1-hour writes at twice it, as their notes record from Anthropic's pricing page; a 5-minute write
+  was booked at the 1-hour price, 60% above its bill (reported by a user). `cache_write_per_mtok`
+  keeps the 1-hour price. Bedrock entries keep one price.
+- A `ttl: 1h` cache mark, on chat and on `/v1/messages`, is also accepted where the route's entry
+  has `cache_write_1h_per_mtok`, even below twice the input price (an operator's contract price);
+  an entry with neither that nor a `cache_write_per_mtok` of at least twice the input price still
+  refuses it before the hold. The refusal message now names both meters (M-54).
+
 ## [0.9.1] - 2026-12-09
 
 A security release that also makes agent apps on LiteLLM work unchanged. Upgrade if an `openai`
