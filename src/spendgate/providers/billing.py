@@ -23,6 +23,7 @@ import re
 from collections.abc import Iterable, Mapping
 from http import HTTPStatus
 
+from spendgate.core import hosts
 from spendgate.core.hosts import url_host
 from spendgate.core.outcomes import (
     ALLOWED_FREE_STATUSES,
@@ -34,11 +35,9 @@ from spendgate.core.service_tiers import UNKNOWN, UNNAMED
 from spendgate.providers.answer_words import speaks_of_answer
 from spendgate.providers.port import Json, UpstreamError, UpstreamResponse, load_json
 
-# The providers' own API hosts; a domain counts with its subdomains. They are as narrow as we could
-# write them, so that a server a customer runs under the same parent is not taken for the API (a VM
-# is `<name>.<region>.cloudapp.azure.com`); that none is inside them is our reading.
-OPENAI = ("api.openai.com",)
-ANTHROPIC = ("api.anthropic.com",)
+# The providers' own API hosts (`core.hosts`): a domain counts with its subdomains.
+OPENAI = hosts.OPENAI
+ANTHROPIC = hosts.ANTHROPIC
 ELEVENLABS = ("elevenlabs.io",)
 AZURE_SPEECH = (
     "cognitiveservices.azure.com",
@@ -47,15 +46,8 @@ AZURE_SPEECH = (
     "services.ai.azure.com",
     "api.cognitive.microsoft.com",
 )
-AZURE_OPENAI = (
-    "openai.azure.com",
-    "openai.azure.us",
-    "openai.azure.cn",
-    "services.ai.azure.com",
-    "cognitiveservices.azure.com",
-    "cognitiveservices.azure.us",
-    "cognitiveservices.azure.cn",
-)
+AZURE_OPENAI = hosts.AZURE_OPENAI
+at_host = hosts.at_host
 # amazonaws.com also holds customers' load balancers and API gateways, so the service is matched.
 _BEDROCK = re.compile(
     r"(?:vpce-[a-z0-9-]+\.)?bedrock-runtime(?:-fips)?\.[a-z0-9-]+\."
@@ -76,16 +68,6 @@ _USAGE_HEADERS = frozenset(
         "x-amzn-bedrock-output-token-count",
     }
 )
-
-
-def at_host(base_url: str, *domains: str) -> bool:
-    """Whether `base_url` is the provider's own API (a domain or a subdomain of it).
-
-    A documented "not billed" is the provider's promise for its own service. Behind a `base_url`
-    of anyone else (LiteLLM, another cloud, a proxy) the same status can follow billed work.
-    """
-    host = url_host(base_url)  # as residency_region reads it (M-45)
-    return any(host == d or host.endswith("." + d) for d in domains)
 
 
 def named_tier(response: UpstreamResponse) -> str | None:

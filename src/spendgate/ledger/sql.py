@@ -318,6 +318,8 @@ _ATTEMPT_COLS = [
     "tokens_out",
     "tokens_cached",
     "tokens_cache_write",
+    "tokens_cache_write_5m",
+    "tokens_cache_write_1h",
     "tokens_reasoning",
     "audio_tokens_in",
     "audio_tokens_out",
@@ -339,6 +341,9 @@ _ATTEMPT_COLS = [
     "finished_at",
     "latency_ms",
     "ttfb_ms",
+    "cache_hit",
+    "upstream_model_id",
+    "upstream_cost_nano",
 ]
 _COMMON_COLS = [
     "request_id",
@@ -371,7 +376,8 @@ CALL_SWEEPER_ROW = """SELECT attempt FROM calls
   WHERE request_id = :id AND settled_by = 'sweeper' AND outcome = 'expired'"""
 CALLS_OF = """SELECT request_id, attempt, provider, deployment, outcome, charged_nano,
   usage_cost_nano, hold_nano, overrun_nano, settled_by, review_required_at, finished_at,
-  http_status FROM calls WHERE request_id = :id ORDER BY attempt"""
+  http_status, cache_hit, upstream_model_id, upstream_cost_nano FROM calls
+  WHERE request_id = :id ORDER BY attempt"""
 
 # --- keys, audit (the kill switches are in `sql_stops`) -------------------------------------------
 

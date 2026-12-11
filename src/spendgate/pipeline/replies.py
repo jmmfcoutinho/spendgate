@@ -94,14 +94,16 @@ def stream_headers(
     return headers | gateway_headers(request_id, None, remaining, scope)
 
 
-def success_reply(
+def success_reply(  # noqa: PLR0913, PLR0917 - one response's independent facts
     response: UpstreamResponse,
     request_id: str,
     charged: Money | None,
     remaining: Money | None = None,
     scope: str | None = None,
+    relayed: Mapping[str, str] | None = None,
 ) -> Reply:
-    headers = _passed(response.headers)
+    """`relayed`: the deployment's `relay_upstream_headers` (ADR-0063); spendgate's own win."""
+    headers = _passed(response.headers) | dict(relayed or {})
     headers.update(gateway_headers(request_id, charged, remaining, scope))
     return Reply(response.status, headers, response.body)
 

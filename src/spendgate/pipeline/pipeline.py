@@ -19,6 +19,7 @@ from spendgate.core.errors import ErrorCode, Refusal, Shape
 from spendgate.core.limits import Admit, LimitStore
 from spendgate.core.money import Money
 from spendgate.core.outcomes import Outcome
+from spendgate.core.upstream_facts import relay
 from spendgate.ledger.key_types import Principal
 from spendgate.ledger.port import Held, MoneyLedger
 from spendgate.pipeline import answers, intake, replies, steps, tracing
@@ -26,14 +27,9 @@ from spendgate.pipeline.alerts import log_alerts
 from spendgate.pipeline.assembly import Parts, PipelineOptions, assemble, request_id, system_ms
 from spendgate.pipeline.auth import authenticate, recheck
 from spendgate.pipeline.closing import Call, Sleeper, drain
+from spendgate.pipeline.counting import Counter
 from spendgate.pipeline.faults import Fault, InternalEvent, fault_of
-from spendgate.pipeline.forward_results import (
-    Answered,
-    Failed,
-    Job,
-    job_for,
-    unavailable,
-)
+from spendgate.pipeline.forward_results import Answered, Failed, Job, job_for, unavailable
 from spendgate.pipeline.holding import HOLD_SECONDS
 from spendgate.pipeline.model import (
     Clock,
@@ -119,6 +115,7 @@ class Pipeline:
         self._closer, self._leases, self._upkeep = parts.closer, parts.leases, parts.upkeep
         self._holder, self._ping_seconds = parts.holder, parts.ping_seconds
         self._max_request_s, self._body_timeout_s = parts.max_request_s, parts.body_timeout_s
+        self._counter = Counter(parts)
 
     # --- step 1 and the adapter-facing entry points -------------------------------------------
 
@@ -187,6 +184,11 @@ class Pipeline:
     async def _handle(self, inbound: Inbound, rid: str, who: Principal) -> Reply:
         """Steps 3 to 10 for a parsed request whose key `serve` already verified (step 2)."""
         endpoint = inbound.endpoint
+        if not endpoint.billed:  # a free count: nothing is held or charged (M-53)
+            counted = await self._counter.count(self.settings, inbound, rid, who)
+            return (
+                counted if isinstance(counted, Reply) else self._refuse(rid, endpoint, counted, who)
+            )
         now = self._now()
         context = steps.Context(
             self.settings, self._providers, inbound, who.policy, rid, now, self._observer
@@ -280,7 +282,7 @@ class Pipeline:
             return self._stream_reply(call, book, result, pre)
         if isinstance(result, Failed) and result.fault is not None:  # after the close: charged?
             report_internal(self._observer, InternalEvent(call.id, result.fault, closed.charged))
-        return answers.finished_reply(call, result, closed)
+        return answers.finished_reply(call, result, closed, book.relayed)
 
     async def _close(
         self, call: Call, book: Book, interrupted: Outcome | None, ttft_ms: int | None = None
@@ -308,6 +310,7 @@ class Pipeline:
         )
         body = StreamBody(env, call.id, call.inbound.endpoint, book, live, call.started)
         headers = replies.stream_headers(call.id, pre[0] if pre else None, pre[1] if pre else None)
+        headers = relay(live.response.headers, live.target.relay_headers) | headers  # ADR-0063
         return Reply(200, headers, stream=body)
 
     async def _standing(self, call: Call, job: Job, held: Held) -> StreamFacts | Fault:

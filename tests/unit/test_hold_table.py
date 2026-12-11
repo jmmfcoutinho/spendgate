@@ -77,10 +77,14 @@ TIERS: tuple[dict[str, object] | None, ...] = (
 HELD, REFUSED, NEVER = "held", "refused at load", "cannot occur"
 # HELD: the hold covers the dearest use. REFUSED: no entry of the mode may price it. NEVER: no
 # adapter forwards a request of the mode that causes it (tests/integration/test_hold_table.py).
+# A cache write's price by lifetime loads only beside `cache_write_per_mtok` at least as high
+# (M-54): `verdict` makes that one as dear.
+SPLIT_WRITES = {"cache_write_5m_per_mtok": HELD, "cache_write_1h_per_mtok": HELD}
 TEXT_CELLS = {
     "input_per_mtok": HELD,
     "cached_input_per_mtok": HELD,
     "cache_write_per_mtok": HELD,
+    **SPLIT_WRITES,
     "output_per_mtok": HELD,
     "reasoning_per_mtok": HELD,
     "audio_output_per_mtok": HELD,
@@ -98,11 +102,13 @@ DECIDED: Mapping[str, Mapping[str, str]] = {
             "input_per_mtok": HELD,
             "cached_input_per_mtok": HELD,
             "cache_write_per_mtok": HELD,
+            **SPLIT_WRITES,
         },
         "transcription": {
             "input_per_mtok": HELD,
             "cached_input_per_mtok": HELD,
             "cache_write_per_mtok": HELD,
+            **SPLIT_WRITES,
             "output_per_mtok": HELD,
             "reasoning_per_mtok": HELD,
             "audio_output_per_mtok": HELD,
@@ -114,6 +120,7 @@ DECIDED: Mapping[str, Mapping[str, str]] = {
             "input_per_mtok": HELD,
             "cached_input_per_mtok": HELD,
             "cache_write_per_mtok": HELD,
+            **SPLIT_WRITES,
             "output_per_mtok": HELD,
             "reasoning_per_mtok": HELD,
             "audio_output_per_mtok": HELD,
@@ -191,6 +198,12 @@ def uncovered_request(mode: str, entry: PriceEntry, shape: Shape) -> Iterator[st
                 yield f"{mode} {sorted(priced(entry))} {shape} caller={caller} key={key}"
 
 
+def dearest(meter: str, price: str) -> dict[str, str]:
+    """`meter` at `price`, with the fallback a cache write's price by lifetime needs (M-54)."""
+    fallback = {"cache_write_per_mtok": price} if meter in SPLIT_WRITES else {}
+    return {meter: price} | fallback
+
+
 def verdict(mode: str, meter: str) -> str:
     """What the code does with `meter` in `mode`, made the dearest price of the entry."""
     loads = [
@@ -198,7 +211,7 @@ def verdict(mode: str, meter: str) -> str:
         for base in BASES[mode]
         for tier in TIERS
         for dear in ("1000", "2")  # also a price only just above the others'
-        if (entry := build(mode, dict.fromkeys(base, "1") | {meter: dear}, tier)) is not None
+        if (entry := build(mode, dict.fromkeys(base, "1") | dearest(meter, dear), tier)) is not None
     ]
     if not loads:
         return REFUSED
@@ -225,7 +238,8 @@ def test_m25_every_mode_meter_and_counter_has_a_decided_hold() -> None:
     # A provider counter or an estimate that the table does not know of.
     # (`service_tier` is not a counter: it scales the price, M-46.)
     assert {f.name for f in fields(Usage)} - {"service_tier"} == {
-        "input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens",
+        "input_tokens", "cached_input_tokens", "cache_write_tokens", "cache_write_5m_tokens",
+        "cache_write_1h_tokens", "output_tokens",
         "reasoning_tokens", "audio_input_tokens", "cached_audio_input_tokens",
         "audio_output_tokens", "audio_seconds", "characters", "images",
     }  # fmt: skip
@@ -237,7 +251,7 @@ def test_m25_every_mode_meter_and_counter_has_a_decided_hold() -> None:
 
 @pytest.mark.parametrize("mode", MODES)
 def test_m25_the_hold_covers_every_set_of_meters_that_loads(mode: str) -> None:
-    """All 2,048 sets of meters, at prices that make any of them the dearest of its group."""
+    """All 8,192 sets of meters, at prices that make any of them the dearest of its group."""
     checked = 0
     for size in range(len(METERS) + 1):
         for chosen in combinations(METERS, size):

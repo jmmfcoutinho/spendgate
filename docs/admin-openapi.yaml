@@ -792,7 +792,7 @@ components:
             cleared_at: {type: [string, 'null'], format: date-time}
     UsageResult:
       type: object
-      required: [currency, basis, rows, total, total_calls, tags_overlap, next_cursor]
+      required: [currency, basis, rows, total, total_calls, total_cache_hits, tags_overlap, next_cursor]
       properties:
         currency: {type: string}
         basis: {type: string, enum: [charged, usage]}
@@ -806,15 +806,19 @@ components:
                 type: object
                 additionalProperties: {type: string}
               calls: {type: integer}
+              cache_hits: {type: integer, description: 'Of `calls`: answered by a LiteLLM response cache on an `upstream: litellm` deployment, charged 0 (M-52, ADR-0063)'}
               tokens_in: {type: integer}
               tokens_out: {type: integer}
               tokens_cached: {type: integer}
               tokens_cache_write: {type: integer}
+              tokens_cache_write_5m: {type: integer, description: 'Part of tokens_cache_write the answers reported as 5-minute writes (M-54); calls recorded before migration 0007 count 0'}
+              tokens_cache_write_1h: {type: integer, description: 'Part of tokens_cache_write the answers reported as 1-hour writes (M-54)'}
               audio_ms: {type: integer}
               characters: {type: integer}
               cost: {$ref: '#/components/schemas/Money'}
         total: {$ref: '#/components/schemas/Money'}
         total_calls: {type: integer}
+        total_cache_hits: {type: integer, description: 'Of `total_calls`: LiteLLM response-cache hits, which add nothing to `total`'}
         tags_overlap: {type: boolean, description: 'True when `tag` is a dimension: a call with several tags is in several rows, so rows do not add up to `total`'}
         next_cursor: {type: [string, 'null']}
     Call:
@@ -842,6 +846,8 @@ components:
         tokens_out: {type: integer, minimum: 0}
         tokens_cached: {type: integer, minimum: 0}
         tokens_cache_write: {type: integer, minimum: 0}
+        tokens_cache_write_5m: {type: [integer, 'null'], minimum: 0, description: 'Part of tokens_cache_write the answer reported as 5-minute writes (M-54); 0 when it gave no split; null on rows from before migration 0007'}
+        tokens_cache_write_1h: {type: [integer, 'null'], minimum: 0, description: 'Part of tokens_cache_write the answer reported as 1-hour writes (M-54); null as above'}
         tokens_reasoning: {type: integer, minimum: 0}
         audio_tokens_in: {type: integer, minimum: 0}
         audio_tokens_out: {type: integer, minimum: 0}
@@ -865,6 +871,9 @@ components:
         finished_at: {type: string, format: date-time}
         latency_ms: {type: [integer, 'null']}
         ttfb_ms: {type: [integer, 'null']}
+        cache_hit: {type: [boolean, 'null'], description: 'A LiteLLM response-cache hit, charged 0 (M-52, ADR-0063); null on rows written before 0.10.0'}
+        upstream_model_id: {type: [string, 'null'], description: '`x-litellm-model-id` of an `upstream: litellm` deployment; null otherwise or when not clean printable ASCII'}
+        upstream_cost_nano: {type: [integer, 'null'], minimum: 0, description: '`x-litellm-response-cost` in USD nano-units, rounded up: recorded, never charged; null when absent, malformed or not `upstream: litellm`'}
     AuditEntry:
       type: object
       required: [id, at, actor, action]

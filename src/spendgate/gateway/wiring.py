@@ -12,7 +12,7 @@ from typing import Protocol, Unpack, runtime_checkable
 from spendgate.config import Settings
 from spendgate.core.errors import ErrorCode
 from spendgate.core.outcomes import Outcome
-from spendgate.gateway.logs import log_call, log_event, log_internal
+from spendgate.gateway.logs import KEY_PREFIX_LEN, log_call, log_event, log_internal
 from spendgate.gateway.metrics import Metrics
 from spendgate.gateway.observability import ReadinessChecks
 from spendgate.ledger.admin_port import AdminLedger
@@ -23,6 +23,7 @@ from spendgate.pipeline.faults import InternalEvent
 from spendgate.pipeline.model import (
     AttemptEvent,
     Clock,
+    CountedEvent,
     HeldEvent,
     KeyVerifier,
     LedgerEvent,
@@ -107,6 +108,20 @@ class GatewayObserver:
             output_tokens=usage.output_tokens if usage else 0,
             cost=event.charged,
             latency_ms=event.latency_ms,
+            http_status=event.http_status,
+            last=event.last,
+        )
+
+    def on_counted(self, event: CountedEvent) -> None:
+        log_event(  # one line per count sent upstream (M-53); never its body
+            self._logger,
+            "count",
+            request_id=event.request_id,
+            key_prefix=event.key_id[:KEY_PREFIX_LEN],
+            route=event.route,
+            deployment=event.deployment,
+            provider=event.provider,
+            status=event.status,
             http_status=event.http_status,
         )
 

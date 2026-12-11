@@ -81,3 +81,7 @@ class CallRow:
     review_required_at: int | None
     finished_at: int
     http_status: int | None = None  # the provider's status for this attempt; None: no answer
+    # ADR-0063: what an `upstream: litellm` deployment said; None on rows from before it.
+    cache_hit: bool | None = None
+    upstream_model_id: str | None = None
+    upstream_cost_nano: int | None = None

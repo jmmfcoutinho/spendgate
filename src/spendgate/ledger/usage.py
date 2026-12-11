@@ -14,6 +14,8 @@ Counting rules, stated once:
   true figure. (Without `tag` in `group_by`, rows do add up to the total.)
 - `usage` basis sums `usage_cost_nano`; a call with no reported usage (NULL) adds 0, so it is
   a lower bound. The `charged` basis is the money booked to budgets.
+- `cache_hits` counts the attempts a LiteLLM response cache answered (M-52, ADR-0063). They are
+  among `calls` and add 0 to either basis; their replayed tokens are summed as reported.
 - Usage covers the retention window only (no rollup in v0.1; see the roadmap).
 """
 
@@ -100,11 +102,14 @@ class UsageRow:
     tokens_out: int
     tokens_cached: int
     tokens_cache_write: int
+    tokens_cache_write_5m: int  # part of tokens_cache_write (M-54); NULL rows add 0
+    tokens_cache_write_1h: int
     tokens_reasoning: int
     audio_ms: int
     characters: int
     cost_nano: int
     outcomes: dict[str, int]  # non-zero counts only
+    cache_hits: int = 0  # of `calls`: answered by a LiteLLM response cache, at no cost (M-52)
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +204,8 @@ _SUMS: Final = (
     "tokens_out",
     "tokens_cached",
     "tokens_cache_write",
+    "tokens_cache_write_5m",
+    "tokens_cache_write_1h",
     "tokens_reasoning",
     "audio_ms",
     "characters",
@@ -235,7 +242,7 @@ def _descending(column: str, exact: bool) -> str:
 
 
 def _measures(basis: Basis, exact: bool) -> list[str]:
-    cols = ["COUNT(*) AS calls"]
+    cols = ["COUNT(*) AS calls", "COUNT(CASE WHEN c.cache_hit = 1 THEN 1 END) AS cache_hits"]
     for name in _SUMS:
         cols += _total(f"c.{name}", name, exact)
     cols += _total(f"c.{_BASIS_COLUMN[basis]}", "cost_nano", exact)
@@ -312,9 +319,12 @@ def decode_row(row: dict[str, Value], group_by: tuple[str, ...]) -> UsageRow:
         tokens_out=total("tokens_out"),
         tokens_cached=total("tokens_cached"),
         tokens_cache_write=total("tokens_cache_write"),
+        tokens_cache_write_5m=total("tokens_cache_write_5m"),
+        tokens_cache_write_1h=total("tokens_cache_write_1h"),
         tokens_reasoning=total("tokens_reasoning"),
         audio_ms=total("audio_ms"),
         characters=total("characters"),
         cost_nano=total("cost_nano"),
         outcomes=outcomes,
+        cache_hits=n("cache_hits"),
     )

@@ -263,13 +263,16 @@ async def usage(c: Client, a: Namespace) -> Output:
         [
             *(_group(r).get(d, "") for d in dims),
             r["calls"],
+            r.get("cache_hits", 0),
             r["tokens_in"],
             r["tokens_out"],
             money(r["cost"]),
         ]
         for r in items(data, "rows")
     ]
-    text = table([d.upper() for d in dims] + ["CALLS", "TOKENS_IN", "TOKENS_OUT", "COST"], rows)
+    text = table(
+        [d.upper() for d in dims] + ["CALLS", "CACHE_HITS", "TOKENS_IN", "TOKENS_OUT", "COST"], rows
+    )
     return data, f"{text}\n\ntotal {money(data['total'])} ({data['basis']})"
 
 

@@ -54,7 +54,9 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 |---|---|---|
 | `input_per_mtok` | per 1M tokens | `input_tokens` (text or other non-audio input) |
 | `cached_input_per_mtok` | per 1M | `cached_input_tokens` (subset of `input_tokens`) |
-| `cache_write_per_mtok` | per 1M | `cache_write_tokens` (subset of `input_tokens`) |
+| `cache_write_per_mtok` | per 1M | `cache_write_tokens` (subset of `input_tokens`) the answer does not split by lifetime; at least each of the two below |
+| `cache_write_5m_per_mtok` | per 1M | `cache_write_5m_tokens` (subset of `cache_write_tokens`): writes the answer reports as 5-minute writes; needs `cache_write_per_mtok` |
+| `cache_write_1h_per_mtok` | per 1M | `cache_write_1h_tokens` (subset of `cache_write_tokens`): writes the answer reports as 1-hour writes; needs `cache_write_per_mtok`; with it a `ttl: 1h` cache mark is accepted |
 | `output_per_mtok` | per 1M | `output_tokens` |
 | `reasoning_per_mtok` | per 1M | `reasoning_tokens` (subset of `output_tokens`) |
 | `audio_input_per_mtok` | per 1M | `audio_input_tokens` (disjoint from `input_tokens`) |
@@ -69,8 +71,13 @@ Fallbacks when a meter is absent (never free): cached tokens bill at `input_per_
 tokens at `input_per_mtok`, which is below the bill of a provider that charges a premium for writes; on
 an `openai` deployment off OpenAI's own hosts (a LiteLLM proxy) such a call costs at least its hold as well,
 and `check-config` and `serve` warn about the route (M-50). Price the meter for such a model, an `openai/...` override for a model behind a LiteLLM proxy
-included (an `anthropic` entry must; give the 1-hour price, which nothing checks, M-27; all writes are
-booked at it, M-50); reasoning tokens stay inside `output_tokens` at `output_per_mtok`.
+included (an `anthropic` entry must; give the 1-hour price, which nothing checks, M-27; writes the answer
+does not split by lifetime are booked at it, M-50). The 5-minute and 1-hour writes an answer reports
+(Anthropic's `usage.cache_creation`, a LiteLLM proxy's `cache_creation_token_details`) are booked at
+`cache_write_5m_per_mtok` and `cache_write_1h_per_mtok` where the entry has them, else at
+`cache_write_per_mtok`; an entry that sets either must set `cache_write_per_mtok` at least as high, or it
+does not load (M-54, [ADR-0064](adr/0064-cache-write-prices-per-ttl.md)). Reasoning tokens stay inside
+`output_tokens` at `output_per_mtok`.
 Provider adapters normalise usage into this partition (text counters include their cached subsets;
 audio counters are separate), so no token is billed twice. An unknown audio/text split is the adapter's
 job to resolve to the dearer meter.

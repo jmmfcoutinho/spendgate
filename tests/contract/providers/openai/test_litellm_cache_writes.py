@@ -102,12 +102,16 @@ def test_m50_cache_writes_a_litellm_proxy_reports_are_read_wherever_it_puts_them
     1.60.0's, named only at the top, are taken as outside it: their input price too many."""
     usage = read(litellm_usage(version), stream)
     extra = WRITTEN if version == "1.60" else 0
+    # The split by lifetime is read too, in a plain answer only (M-54, ADR-0064).
+    split = version in {"1.95", "1.80"} and not stream
     assert usage == EXPECTED.__class__(
         input_tokens=EXPECTED.input_tokens + extra,
         output_tokens=OUT,
         cached_input_tokens=READ,
         cache_write_tokens=WRITTEN,
         service_tier="",  # names none: priced as `pipeline.settle` decides (M-46)
+        cache_write_5m_tokens=FIVE_MIN if split else 0,
+        cache_write_1h_tokens=ONE_HOUR if split else 0,
     )
 
 

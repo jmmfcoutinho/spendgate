@@ -105,6 +105,7 @@ class Parts:
     max_request_s: float
     body_timeout_s: float
     ping_seconds: float
+    sender: Sender  # the forwarder's too; a token count sends outside the failover loop
 
 
 def _default_gate(server: Server) -> intake.Gate:
@@ -188,4 +189,5 @@ def assemble(options: PipelineOptions, owned: set[str], spawn: Spawn) -> Parts:
         max_request_s,
         options["body_timeout_seconds"] or server.body_read_timeout_seconds,
         options["ping_seconds"],
+        options["sender"],
     )

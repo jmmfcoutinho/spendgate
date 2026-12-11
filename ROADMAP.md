@@ -16,6 +16,9 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - Image ceilings per `detail` level (low, high, original), so a low-detail image is not held at
   the highest-detail cost.
 - Opt-in, signed price-catalog updates, so prices stay current without a release. Never on by default.
+- Cache-write holds at the price of the lifetime the request marks, on routes whose answers always
+  report the split (Anthropic's own API): the hold prices every write at the dearer 1-hour price
+  today (ADR-0064). `catalog import` could also draft the two prices by lifetime from LiteLLM's map.
 
 ## Budgets, limits and reporting
 

@@ -12,7 +12,9 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from spendgate.config.secrets import check_credential_ref, check_ref
+from spendgate.core.hosts import ANTHROPIC, AZURE_OPENAI, OPENAI, at_host
 from spendgate.core.money import INT64_MAX, AmountTooLarge, Money, MoneyError, parse_limit
+from spendgate.core.upstream_facts import LITELLM, LITELLM_PROVIDERS, MAX_RELAYED, relay_name_issue
 
 # Must match providers.anthropic: older SDKs send 2023-06-01; 2026-10-21 is the current version.
 ANTHROPIC_VERSIONS = ("2023-06-01", "2026-10-21")
@@ -69,7 +71,28 @@ def _voice_multiplier(value: object) -> Decimal:
     return multiplier
 
 
+# Betas whose feature Anthropic bills in a way the catalog cannot price (ADR-0062): listing one in
+# `anthropic.allowed_betas` fails the load, whatever its date. Every other beta is the operator's
+# call; the adapter still refuses in the body what a listed beta would let through unpriced.
+PRICED_BETAS = {
+    "context-1m-": "a 1M-token context is billed at long-context rates the catalog does not price",
+    "fast-mode-": "fast mode is billed at premium rates the catalog does not price",
+    "compact-": "server-side compaction runs extra model calls the catalog cannot price",
+    "code-execution-": "code execution containers are billed separately",
+    "skills-": "skills run in code execution containers, billed separately",
+    "mcp-client-": "MCP connector tools are billed per use",
+}
+
+
+def _beta(value: str) -> str:
+    for prefix, why in PRICED_BETAS.items():
+        if value.startswith(prefix):
+            raise ValueError(f"{value} changes what a call costs and cannot be allowed: {why}")
+    return value
+
+
 Amount = Annotated[Money, BeforeValidator(_money)]
+AnthropicBeta = Annotated[str, Field(strict=True, min_length=1), AfterValidator(_beta)]
 VoiceId = Annotated[str, Field(strict=True, pattern=r"^[A-Za-z0-9]{10,40}$")]
 VoiceMultiplier = Annotated[Decimal, BeforeValidator(_voice_multiplier)]
 SecretRef = Annotated[str, AfterValidator(check_ref)]
@@ -186,6 +209,38 @@ ProviderSlug = Literal[
     "openai", "azure_openai", "anthropic", "bedrock", "google", "azure_speech", "elevenlabs"
 ]
 AuthName = Literal["api_key", "bearer_token", "sigv4"]
+UpstreamName = Literal["direct", "litellm"]  # what answers a deployment's URL (ADR-0063)
+
+
+def _relay_names(names: list[str]) -> list[str]:
+    """`relay_upstream_headers`: at most 16 distinct names, none that may carry a secret."""
+    if len(names) > MAX_RELAYED or len(set(names)) != len(names):
+        raise ValueError(f"at most {MAX_RELAYED} header names, each once")
+    for name in names:
+        if (issue := relay_name_issue(name)) is not None:
+            raise ValueError(f"{name!r} {issue}")
+    return names
+
+
+RelayNames = Annotated[list[str], AfterValidator(_relay_names)]
+
+
+# `upstream: litellm` books a LiteLLM response-cache hit at zero (M-52): a provider's own API bills
+# every answer, so its answers are never read as a LiteLLM proxy's.
+_FIRST_PARTY = (*OPENAI, *AZURE_OPENAI, *ANTHROPIC)
+_LITELLM_FIRST_PARTY = (
+    "upstream: litellm is for a LiteLLM proxy you run, not a provider's own API "
+    "(api.openai.com, Azure OpenAI or api.anthropic.com): use upstream: direct"
+)
+
+
+def _litellm_only(provider: str, upstream: str | None, counts: bool | None) -> None:
+    if upstream == LITELLM and provider not in LITELLM_PROVIDERS:
+        raise ValueError(
+            f"upstream: litellm is for the openai and anthropic providers, not {provider}"
+        )
+    if counts is not None and provider != "anthropic":
+        raise ValueError(f"forward_count_tokens is for the anthropic provider, not {provider}")
 
 
 class Provider(_Strict):
@@ -196,6 +251,10 @@ class Provider(_Strict):
     credential: CredentialRef | None = None  # none for sigv4 (the standard AWS chain)
     region: str | None = None
     api_version: str | None = None
+    upstream: UpstreamName = "direct"
+    relay_upstream_headers: RelayNames = Field(default_factory=list)
+    # true: count_tokens may also reach a server other than api.anthropic.com (M-53, ADR-0062).
+    forward_count_tokens: bool | None = None  # None: false
 
 
 class DeploymentSpec(_Strict):
@@ -206,6 +265,33 @@ class DeploymentSpec(_Strict):
     credential: CredentialRef | None = None
     region: str | None = None
     api_version: str | None = None
+    upstream: UpstreamName | None = None  # default: the provider's
+    relay_upstream_headers: RelayNames | None = None  # default: the provider's
+    forward_count_tokens: bool | None = None  # default: the provider's
+
+    @model_validator(mode="after")
+    def _upstream_provider(self) -> Self:
+        _litellm_only(self.provider, self.upstream, self.forward_count_tokens)
+        return self
+
+    def upstream_issues(self, provider: Provider, base_url: str, at: str) -> list[tuple[str, str]]:
+        """`upstream: litellm`, its own or its provider's, on a provider's own API host."""
+        if (self.upstream or provider.upstream) != LITELLM or not at_host(base_url, *_FIRST_PARTY):
+            return []
+        where = f"{at}.upstream" if self.upstream else f"providers.{self.provider}.upstream"
+        return [(where, _LITELLM_FIRST_PARTY)]
+
+    def counts_of(self, provider: Provider) -> bool:
+        """Whether count_tokens may reach this deployment whatever its host: its own or else its
+        provider's `forward_count_tokens`."""
+        own = self.forward_count_tokens
+        return bool(provider.forward_count_tokens if own is None else own)
+
+    def upstream_of(self, provider: Provider) -> tuple[str, tuple[str, ...]]:
+        """The upstream and the relayed header names, each its own or else its provider's."""
+        names = self.relay_upstream_headers
+        relayed = provider.relay_upstream_headers if names is None else names
+        return self.upstream or provider.upstream, tuple(relayed)
 
 
 class ModelRoute(_Strict):
@@ -279,7 +365,7 @@ class Observability(_Strict):
 
 class Anthropic(_Strict):
     allowed_versions: list[str] = Field(default_factory=lambda: list(ANTHROPIC_VERSIONS))
-    allowed_betas: list[str] = Field(default_factory=list)
+    allowed_betas: list[AnthropicBeta] = Field(default_factory=list)
 
 
 class ElevenLabs(_Strict):
@@ -362,3 +448,9 @@ class Config(_Strict):
     routing: Routing = Field(default_factory=Routing)
     alerts: Alerts = Field(default_factory=Alerts)
     observability: Observability = Field(default_factory=Observability)
+
+    @model_validator(mode="after")
+    def _upstream_providers(self) -> Self:
+        for slug, provider in self.providers.items():
+            _litellm_only(slug, provider.upstream, provider.forward_count_tokens)
+        return self

@@ -6,9 +6,18 @@ loads. How many units the hold counts is `core.estimate`'s matter. Pure: no I/O,
 imports.
 """
 
-from collections.abc import Mapping, Set
+from collections.abc import Mapping
+from decimal import Decimal
 
-INPUT_METERS = ("input_per_mtok", "cached_input_per_mtok", "cache_write_per_mtok")
+# A cache write's price by lifetime is never above `cache_write_per_mtok` (M-54), so the hold's
+# dearest input meter is the same with them or without; they are listed so that it stays so.
+INPUT_METERS = (
+    "input_per_mtok",
+    "cached_input_per_mtok",
+    "cache_write_per_mtok",
+    "cache_write_5m_per_mtok",
+    "cache_write_1h_per_mtok",
+)
 # Meters that bill reply tokens; the hold prices the output ceiling at the dearest of them.
 OUTPUT_METERS = ("output_per_mtok", "reasoning_per_mtok", "audio_output_per_mtok")
 AUDIO_TOKEN_METERS = ("audio_input_per_mtok", "cached_audio_input_per_mtok")
@@ -29,11 +38,14 @@ HELD_METERS: Mapping[str, frozenset[str]] = {
 }
 
 
-def meters_problem(mode: str, provider: str, priced: Set[str], *, has_ceiling: bool) -> str | None:
-    """Why an entry's `priced` meters must not load, or None.
+def meters_problem(
+    mode: str, provider: str, prices: Mapping[str, Decimal], *, has_ceiling: bool
+) -> str | None:
+    """Why an entry's priced meters (`prices`, by meter) must not load, or None.
 
     `has_ceiling`: the entry sets `limits.max_output_tokens`.
     """
+    priced = prices.keys()
     if unheld := sorted(priced - HELD_METERS[mode]):
         return f"{mode} cannot price {', '.join(unheld)}: the hold does not count it"
     if mode in TEXT_MODES:
@@ -49,4 +61,18 @@ def meters_problem(mode: str, provider: str, priced: Set[str], *, has_ceiling: b
     # No request field bounds a transcript or an utterance: the hold rests on this limit alone.
     if priced & frozenset(OUTPUT_METERS) and not has_ceiling:
         return f"{mode} with an output meter needs limits.max_output_tokens"
+    return None
+
+
+def write_fallback_problem(prices: Mapping[str, Decimal]) -> str | None:
+    """M-54: `cache_write_per_mtok` prices the writes an answer does not split by lifetime, and
+    each lifetime's own price falls back to it, so it is never below either."""
+    fallback = prices.get("cache_write_per_mtok")
+    for name in ("cache_write_5m_per_mtok", "cache_write_1h_per_mtok"):
+        split = prices.get(name)
+        if split is not None and (fallback is None or fallback < split):
+            return (
+                f"{name} needs cache_write_per_mtok at least as high: it prices the writes an "
+                "answer does not split by lifetime"
+            )
     return None

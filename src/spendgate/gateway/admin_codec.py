@@ -122,6 +122,8 @@ def call_json(row: CallFields) -> Json:
     raw_labels = row["labels"]
     out["labels"] = json.loads(raw_labels) if isinstance(raw_labels, str) else {}
     out["streamed"] = bool(row["streamed"])
+    hit = row.get("cache_hit")
+    out["cache_hit"] = None if hit is None else bool(hit)  # NULL: written before ADR-0063
     return out
 
 
@@ -129,10 +131,13 @@ def _usage_row_json(row: UsageRow, currency: str) -> Json:
     return {
         "group": dict(row.group),
         "calls": row.calls,
+        "cache_hits": row.cache_hits,
         "tokens_in": row.tokens_in,
         "tokens_out": row.tokens_out,
         "tokens_cached": row.tokens_cached,
         "tokens_cache_write": row.tokens_cache_write,
+        "tokens_cache_write_5m": row.tokens_cache_write_5m,
+        "tokens_cache_write_1h": row.tokens_cache_write_1h,
         "audio_ms": row.audio_ms,
         "characters": row.characters,
         "cost": money_json(row.cost_nano, currency),
@@ -147,6 +152,7 @@ def usage_json(result: UsageResult, next_cursor: str | None) -> Json:
         "rows": rows,
         "total": money_json(result.total.cost_nano, result.currency),
         "total_calls": result.total.calls,
+        "total_cache_hits": result.total.cache_hits,
         "tags_overlap": result.tags_overlap,
         "next_cursor": next_cursor,
     }

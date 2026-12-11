@@ -20,6 +20,8 @@ GROUP: Mapping[str, str] = {
     "input_per_mtok": "text",
     "cached_input_per_mtok": "text",
     "cache_write_per_mtok": "text",
+    "cache_write_5m_per_mtok": "text",
+    "cache_write_1h_per_mtok": "text",
     "output_per_mtok": "output",
     "reasoning_per_mtok": "output",
     "audio_output_per_mtok": "output",

@@ -91,7 +91,8 @@ keep the money right:
    other meter) and the largest `max_output_tokens` across all of them, even when no single model
    has that combination: spendgate cannot see which one LiteLLM chose, so the entry must cover the
    worst of each. For an Anthropic model include `cache_write_per_mtok` at the 1-hour price, as its
-   bundled entry has it: LiteLLM can cache prompts by itself, and the cache writes it reports are
+   bundled entry has it, and `cache_write_5m_per_mtok` and `cache_write_1h_per_mtok` so that the
+   writes LiteLLM reports by lifetime are booked at their own price (M-54): LiteLLM can cache prompts by itself, and the cache writes it reports are
    booked at that price, or cost at least the hold on an entry without one, which can be half the
    bill (M-50, [ADR-0060](adr/0060-cache-writes-wherever-they-are-reported.md)). `check-config`,
    `serve` and library mode warn at start about each such route.
@@ -179,11 +180,157 @@ models:
   thought signatures on tool calls, are accepted on assistant messages and held at no less than
   their bytes (M-42, [ADR-0061](adr/0061-message-history-and-prompt-caching-on-chat.md)).
 - **Prompt caching.** `cache_control` on content parts, messages and tools is accepted only on a
-  route whose catalog entry prices `cache_write_per_mtok`; a `ttl: 1h` mark needs that price at
-  least twice the input price (the one-hour write price). Elsewhere it is refused before the hold (M-51,
+  route whose catalog entry prices `cache_write_per_mtok`; a `ttl: 1h` mark needs
+  `cache_write_1h_per_mtok`, or that price at least twice the input price (the one-hour write
+  price, M-54). Elsewhere it is refused before the hold (M-51,
   [ADR-0061](adr/0061-message-history-and-prompt-caching-on-chat.md)).
 - **Sessions.** Send the `X-Spendgate-Session` header on each call, for example with the LiteLLM
   SDK's `extra_headers` argument, for session limits to apply.
+
+### Response caching in a LiteLLM proxy
+
+A LiteLLM proxy with its response cache on answers a byte-identical request from the cache without
+calling the provider, and replays the first answer's `usage`. Priced from that usage, four
+identical calls would be booked four times while the provider billed one. Declare a LiteLLM proxy
+you run, whose cache hits you are not billed for, with `upstream: litellm` on its `openai` or
+`anthropic` provider block (or deployment); a hosted LiteLLM-based gateway may bill cache hits, and
+spendgate would book them at zero. The load refuses `upstream: litellm` on `api.openai.com`, an
+Azure OpenAI host and `api.anthropic.com`. A 2xx that
+carries LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is then
+settled at zero, its replayed usage recorded but not priced (M-52,
+[ADR-0063](adr/0063-litellm-response-cache-hits-and-upstream-headers.md)).
+
+- Both signals are needed. LiteLLM also states a cost of 0 for a model it has no price for, so a
+  zero alone is priced as before; so is a missing or malformed header, and any answer on an
+  `upstream: direct` deployment (the default).
+- spendgate keeps charging its own catalog price, never LiteLLM's stated cost: that cost is recorded
+  per call (`upstream_cost_nano`, with `upstream_model_id` from `x-litellm-model-id`) so the two can
+  be compared.
+- A provider's own prompt cache is different: the provider is called and bills the cached reads it
+  reports, and they are booked at the entry's cache-read price.
+- `relay_upstream_headers: [x-litellm-model-id, x-litellm-response-cost]` passes those headers on to
+  clients (names from a fixed list of LiteLLM's, in configuration.md; a value that may hold a URL or
+  a credential is left out); `GET /admin/v1/usage` and `spendgate usage` count the hits (`cache_hits`).
+- Read in LiteLLM 1.113.2's source and observed on a running 1.113.2 proxy; recheck on an upgrade.
+### The `claude` CLI through a LiteLLM proxy
+
+Anthropic's coding agent, the `claude` CLI (npm `@anthropic-ai/claude-code`), and the Claude Agent
+SDK, which runs it, speak only the Anthropic Messages API. They run through spendgate to a company
+LiteLLM proxy that serves `/v1/messages`, wants `Authorization: Bearer` and names models the
+LiteLLM way ([ADR-0062](adr/0062-claude-code-through-the-messages-endpoint.md)). What the client
+sends was recorded on 2026-12-11 with CLI 2.1.341 and claude-agent-sdk 0.2.192 (CLI 2.1.345); the
+client changes what it sends between releases, so check a new release against a test session.
+
+**spendgate.yaml.** Route each name the client may send: `--model` (or `ANTHROPIC_MODEL`) as typed,
+the client's default model when none is given (`claude-opus-5-5` in the recording), and the model of
+its background requests (titles), which is the main model unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` (or
+`ANTHROPIC_SMALL_FAST_MODEL`, seen in the recording) names another:
+
+```yaml
+providers:
+  anthropic:
+    base_url: https://litellm.example.com   # the LiteLLM proxy, never api.anthropic.com
+    auth: bearer_token                      # sends Authorization: Bearer <credential>
+    credential: env:LITELLM_KEY
+    # forward_count_tokens: true            # only if this proxy does not bill counts (see Paths)
+models:
+  anthropic/claude-sonnet-5-5:              # the name as the client sends it
+    catalog_id: anthropic/claude-sonnet-5-5 # the bundled Anthropic price, cache reads and writes
+    deployments: [{provider: anthropic, model: anthropic/claude-sonnet-5-5}]
+  claude-opus-5-5:                          # the client's default model, if it may be used
+    catalog_id: anthropic/claude-opus-5-5
+    deployments: [{provider: anthropic, model: anthropic/claude-opus-5-5}]
+anthropic:
+  allowed_betas:                            # what the recorded sessions sent (all 14)
+    - claude-code-20250219
+    - interleaved-thinking-2025-05-14
+    - context-management-2025-06-27
+    - per-turn-control-2026-07-01  # not looked up: allow only if you accept that
+    - mid-conversation-tool-changes-2026-07-01  # not looked up: allow only if you accept that
+    - thinking-token-count-2026-05-13  # not looked up: allow only if you accept that
+    - advanced-tool-use-2025-11-20
+    - effort-2025-11-24
+    - thinking-display-updates-2026-08-18
+    - structured-outputs-2025-12-15
+    - redact-thinking-2026-02-12  # not looked up: allow only if you accept that
+    - token-counting-2024-11-01
+    - dangerous-tool-use-2026-09-03  # not looked up: allow only if you accept that
+    - afk-mode-2026-01-31  # not looked up: allow only if you accept that
+```
+
+`allowed_betas` is the operator's list, and an allowed beta is forwarded upstream as the client sent
+it. The request body is still checked field by field, so a beta lets through no body field spendgate
+cannot price; a beta can still change what the server does, and what it bills, without any field. In the recording, plain `-p` turns sent the first
+eight; the Agent SDK and `--output-format stream-json` add `thinking-display-updates`; interactive
+sessions add `dangerous-tool-use` and `afk-mode`; title requests add `structured-outputs` (and, when
+interactive, `redact-thinking`); token counts send `claude-code`, `interleaved-thinking`,
+`context-management` and `token-counting`. The body fields the recorded betas use are each checked
+as one that changes no price (thinking, effort and structured output are output tokens the hold
+covers, context editing that only clears input, deferred tool definitions) or refused. Six of the
+betas are marked "not looked up" in the list: `afk-mode-2026-01-31`,
+`thinking-token-count-2026-05-13`, `redact-thinking-2026-02-12`, `per-turn-control-2026-07-01`,
+`mid-conversation-tool-changes-2026-07-01` and `dangerous-tool-use-2026-09-03`. What they change at
+Anthropic, and whether that changes the price, was not looked up (an open question in ADR-0062):
+allow them only if you accept that. A beta that spendgate knows changes the
+price (`context-1m-*`, `fast-mode-*`, `compact-*`, `code-execution-*`, `skills-*`, `mcp-client-*`) fails
+the load. An unlisted beta is refused, named, with a pointer to `anthropic.allowed_betas`; the client
+then retries with fewer features.
+
+**The client's environment.**
+
+```bash
+export ANTHROPIC_BASE_URL=https://spendgate.example.com   # spendgate, not LiteLLM
+export ANTHROPIC_AUTH_TOKEN=sg-ab12-...                   # sent as Authorization: Bearer
+# or: export ANTHROPIC_API_KEY=sg-ab12-...                # sent as x-api-key
+export ANTHROPIC_CUSTOM_HEADERS="X-Spendgate-Session: my-task"   # session limits (see Sessions)
+export ANTHROPIC_MODEL=anthropic/claude-sonnet-5-5        # or --model
+export ANTHROPIC_DEFAULT_HAIKU_MODEL=anthropic/claude-sonnet-5-5   # background requests
+export CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000                # see Output ceiling
+```
+
+spendgate takes its `sg-` key in either header (the same key in both, as an `apiKeyHelper` sends
+it, is accepted too). The names `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`,
+`ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` and `CLAUDE_CODE_MAX_OUTPUT_TOKENS` are
+from the client's gateway pages (code.claude.com/docs, read 2026-12-11); `ANTHROPIC_MODEL` is from
+memory and `ANTHROPIC_SMALL_FAST_MODEL` was seen in the recording.
+
+- **Paths.** Every call is `POST /v1/messages?beta=true`, streamed; `/context` also sends
+  `POST /v1/messages/count_tokens?beta=true`. The query is dropped, never forwarded. A token count
+  is free on Anthropic's own API, so spendgate relays it and never holds, charges or books it; the
+  key, the model, its kill switches and the key's request rate apply (M-53). Because a count is
+  never booked, spendgate sends it to a server other than `api.anthropic.com` only when that
+  deployment (or its provider block) has `forward_count_tokens: true`; otherwise the count is
+  refused (`invalid_request`, 400) before any contact and the client estimates it locally. Set
+  `forward_count_tokens: true` on the LiteLLM deployment only if your LiteLLM proxy does not bill
+  counts: what LiteLLM 1.113.2 does with `count_tokens` for its backends was not looked up.
+- **What is charged.** The usage each answer reports, at the route's catalog entry: cache reads at
+  the cache read price, cache writes at the price of their lifetime where the answer reports the
+  split and the entry prices it ([ADR-0064](adr/0064-cache-write-prices-per-ttl.md); the bundled
+  Anthropic entries do). Writes without a split, including those of an answer that reports
+  `usage.iterations` and of a LiteLLM stream, are booked at `cache_write_per_mtok` (the one-hour
+  price on the bundled entries): above the bill for a five-minute write, never below.
+- **Output ceiling.** The client asks for `max_tokens: 128000` on every turn (32,000 on a small-model
+  request), and the hold is sized on it: 128,000 output tokens of Opus 5.5 is 2.56 USD held per
+  call. A key's `limits.max_output_tokens` (or `defaults.max_output_tokens`) caps that, but a request
+  above the cap is refused (`request_too_large`, 413, naming the cap), not lowered. So set the same
+  cap on both sides: `max_output_tokens: 32000` on the key and `CLAUDE_CODE_MAX_OUTPUT_TOKENS=32000`
+  on the client.
+- **Sessions.** `ANTHROPIC_CUSTOM_HEADERS` sends `X-Spendgate-Session` on every call; give the agent's
+  key `session_defaults` and `session_required: true` (protocol.md section 3).
+- **When the money runs out.** A spent budget is `budget_exhausted` (402, Anthropic's
+  `billing_error` shape), which the client does not retry: the session stops with the message. A
+  key's rate limit is 429, and `kill_switch` and `ledger_unavailable` are 503: the client retries
+  those with backoff (429 and 529 for minutes in the recording).
+- **Refused, with a message that names the field.** The `safeguards` field of interactive auto
+  permission mode (an Anthropic-side classifier review whose billing is not documented; the client
+  then falls back to its own classifier requests, billed as ordinary calls, so other permission
+  modes, `-p` and the SDK are unaffected), server-side compaction (`compact_*` context edits, which
+  run model calls billed in `usage.iterations`), server tools such as web search and web fetch
+  (billed per use; the WebSearch and WebFetch tool definitions the client sends are custom tools and
+  are accepted, but a request the client makes with a server tool when the model uses one is
+  refused; not exercised in the recording),
+  documents (PDF pages, billed as text and images the hold cannot bound), and image or document
+  sources by URL or file id.
 
 ## Switching
 

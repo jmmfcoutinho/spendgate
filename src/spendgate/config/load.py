@@ -224,7 +224,8 @@ def _deployment(
     elif (problem := _base_url_issue(base_url)) is not None:
         issues.append((f"{at}.base_url", problem))
     where = credential_path(spec, at)
-    issues.extend(credential_issues(spec.provider, auth, ref, at, where))
+    issues.extend(credential_issues(spec.provider, auth, ref, at, where, base_url or ""))
+    issues.extend(spec.upstream_issues(prov, base_url or "", at))
     ambient = ref in AMBIENT
     credential = None if ambient else _secret(ref, where, ctx)
     if base_url is None:
@@ -238,6 +239,8 @@ def _deployment(
         spec.api_version or prov.api_version,
         credential,
         ambient,
+        *spec.upstream_of(prov),
+        spec.counts_of(prov),
     )
 
 

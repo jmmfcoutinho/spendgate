@@ -212,7 +212,14 @@ D: dict[str, str] = {
         "so an OpenAI-compatible server (vLLM, LiteLLM, ...) that ignores it does not enforce "
         "the ceiling (protocol.md 2.1)."
     ),
-    "Provider.auth": "How the proxy authenticates to the provider.",
+    "Provider.auth": (
+        "How the proxy authenticates to the provider. For `anthropic`: `api_key` sends the "
+        "credential in `x-api-key`, `bearer_token` as `Authorization: Bearer` (an "
+        "Anthropic-compatible proxy such as LiteLLM), never both; `bearer_token` is refused on "
+        "`api.anthropic.com`, where spendgate sends an API key in `x-api-key` (from memory: "
+        "Anthropic's API also takes OAuth access tokens as Bearer, which spendgate does not "
+        "store), and `sigv4` is refused (ADR-0062)."
+    ),
     "Provider.credential": (
         "Secret reference for the key or token. Not used with `sigv4`, which reads the standard "
         "AWS credential chain. For Vertex AI (`google` with `bearer_token`) it is the "
@@ -232,6 +239,35 @@ D: dict[str, str] = {
         "the region `<label>`: another value is an error, and it is priced only by an entry "
         "that lists that region, never at the global price (ADR-0051)."
     ),
+    "Provider.upstream": (
+        "What answers `base_url`: `direct` (the provider, or any server whose headers are not "
+        "read) or `litellm`: a LiteLLM proxy you run, whose cache hits you are not billed for (a "
+        "hosted LiteLLM-based gateway may bill cache hits, and spendgate would book them at zero). "
+        "`openai` and `anthropic` only, and refused on `api.openai.com`, an Azure OpenAI host or "
+        "`api.anthropic.com`. On `litellm` a 2xx "
+        "with LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is "
+        "a response-cache hit, settled at zero (M-52); LiteLLM's model id and stated cost are "
+        "recorded per call, never charged (ADR-0063)."
+    ),
+    "Provider.relay_upstream_headers": (
+        "Upstream response headers copied onto the client's answer (a stream's from its head), "
+        "e.g. `[x-litellm-model-id, x-litellm-response-cost]`. Each name at most once, from "
+        "LiteLLM's: `x-litellm-model-id`, `x-litellm-model-name`, `x-litellm-model-group`, "
+        "`x-litellm-response-cost`, `x-litellm-cache-key`, `x-litellm-call-id`, "
+        "`x-litellm-version`, `x-litellm-response-duration-ms`, `x-litellm-attempted-retries`, "
+        "`x-litellm-attempted-fallbacks`; any other name (such as `x-litellm-model-api-base`, a "
+        "backend URL) fails the load. A value is copied only when it is 1 to 200 printable ASCII "
+        "characters and contains none of `@`, `://`, `key=`, `token=`, `secret` or `password` "
+        "(any case); spendgate's own headers win (ADR-0063)."
+    ),
+    "Provider.forward_count_tokens": (
+        "`anthropic` only (any other provider fails the load). `/v1/messages/count_tokens` is "
+        "relayed unbilled (M-53), and Anthropic documents token counting as free on its own API "
+        "only, so a count is forwarded to `api.anthropic.com` and to a deployment with "
+        "`forward_count_tokens: true`; any other route refuses it with `invalid_request` before "
+        "contact (the `claude` CLI then estimates the count locally). Set `true` only for a "
+        "server you know does not bill counts (ADR-0062). Unset: `false`."
+    ),
     "Provider.api_version": (
         "Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version "
         "must accept `max_completion_tokens`, the only output ceiling field the proxy sends; the "
@@ -250,6 +286,14 @@ D: dict[str, str] = {
         "Overrides `providers.<slug>.region` for this deployment, including for pricing."
     ),
     "DeploymentSpec.api_version": "Overrides `providers.<slug>.api_version` for this deployment.",
+    "DeploymentSpec.upstream": "Overrides `providers.<slug>.upstream` for this deployment.",
+    "DeploymentSpec.relay_upstream_headers": (
+        "Overrides `providers.<slug>.relay_upstream_headers` for this deployment "
+        "(`[]` relays none)."
+    ),
+    "DeploymentSpec.forward_count_tokens": (
+        "Overrides `providers.<slug>.forward_count_tokens` for this deployment (`anthropic` only)."
+    ),
     # ModelRoute
     "ModelRoute.catalog_id": (
         "Catalog id, `provider/model`. One price entry prices every deployment; no entry in "
@@ -343,7 +387,13 @@ D: dict[str, str] = {
     ),
     # Anthropic
     "Anthropic.allowed_versions": "`anthropic-version` header values the proxy accepts.",
-    "Anthropic.allowed_betas": "`anthropic-beta` header values the proxy accepts. Empty: none.",
+    "Anthropic.allowed_betas": (
+        "`anthropic-beta` header values the proxy accepts; a request with any other is refused, "
+        "naming it. Empty: none. A beta whose feature Anthropic bills in a way the catalog cannot "
+        "price (`context-1m-*`, `fast-mode-*`, `compact-*`, `code-execution-*`, `skills-*`, "
+        "`mcp-client-*`) fails the load. The list the `claude` CLI and the Agent SDK send is in "
+        "[the recipe](litellm-comparison.md#the-claude-cli-through-a-litellm-proxy) (ADR-0062)."
+    ),
     # ElevenLabs
     "ElevenLabs.voices": (
         "Voice id to credit multiplier: what the voice costs per character on your plan against "

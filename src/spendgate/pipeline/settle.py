@@ -7,6 +7,7 @@ Charging comes only from `core.outcomes.charge` (M-13); nothing here prices a fa
 """
 
 import logging
+from collections.abc import Mapping
 from dataclasses import astuple, dataclass, field, replace
 from decimal import ROUND_CEILING, Decimal
 
@@ -24,9 +25,11 @@ from spendgate.core.failures import CallErrorCode
 from spendgate.core.money import INT64_MAX, Money
 from spendgate.core.outcomes import Least, Outcome, charge
 from spendgate.core.service_tiers import UNNAMED
+from spendgate.core.upstream_facts import NO_FACTS, UpstreamFacts, facts, relay
 from spendgate.ledger.port import AttemptRecord
 from spendgate.ledger.port import Usage as LedgerUsage
 from spendgate.pipeline.departure import Departure
+from spendgate.providers.port import Deployment
 
 _MS = 1000
 _log = logging.getLogger("spendgate.pipeline")
@@ -63,7 +66,8 @@ class Reading:
     (`absurd`) usage the ledger cannot store. An absurd reading keeps no usage at all. `unsure`:
     the answer names a service tier (M-46), or through an OpenAI-compatible server cache writes its
     entry cannot price or reads and writes above its input (M-50), so the call costs at least the
-    hold.
+    hold. `upstream`: what the answer's upstream headers say (ADR-0063); `relayed`, the headers
+    copied onto the client's answer.
     """
 
     usage: Usage | None = None
@@ -71,6 +75,8 @@ class Reading:
     cost: Money | None = None  # ledger currency
     absurd: bool = False
     unsure: bool = False
+    upstream: UpstreamFacts = NO_FACTS
+    relayed: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,11 +108,12 @@ class Book:
     budget_ids: frozenset[str] | None = None  # what the hold took: the headers report only these
     # What the tier a stream named multiplies its hold by when no usage was read (M-46).
     unread: Decimal = Decimal(1)
+    relayed: Mapping[str, str] = field(default_factory=dict)  # the last answer's relayed headers
 
     def note(self, reading: Reading, least: Least, tier: str | None = None) -> None:
         """Remember what the attempt that just ended is worth (what `decide` charges). `tier`: the
         service tier a stream named before it ended; charged on the hold if no usage was read."""
-        self.usage, self.actual = reading.usage, reading.cost
+        self.usage, self.actual, self.relayed = reading.usage, reading.cost, reading.relayed
         self.least = Least.HOLD if reading.unsure else least
         self.unread = max(Decimal(1), tier_factor(self.pricing.entry, tier)[0])
 
@@ -158,6 +165,8 @@ def ledger_usage(usage: Usage) -> LedgerUsage:
         tokens_out=usage.output_tokens,
         tokens_cached=usage.cached_input_tokens,
         tokens_cache_write=usage.cache_write_tokens,
+        tokens_cache_write_5m=usage.cache_write_5m_tokens,
+        tokens_cache_write_1h=usage.cache_write_1h_tokens,
         tokens_reasoning=usage.reasoning_tokens,
         audio_tokens_in=usage.audio_input_tokens + usage.cached_audio_input_tokens,
         audio_tokens_out=usage.audio_output_tokens,
@@ -204,6 +213,24 @@ def read_usage(
         entry, usage, openai_host=openai_host
     )
     return Reading(usage, native, cost, unsure=not sure or cache)
+
+
+def upstream_reading(
+    reading: Reading, pricing: Pricing, target: Deployment, headers: Mapping[str, str], status: int
+) -> Reading:
+    """The reading with what the upstream's headers say (ADR-0063).
+
+    M-52: on an `upstream: litellm` deployment, a 2xx that is a LiteLLM response-cache hit costs
+    nothing: the provider was not called, and the usage it replays is kept for the record but not
+    priced. Every other answer keeps its price; LiteLLM's stated cost is recorded, never charged.
+    """
+    said = facts(target.upstream, headers, answered=200 <= status < 300)  # noqa: PLR2004
+    relayed = relay(headers, target.relay_headers)
+    if not said.cache_hit:
+        return replace(reading, upstream=said, relayed=relayed)
+    native = Money.zero(pricing.entry.currency)
+    free = Money.zero(pricing.worst.currency)
+    return Reading(reading.usage, native, free, upstream=said, relayed=relayed)
 
 
 def at_tier(hold: Money, factor: Decimal) -> Money:
@@ -285,6 +312,9 @@ def attempt_record(  # noqa: PLR0913 - one attempt's facts, built in exactly one
         review_required=needs_review(request_id, read, book.pricing.worst) if reading else False,
         latency_ms=max(now - flight.started_at, 0),
         ttfb_ms=ttfb_ms,
+        cache_hit=read.upstream.cache_hit,
+        upstream_model_id=read.upstream.model_id,
+        upstream_cost_nano=read.upstream.cost_nano,
     )
 
 

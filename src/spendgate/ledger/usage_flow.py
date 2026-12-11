@@ -35,11 +35,14 @@ def _sum_rows(rows: list[UsageRow]) -> UsageRow:
         tokens_out=sum(r.tokens_out for r in rows),
         tokens_cached=sum(r.tokens_cached for r in rows),
         tokens_cache_write=sum(r.tokens_cache_write for r in rows),
+        tokens_cache_write_5m=sum(r.tokens_cache_write_5m for r in rows),
+        tokens_cache_write_1h=sum(r.tokens_cache_write_1h for r in rows),
         tokens_reasoning=sum(r.tokens_reasoning for r in rows),
         audio_ms=sum(r.audio_ms for r in rows),
         characters=sum(r.characters for r in rows),
         cost_nano=sum(r.cost_nano for r in rows),
         outcomes=outcomes,
+        cache_hits=sum(r.cache_hits for r in rows),
     )
 
 

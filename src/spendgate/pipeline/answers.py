@@ -1,5 +1,7 @@
 """Pure assembly of the answers the pipeline gives: the finished-call reply and the model list."""
 
+from collections.abc import Mapping
+
 from spendgate.config import Settings
 from spendgate.core.errors import ErrorCode, LimitName, Refusal
 from spendgate.core.failures import StopReason
@@ -21,7 +23,12 @@ LEDGER_DOWN = Refusal(
 INTERNAL = Refusal(ErrorCode.INTERNAL_ERROR, "The gateway failed; the request was not completed.")
 
 
-def finished_reply(call: Call, result: Answered | Failed | None, closed: Closed) -> Reply:
+def finished_reply(
+    call: Call,
+    result: Answered | Failed | None,
+    closed: Closed,
+    relayed: Mapping[str, str] | None = None,
+) -> Reply:
     """Step 10: the provider's answer or error, with the cost header the ledger booked."""
     if result is None:  # unreachable: a cancel re-raises before this point
         result = Failed(INTERNAL, 500)
@@ -37,9 +44,8 @@ def finished_reply(call: Call, result: Answered | Failed | None, closed: Closed)
             should_retry=result.should_retry,
         )
     left = closed.remaining
-    return replies.success_reply(
-        result.response, call.id, charged, left[0] if left else None, left[1] if left else None
-    )
+    room, scope = left or (None, None)
+    return replies.success_reply(result.response, call.id, charged, room, scope, relayed)
 
 
 def stopped(book: Book, reason: StopReason) -> tuple[Outcome, Failed]:

@@ -44,7 +44,7 @@ _CEILING = {
     RequestKind.MESSAGES: ("max_tokens",),
 }
 _STREAMING = frozenset({RequestKind.CHAT, RequestKind.RESPONSES, RequestKind.MESSAGES})
-_SECRET_HEADERS = frozenset({"authorization", "x-api-key"})
+SECRET_HEADERS = frozenset({"authorization", "x-api-key"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,7 +141,7 @@ def _check_shape(inbound: Inbound, settings: Settings) -> Refusal | None:
 
 
 @dataclass(frozen=True, slots=True)
-class _Routed:
+class Routed:
     route: Route
     name: str  # what the client asked for
     labels: Labels
@@ -150,7 +150,7 @@ class _Routed:
     plan: Plan
 
 
-def _route(settings: Settings, inbound: Inbound, key: KeyPolicy, now: int) -> _Routed | Refusal:
+def route_call(settings: Settings, inbound: Inbound, key: KeyPolicy, now: int) -> Routed | Refusal:
     """Step 3 and 4 (model side): who may use what, labels, kill switches, session header."""
     name = inbound.body.get("model")
     if not isinstance(name, str) or not name:
@@ -171,7 +171,7 @@ def _route(settings: Settings, inbound: Inbound, key: KeyPolicy, now: int) -> _R
     )
     if isinstance(plan, Refusal):
         return plan
-    return _Routed(route, name, labels, user_label, tags, plan)
+    return Routed(route, name, labels, user_label, tags, plan)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +203,7 @@ def prepare(ctx: Context) -> Prepared | Refusal:
 
 
 def _prepare(ctx: Context) -> Prepared | Refusal:
-    routed = _route(ctx.settings, ctx.inbound, ctx.key, ctx.now)
+    routed = route_call(ctx.settings, ctx.inbound, ctx.key, ctx.now)
     if isinstance(routed, Refusal):
         return routed
     if (bad := _check_shape(ctx.inbound, ctx.settings)) is not None:
@@ -224,7 +224,7 @@ def _prepare(ctx: Context) -> Prepared | Refusal:
 
 
 def _measure(
-    ctx: Context, routed: _Routed, entry: PriceEntry, clean: CleanRequest, key_cap: int | None
+    ctx: Context, routed: Routed, entry: PriceEntry, clean: CleanRequest, key_cap: int | None
 ) -> tuple[Estimate, bytes] | Refusal:
     """The estimate of what the client wrote and of what is sent, and the bytes that are sent.
 
@@ -261,7 +261,7 @@ def _measure(
 
 
 def _clean_request(
-    ctx: Context, routed: _Routed, entry: PriceEntry, key_cap: int | None
+    ctx: Context, routed: Routed, entry: PriceEntry, key_cap: int | None
 ) -> CleanRequest | Refusal:
     """The validated request: output ceiling resolved once and set, secrets kept out.
 
@@ -284,7 +284,7 @@ def _clean_request(
         routed.name,
         body,
         body.get("stream") is True,
-        {k: v for k, v in ctx.inbound.headers.items() if k not in _SECRET_HEADERS},
+        {k: v for k, v in ctx.inbound.headers.items() if k not in SECRET_HEADERS},
         ctx.inbound.files,
         "chatcmpl-" + ctx.request_id.removeprefix("sg_req_"),
         ctx.now // _MS,
@@ -295,13 +295,14 @@ def _clean_request(
 
 
 def _one_hour_writes(entry: PriceEntry) -> bool:
-    """Whether the entry's cache write price covers a 1-hour write, billed at twice the input."""
+    """Whether the entry prices a 1-hour write: its own price, or writes at twice input (M-54)."""
     write, plain = entry.meters.cache_write_per_mtok, entry.meters.input_per_mtok
-    return write is not None and plain is not None and write >= 2 * plain
+    own = entry.meters.cache_write_1h_per_mtok
+    return own is not None or (write is not None and plain is not None and write >= 2 * plain)
 
 
 def _price(
-    ctx: Context, routed: _Routed, entry: PriceEntry, clean: CleanRequest, key_cap: int | None
+    ctx: Context, routed: Routed, entry: PriceEntry, clean: CleanRequest, key_cap: int | None
 ) -> Prepared | Refusal:
     """Worst case over the candidates (one price for the whole alias), then the per-call cap."""
     settings, route = ctx.settings, routed.route
@@ -336,7 +337,7 @@ def _price(
         routed.user_label,
         routed.tags,
         max(tokens, 1),
-        _limits(routed.plan.limits, settings),
+        key_limits(routed.plan.limits, settings),
         settings.catalog.free_statuses(route.catalog_id.partition("/")[0]),
         route_keys=route_keys(settings.routes, route.catalog_id),
     )
@@ -349,7 +350,7 @@ def _estimate_body(inbound: Inbound, body: Mapping[str, Json]) -> Mapping[str, o
     return body
 
 
-def _limits(key: Limits, settings: Settings) -> Limits:
+def key_limits(key: Limits, settings: Settings) -> Limits:
     """The key's own limits, else the configured defaults."""
     d = settings.config.defaults.limits
     return Limits(key.rpm or d.rpm, key.tpm or d.tpm, key.max_concurrent or d.concurrency)
@@ -396,7 +397,7 @@ async def admit_intake(
 
     Released as soon as the body is read; the real admission (`admit_limits`) follows the parse.
     """
-    limit = _limits(Limits(key.rpm, key.tpm, key.max_concurrent), settings).max_concurrent
+    limit = key_limits(Limits(key.rpm, key.tpm, key.max_concurrent), settings).max_concurrent
     if limit is None:
         return None
     name = LimitKey(f"{LimitName.CONCURRENCY.value}:intake:{key.id}", limit, None)

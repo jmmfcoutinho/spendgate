@@ -10,7 +10,8 @@ one is unreadable, never 0, or a call that produced output would book as free. T
 counters are optional, since most answers have no cached, reasoning or audio part, but a present
 one must be a count. A transcription's input is audio but for what its answer calls text: audio
 costs more, and which tokens are audio is not for us to guess (M-40). Cache writes are the largest
-count any field the answer has for them gives, wherever a LiteLLM proxy puts them (M-50).
+count any field the answer has for them gives, wherever a LiteLLM proxy puts them (M-50), and its
+split by lifetime is read where LiteLLM gives it (M-54).
 
 Chat and Responses usage carries the service tier the answer names (M-46): a plain answer's, the
 usage chunk's (every chat chunk that names one must name the same), or the terminal Responses
@@ -39,6 +40,7 @@ from spendgate.providers.port import (
     retry_after_seconds,
 )
 from spendgate.providers.sse import says_nothing
+from spendgate.providers.write_split import FIVE_MINUTES, NO_SPLIT, ONE_HOUR, iterated
 
 _CONTEXT_CODES = frozenset({"context_length_exceeded", "string_above_max_length"})
 # `error.code` values that say our key or configured model is wrong whatever was sent, so the
@@ -108,6 +110,16 @@ def _writes(u: Mapping[str, Json], inp: Mapping[str, Json]) -> tuple[int, int]:
     return max(named, top), max(top - named, 0)
 
 
+def _by_lifetime(u: Mapping[str, Json], inp: Mapping[str, Json]) -> tuple[int, int]:
+    """The 5-minute and 1-hour writes in LiteLLM's `cache_creation_token_details` (M-54; read in
+    its source, `types/utils.py`). `_writes` counts at least their sum. A count there that is no
+    count makes the usage unreadable, as for every write counter (M-50). A usage that reports
+    `iterations` has no split (`write_split`): LiteLLM may have filled in its 5-minute count."""
+    split = _details(inp, "cache_creation_token_details")
+    counts = _count(split, FIVE_MINUTES), _count(split, ONE_HOUR)
+    return NO_SPLIT if iterated(u) else counts
+
+
 def _text_usage(
     u: Mapping[str, Json], in_key: str, out_key: str | None, *, audio: bool = False
 ) -> Usage:
@@ -118,6 +130,7 @@ def _text_usage(
     inp = _details(u, *_INPUT_DETAILS)
     out = _details(u, "completion_tokens_details", "output_tokens_details")
     written, outside = _writes(u, inp)
+    five, hour = _by_lifetime(u, inp)
     total = _count(u, in_key, required=True) + outside
     cached = _count(inp, "cached_tokens", null_is_zero=True)
     if not audio and "cache_creation_input_tokens" in u and "text_tokens" in inp:
@@ -134,6 +147,8 @@ def _text_usage(
         # discount, so that what is booked is never below the bill, however they were split (M-41).
         cached_input_tokens=max(cached - audio_in, 0),
         cache_write_tokens=written,
+        cache_write_5m_tokens=five,
+        cache_write_1h_tokens=hour,
         reasoning_tokens=_count(out, "reasoning_tokens"),
         audio_input_tokens=audio_in,
         audio_output_tokens=audio_out,
@@ -303,8 +318,15 @@ class OpenAIStreamUsage:
 
     def result(self) -> Usage | None:
         """The final usage at the tier the stream named, wherever it named it, as `tier` says for a
-        cut stream: a Responses stream whose last event names none takes its echo."""
+        cut stream: a Responses stream whose last event names none takes its echo.
+
+        Its cache writes are unsplit (M-54, ADR-0064): LiteLLM 1.113.2 rebuilds a stream's final
+        usage without `iterations` (read in its source), so a split it filled in from them cannot
+        be told from one the backend reported.
+        """
         usage = self._final.result()
+        if usage is not None:
+            usage = replace(usage, cache_write_5m_tokens=0, cache_write_1h_tokens=0)
         named = self.tier()
         if usage is None or usage.service_tier is None or named is None:
             return usage

@@ -86,3 +86,24 @@ class Messages:
         kinds = {429: "rate_limit_error", 529: "overloaded_error", 500: "api_error"}
         kind = kinds.get(status, "invalid_request_error" if status < 500 else "api_error")
         return Reply(JSON, dumps({"type": "error", "error": {"type": kind, "message": message}}))
+
+
+class CountTokens:
+    """`/v1/messages/count_tokens`: the count only, as Anthropic answers it."""
+
+    name = "anthropic_count_tokens"
+
+    def matches(self, path: str) -> bool:
+        return path.endswith("/v1/messages/count_tokens")
+
+    def streaming(self, ctx: Ctx) -> bool:
+        return False
+
+    def reply(self, ctx: Ctx) -> Reply:
+        return Reply(JSON, dumps({"input_tokens": _usage(ctx).input_tokens}))
+
+    def stream(self, ctx: Ctx) -> tuple[str, list[bytes]]:
+        raise AssertionError("count_tokens does not stream")
+
+    def error(self, status: int, message: str) -> Reply:
+        return Messages().error(status, message)

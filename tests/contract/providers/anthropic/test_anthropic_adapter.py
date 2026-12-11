@@ -3,6 +3,7 @@
 import json
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import cast
 
@@ -168,7 +169,6 @@ def test_unknown_top_level_field_is_refused_by_name() -> None:
         ("service_tier", "priority"),
         ("container", {"id": "c1"}),
         ("mcp_servers", []),
-        ("context_management", {}),
         ("cache_control", {"type": "ephemeral"}),
     ],
 )
@@ -179,9 +179,11 @@ def test_price_changing_options_the_catalog_does_not_price_are_refused(
     assert r.param == field
 
 
-def test_server_tools_are_refused_only_custom_tools_pass() -> None:
+def test_server_tools_are_refused_by_name_only_custom_tools_pass() -> None:
     tool: Json = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
-    assert refusal({**MIN, "tools": [tool]}).param == "tools[0].max_uses"
+    refused = refusal({**MIN, "tools": [tool]})
+    assert refused.param == "tools[0].type"
+    assert "web_search_20250305 is billed per use" in refused.message
     assert refusal({**MIN, "tools": [{"type": "code_execution_20250522", "name": "x"}]}).param == (
         "tools[0].type"
     )
@@ -399,9 +401,10 @@ def test_response_is_the_upstream_answer_unchanged() -> None:
     assert PROVIDER.response(request(MIN), resp) is resp
 
 
-def test_recorded_response_fixture_ignores_the_ttl_split_and_extra_fields() -> None:
+def test_m54_recorded_response_fixture_reads_the_ttl_split_and_ignores_extra_fields() -> None:
     body = json.dumps(load("message_response_20261117.json")).encode()
-    assert PROVIDER.usage(REQ, UpstreamResponse(200, {}, body)) == EXPECTED
+    split = replace(EXPECTED, cache_write_5m_tokens=400, cache_write_1h_tokens=600)
+    assert PROVIDER.usage(REQ, UpstreamResponse(200, {}, body)) == split
 
 
 @pytest.mark.parametrize(

@@ -68,7 +68,9 @@ models:
     effective_from: "2026-01-01"
     source_url: https://platform.claude.com/docs/en/about-claude/pricing
     verified: false
-    meters: { input_per_mtok: "3", cached_input_per_mtok: "0.30", cache_write_per_mtok: "3.75", output_per_mtok: "15" }
+    # Writes by lifetime (M-54): 5 minutes at 1.25x input, 1 hour at 2x; cache_write_per_mtok, for writes the
+    # answer does not split, is at least both.
+    meters: { input_per_mtok: "3", cached_input_per_mtok: "0.30", cache_write_per_mtok: "6", cache_write_5m_per_mtok: "3.75", cache_write_1h_per_mtok: "6", output_per_mtok: "15" }
     limits: { max_output_tokens: 64000, context_window: 200000 }
     deprecation_date: "2026-11-30"
 
