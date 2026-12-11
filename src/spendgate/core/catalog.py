@@ -17,7 +17,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from spendgate.core.catalog_fit import merged_problem
 from spendgate.core.errors import ErrorCode, Refusal
-from spendgate.core.held_meters import TEXT_MODES, meters_problem
+from spendgate.core.held_meters import TEXT_MODES, meters_problem, write_fallback_problem
 from spendgate.core.money import INT64_MAX, FxSnapshot, Money, convert_to
 from spendgate.core.outcomes import (
     ProviderRuleError,
@@ -62,6 +62,9 @@ IsoDate = Annotated[date, BeforeValidator(_iso_date)]
 PosInt = Annotated[int, Field(strict=True, ge=1, le=INT64_MAX)]
 Text = Annotated[str, Field(strict=True)]
 RegionSlug = Annotated[str, Field(strict=True, pattern=f"^{_REGION.pattern}$")]
+DeploymentType = Literal[
+    "global", "data_zone", "regional", "standard", "batch", "flex", "priority", "provisioned"
+]
 
 
 def is_catalog_id(text: str) -> bool:
@@ -113,6 +116,8 @@ class Meters(_Strict):
     output_per_mtok: Price | None = None
     cached_input_per_mtok: Price | None = None
     cache_write_per_mtok: Price | None = None
+    cache_write_5m_per_mtok: Price | None = None
+    cache_write_1h_per_mtok: Price | None = None
     reasoning_per_mtok: Price | None = None
     audio_input_per_mtok: Price | None = None
     cached_audio_input_per_mtok: Price | None = None
@@ -129,10 +134,10 @@ class Meters(_Strict):
         return self
 
     @property
-    def priced(self) -> frozenset[str]:
-        """The meters that carry a price (the rounding unit is not one)."""
+    def priced(self) -> Mapping[str, Decimal]:
+        """The meters that carry a price (the rounding unit is not one), with their prices."""
         prices = self.model_fields_set - {"audio_granularity_seconds"}
-        return frozenset(name for name in prices if getattr(self, name) is not None)
+        return {name: price for name in prices if (price := getattr(self, name)) is not None}
 
 
 class LongContext(_Strict):
@@ -161,19 +166,7 @@ class PriceEntry(_Strict):
     verified: Annotated[bool, Field(strict=True)]
     checked_on: IsoDate | None = None
     note: Annotated[str, Field(strict=True, max_length=300)] | None = None
-    deployment_type: (
-        Literal[
-            "global",
-            "data_zone",
-            "regional",
-            "standard",
-            "batch",
-            "flex",
-            "priority",
-            "provisioned",
-        ]
-        | None
-    ) = None
+    deployment_type: DeploymentType | None = None
     region: RegionSlug | None = None  # documentation only; `regions` is enforced
     regions: Annotated[tuple[RegionSlug, ...], Field(min_length=1)] | None = None
     price_multiplier: Multiplier = Decimal(1)
@@ -242,7 +235,8 @@ class PriceEntry(_Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
-        if found := meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling):
+        problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
+        if found := problem or write_fallback_problem(m.priced):
             raise ValueError(found)
         return self
 

@@ -71,19 +71,22 @@ def _every_part(usage: Usage) -> tuple[int, ...]:
 def most(one: Usage | None, other: Usage) -> Usage:
     """A usage that costs at least as much as either, whatever the prices.
 
-    Each separately priced part (plain, cached and written input, plain and reasoning output, plain
-    and cached audio input, audio output) is taken at the larger of the two, then the parts are put
-    back together.
+    Each separately priced part (plain, cached and written input, the writes by lifetime, plain and
+    reasoning output, plain and cached audio input, audio output) is taken at the larger of the
+    two, then the parts are put back together.
     """
     if one is None:
         return other
     a, b = _parts(one), _parts(other)
-    plain, cached, written, text, reasoning = (max(x, y) for x, y in zip(a, b, strict=True))
+    parts = (max(x, y) for x, y in zip(a, b, strict=True))
+    plain, cached, unsplit, five, hour, text, reasoning = parts
     return Usage(
-        input_tokens=plain + cached + written,
+        input_tokens=plain + cached + unsplit + five + hour,
         output_tokens=text + reasoning,
         cached_input_tokens=cached,
-        cache_write_tokens=written,
+        cache_write_tokens=unsplit + five + hour,
+        cache_write_5m_tokens=five,
+        cache_write_1h_tokens=hour,
         reasoning_tokens=reasoning,
         audio_input_tokens=max(one.audio_input_tokens, other.audio_input_tokens),
         cached_audio_input_tokens=max(
@@ -95,12 +98,14 @@ def most(one: Usage | None, other: Usage) -> Usage:
     )
 
 
-def _parts(usage: Usage) -> tuple[int, int, int, int, int]:
+def _parts(usage: Usage) -> tuple[int, int, int, int, int, int, int]:
     cached, written = usage.cached_input_tokens, usage.cache_write_tokens
     return (
         max(usage.input_tokens - cached - written, 0),
         cached,
-        written,
+        usage.unsplit_writes,
+        usage.cache_write_5m_tokens,
+        usage.cache_write_1h_tokens,
         max(usage.output_tokens - usage.reasoning_tokens, 0),
         usage.reasoning_tokens,
     )

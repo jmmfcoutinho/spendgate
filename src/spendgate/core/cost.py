@@ -38,7 +38,9 @@ class Usage:
     Text counters include their cached and cache-write subsets and `output_tokens` includes
     reasoning; the audio counters are separate from the text ones, so no token is billed twice.
     `service_tier` is the tier the answer says served it (M-46): None where answers name none,
-    "" where one was due and none could be read.
+    "" where one was due and none could be read. `cache_write_5m_tokens` and
+    `cache_write_1h_tokens` are the writes the answer says were made for 5 minutes and for 1 hour,
+    together at most `cache_write_tokens`; the rest of the writes is unsplit (M-54).
     """
 
     input_tokens: int = 0
@@ -53,11 +55,21 @@ class Usage:
     characters: int = 0
     images: int = 0
     service_tier: str | None = None
+    # Last, so that positional construction keeps its meaning.
+    cache_write_5m_tokens: int = 0
+    cache_write_1h_tokens: int = 0
 
     def __post_init__(self) -> None:
         _require_counts(self)
         if self.service_tier is not None and not isinstance(self.service_tier, str):
             raise TypeError("service_tier must be a str or None")
+        if self.cache_write_5m_tokens + self.cache_write_1h_tokens > self.cache_write_tokens:
+            raise ValueError("the 5-minute and 1-hour writes must be part of cache_write_tokens")
+
+    @property
+    def unsplit_writes(self) -> int:
+        """Cache writes whose lifetime the answer does not say: at `cache_write_per_mtok`."""
+        return self.cache_write_tokens - self.cache_write_5m_tokens - self.cache_write_1h_tokens
 
     @property
     def tokens(self) -> int:
@@ -113,22 +125,27 @@ class _Rule:
     meter: str  # Meters attribute
     per: int  # units per price
     side: Side  # which long-context multiplier applies
-    fallback: str | None = None  # meter used when `meter` is absent: conservative, never free
+    fallback: tuple[str, ...] = ()  # meters used in turn when `meter` is absent: never cheaper
 
 
+_WRITE_FALLBACK = ("cache_write_per_mtok", "input_per_mtok")
 _RULES = (
     _Rule("input_tokens", "input_per_mtok", _MTOK, "in"),
-    _Rule("cached_input_tokens", "cached_input_per_mtok", _MTOK, "in", "input_per_mtok"),
-    _Rule("cache_write_tokens", "cache_write_per_mtok", _MTOK, "in", "input_per_mtok"),
+    _Rule("cached_input_tokens", "cached_input_per_mtok", _MTOK, "in", ("input_per_mtok",)),
+    # Unsplit writes only (`_billable`); each lifetime falls back to the price of unsplit writes,
+    # which the catalog keeps at least as dear as either (M-54).
+    _Rule("cache_write_tokens", "cache_write_per_mtok", _MTOK, "in", ("input_per_mtok",)),
+    _Rule("cache_write_5m_tokens", "cache_write_5m_per_mtok", _MTOK, "in", _WRITE_FALLBACK),
+    _Rule("cache_write_1h_tokens", "cache_write_1h_per_mtok", _MTOK, "in", _WRITE_FALLBACK),
     _Rule("output_tokens", "output_per_mtok", _MTOK, "out"),
-    _Rule("reasoning_tokens", "reasoning_per_mtok", _MTOK, "out", "output_per_mtok"),
+    _Rule("reasoning_tokens", "reasoning_per_mtok", _MTOK, "out", ("output_per_mtok",)),
     _Rule("audio_input_tokens", "audio_input_per_mtok", _MTOK, "in"),
     _Rule(
         "cached_audio_input_tokens",
         "cached_audio_input_per_mtok",
         _MTOK,
         "in",
-        "audio_input_per_mtok",
+        ("audio_input_per_mtok",),
     ),
     _Rule("audio_output_tokens", "audio_output_per_mtok", _MTOK, "out"),
     _Rule("audio_seconds", "audio_input_per_minute", _SECONDS_PER_MINUTE, None),
@@ -181,6 +198,7 @@ def _billable(entry: PriceEntry, usage: Usage) -> dict[str, Decimal]:
     units = {name: Decimal(getattr(usage, name)) for name in counters(usage)}
     return units | {
         "input_tokens": Decimal(plain_input),
+        "cache_write_tokens": Decimal(usage.unsplit_writes),
         "output_tokens": Decimal(plain_output),
         "audio_seconds": seconds,
     }
@@ -192,9 +210,8 @@ def _priced_lines(entry: PriceEntry, usage: Usage) -> list[_Line]:
         if units == 0:
             continue
         rule = _BY_FIELD[field]
-        price = _price(entry, rule.meter)
-        if price is None and rule.fallback is not None:
-            price = _price(entry, rule.fallback)
+        prices = (_price(entry, meter) for meter in (rule.meter, *rule.fallback))
+        price = next((p for p in prices if p is not None), None)
         if price is None:
             raise UnpricedUsage(f"{entry.id} has no price for {rule.meter} (usage: {field})")
         lines.append(_Line(units, price, rule.per, rule.side))

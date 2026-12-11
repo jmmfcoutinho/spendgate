@@ -63,11 +63,17 @@
       "type": "object",
       "additionalProperties": false,
       "minProperties": 1,
+      "dependentRequired": {
+        "cache_write_5m_per_mtok": ["cache_write_per_mtok"],
+        "cache_write_1h_per_mtok": ["cache_write_per_mtok"]
+      },
       "properties": {
         "input_per_mtok": { "$ref": "#/$defs/decimal" },
         "output_per_mtok": { "$ref": "#/$defs/decimal" },
         "cached_input_per_mtok": { "$ref": "#/$defs/decimal" },
-        "cache_write_per_mtok": { "$ref": "#/$defs/decimal" },
+        "cache_write_per_mtok": { "$ref": "#/$defs/decimal", "description": "Cache writes the answer does not split by lifetime, and the fallback of the two below: at least each of them (M-54)." },
+        "cache_write_5m_per_mtok": { "$ref": "#/$defs/decimal", "description": "Cache writes the answer reports as 5-minute writes (M-54). Needs cache_write_per_mtok at least as high." },
+        "cache_write_1h_per_mtok": { "$ref": "#/$defs/decimal", "description": "Cache writes the answer reports as 1-hour writes (M-54); with it a ttl 1h cache mark is accepted. Needs cache_write_per_mtok at least as high." },
         "reasoning_per_mtok": { "$ref": "#/$defs/decimal" },
         "audio_input_per_mtok": { "$ref": "#/$defs/decimal" },
         "cached_audio_input_per_mtok": { "$ref": "#/$defs/decimal" },
@@ -159,6 +165,7 @@
               "meters": {
                 "properties": {
                   "input_per_mtok": false, "cached_input_per_mtok": false, "cache_write_per_mtok": false,
+                  "cache_write_5m_per_mtok": false, "cache_write_1h_per_mtok": false,
                   "output_per_mtok": false, "reasoning_per_mtok": false, "audio_output_per_mtok": false
                 }
               }
