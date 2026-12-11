@@ -197,9 +197,11 @@ def test_the_migration_applies_to_an_existing_ledger(rig: Rig) -> None:
     made = api_key(rig, svc, make_scope(rig))
     conn = sqlite3.connect(rig.location)
     try:
-        version = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()[0]
+        # Back to the schema before migration 0005: later steps are undone first.
+        for column in ("cache_hit", "upstream_model_id", "upstream_cost_nano"):  # 0006
+            conn.execute(f"ALTER TABLE calls DROP COLUMN {column}")
         conn.execute("DROP TABLE key_retired_secrets")
-        conn.execute("DELETE FROM schema_migrations WHERE version = ?", (version,))
+        conn.execute("DELETE FROM schema_migrations WHERE version >= 5")
         conn.commit()
     finally:
         conn.close()
