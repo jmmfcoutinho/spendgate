@@ -191,8 +191,11 @@ models:
 
 A LiteLLM proxy with its response cache on answers a byte-identical request from the cache without
 calling the provider, and replays the first answer's `usage`. Priced from that usage, four
-identical calls would be booked four times while the provider billed one. Declare the proxy with
-`upstream: litellm` on its `openai` or `anthropic` provider block (or deployment): a 2xx that
+identical calls would be booked four times while the provider billed one. Declare a LiteLLM proxy
+you run, whose cache hits you are not billed for, with `upstream: litellm` on its `openai` or
+`anthropic` provider block (or deployment); a hosted LiteLLM-based gateway may bill cache hits, and
+spendgate would book them at zero. The load refuses `upstream: litellm` on `api.openai.com`, an
+Azure OpenAI host and `api.anthropic.com`. A 2xx that
 carries LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is then
 settled at zero, its replayed usage recorded but not priced (M-52,
 [ADR-0063](adr/0063-litellm-response-cache-hits-and-upstream-headers.md)).
@@ -206,7 +209,8 @@ settled at zero, its replayed usage recorded but not priced (M-52,
 - A provider's own prompt cache is different: the provider is called and bills the cached reads it
   reports, and they are booked at the entry's cache-read price.
 - `relay_upstream_headers: [x-litellm-model-id, x-litellm-response-cost]` passes those headers on to
-  clients; `GET /admin/v1/usage` and `spendgate usage` count the hits (`cache_hits`).
+  clients (names from a fixed list of LiteLLM's, in configuration.md; a value that may hold a URL or
+  a credential is left out); `GET /admin/v1/usage` and `spendgate usage` count the hits (`cache_hits`).
 - Read in LiteLLM 1.113.2's source and observed on a running 1.113.2 proxy; recheck on an upgrade.
 ### The `claude` CLI through a LiteLLM proxy
 
@@ -228,6 +232,7 @@ providers:
     base_url: https://litellm.example.com   # the LiteLLM proxy, never api.anthropic.com
     auth: bearer_token                      # sends Authorization: Bearer <credential>
     credential: env:LITELLM_KEY
+    # forward_count_tokens: true            # only if this proxy does not bill counts (see Paths)
 models:
   anthropic/claude-sonnet-5-5:              # the name as the client sends it
     catalog_id: anthropic/claude-sonnet-5-5 # the bundled Anthropic price, cache reads and writes
@@ -240,30 +245,33 @@ anthropic:
     - claude-code-20250219
     - interleaved-thinking-2025-05-14
     - context-management-2025-06-27
-    - per-turn-control-2026-07-01
-    - mid-conversation-tool-changes-2026-07-01
-    - thinking-token-count-2026-05-13
+    - per-turn-control-2026-07-01  # not looked up: allow only if you accept that
+    - mid-conversation-tool-changes-2026-07-01  # not looked up: allow only if you accept that
+    - thinking-token-count-2026-05-13  # not looked up: allow only if you accept that
     - advanced-tool-use-2025-11-20
     - effort-2025-11-24
     - thinking-display-updates-2026-08-18
     - structured-outputs-2025-12-15
-    - redact-thinking-2026-02-12
+    - redact-thinking-2026-02-12  # not looked up: allow only if you accept that
     - token-counting-2024-11-01
-    - dangerous-tool-use-2026-09-03
-    - afk-mode-2026-01-31
+    - dangerous-tool-use-2026-09-03  # not looked up: allow only if you accept that
+    - afk-mode-2026-01-31  # not looked up: allow only if you accept that
 ```
 
-`allowed_betas` is the operator's list: the request body is still checked field by field, so a beta
-lets through no field spendgate cannot price. In the recording, plain `-p` turns sent the first
+`allowed_betas` is the operator's list, and an allowed beta is forwarded upstream as the client sent
+it. The request body is still checked field by field, so a beta lets through no body field spendgate
+cannot price; a beta can still change what the server does, and what it bills, without any field. In the recording, plain `-p` turns sent the first
 eight; the Agent SDK and `--output-format stream-json` add `thinking-display-updates`; interactive
 sessions add `dangerous-tool-use` and `afk-mode`; title requests add `structured-outputs` (and, when
 interactive, `redact-thinking`); token counts send `claude-code`, `interleaved-thinking`,
-`context-management` and `token-counting`. A beta is a request header, not a price: what it enables
-reaches upstream only through body fields, and each of those is checked as one that changes no price
-(thinking, effort and structured output are output tokens the hold covers, context editing that only
-clears input, deferred tool definitions) or refused. `afk-mode`, `thinking-token-count` and
-`redact-thinking` enable no field spendgate accepts; what they change at Anthropic was not looked up
-(an open question in ADR-0062). A beta that spendgate knows changes the
+`context-management` and `token-counting`. The body fields the recorded betas use are each checked
+as one that changes no price (thinking, effort and structured output are output tokens the hold
+covers, context editing that only clears input, deferred tool definitions) or refused. Six of the
+betas are marked "not looked up" in the list: `afk-mode-2026-01-31`,
+`thinking-token-count-2026-05-13`, `redact-thinking-2026-02-12`, `per-turn-control-2026-07-01`,
+`mid-conversation-tool-changes-2026-07-01` and `dangerous-tool-use-2026-09-03`. What they change at
+Anthropic, and whether that changes the price, was not looked up (an open question in ADR-0062):
+allow them only if you accept that. A beta that spendgate knows changes the
 price (`context-1m-*`, `fast-mode-*`, `compact-*`, `code-execution-*`, `skills-*`, `mcp-client-*`) fails
 the load. An unlisted beta is refused, named, with a pointer to `anthropic.allowed_betas`; the client
 then retries with fewer features.
@@ -288,8 +296,13 @@ memory and `ANTHROPIC_SMALL_FAST_MODEL` was seen in the recording.
 
 - **Paths.** Every call is `POST /v1/messages?beta=true`, streamed; `/context` also sends
   `POST /v1/messages/count_tokens?beta=true`. The query is dropped, never forwarded. A token count
-  is free at Anthropic, so spendgate relays it and never holds, charges or books it; the key, the
-  model, its kill switches and the key's request rate apply (M-53).
+  is free on Anthropic's own API, so spendgate relays it and never holds, charges or books it; the
+  key, the model, its kill switches and the key's request rate apply (M-53). Because a count is
+  never booked, spendgate sends it to a server other than `api.anthropic.com` only when that
+  deployment (or its provider block) has `forward_count_tokens: true`; otherwise the count is
+  refused (`invalid_request`, 400) before any contact and the client estimates it locally. Set
+  `forward_count_tokens: true` on the LiteLLM deployment only if your LiteLLM proxy does not bill
+  counts: what LiteLLM 1.113.2 does with `count_tokens` for its backends was not looked up.
 - **What is charged.** The usage each answer reports, at the route's catalog entry: cache reads at
   the cache read price, cache writes at the price of their lifetime where the answer reports the
   split and the entry prices it ([ADR-0064](adr/0064-cache-write-prices-per-ttl.md); the bundled

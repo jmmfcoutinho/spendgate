@@ -401,10 +401,13 @@ providers:
 - Every call row keeps `cache_hit`, `upstream_model_id` and `upstream_cost_nano`, LiteLLM's stated
   cost, never charged. Compare it with `charged_nano` to see where LiteLLM's prices and the catalog
   drift apart.
-- `relay_upstream_headers` copies the named headers to clients. Names that could carry a credential
-  or a session, and `x-spendgate-*`, are refused at start.
-- Only list `upstream: litellm` for a LiteLLM proxy you run: such a server can make a call free by
-  sending both headers. Check the rule again when you upgrade LiteLLM (it was read on 1.113.2).
+- `relay_upstream_headers` copies the named headers to clients. Only ten LiteLLM names may be listed
+  (configuration.md); any other, such as `x-litellm-model-api-base`, is refused at start, and a
+  value that may hold a URL or a credential is left out.
+- Only list `upstream: litellm` for a LiteLLM proxy you run, whose cache hits you are not billed
+  for: such a server can make a call free by sending both headers, and a hosted LiteLLM-based
+  gateway may bill cache hits that spendgate would book at zero. It is refused at start on
+  `api.openai.com`, an Azure OpenAI host and `api.anthropic.com`. Check the rule again when you upgrade LiteLLM (it was read on 1.113.2).
 
 ## Retention
 
@@ -1137,7 +1140,8 @@ call and for events such as `sweep_failed`. Only an allowlist of fields can appe
 budget-warning fields below (`budget_id`, `scope_kind`, `period`, `period_start`, `spent`, `cap`),
 `reloaded` and `changed` for [secret reloads](#rotating-secrets), on the call line `cache_hit`,
 `upstream_model_id` and `upstream_cost` (what an `upstream: litellm` deployment's headers said,
-[LiteLLM upstreams](#litellm-upstreams)), and the refused-admin-request
+[LiteLLM upstreams](#litellm-upstreams)), `provider` on the `count` line (below), and the
+refused-admin-request
 fields below (`http_status`, `method`, `route`, `client`, `presented_prefix`, `key_id`,
 `required_scope`, `suppressed`). Prompts, response bodies,
 headers and secrets are never logged: a field not on the list is dropped, and strings shaped like
@@ -1147,7 +1151,10 @@ uvicorn's own start, stop and error lines stay, as plain text on stderr.
 A refused request writes neither a log line nor a call row: it is counted in
 `spendgate_requests_total{outcome,model}` (refusals before a model is known under
 `model="unknown"`). An admin request refused with 401 or 403 writes a bounded `admin_refused`
-line (below), and no metric. `fail_open` opt-outs are logged as warnings at start.
+line (below), and no metric. `fail_open` opt-outs are logged as warnings at start. A token count
+sent upstream (`/v1/messages/count_tokens`, never billed, M-53) writes one `count` line:
+`request_id`, `key_prefix`, `route`, `deployment`, `provider`, `status` (what the client was
+answered) and `http_status` (the upstream's, absent when it did not answer); never the body.
 
 **Refused admin requests.** An admin API request (or `/metrics` on a shared port) refused with
 `401 unauthorized` or `403 forbidden` writes one `admin_refused` line at level `WARNING`:

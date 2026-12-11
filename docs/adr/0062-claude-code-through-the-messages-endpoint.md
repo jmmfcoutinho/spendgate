@@ -42,8 +42,10 @@ gateway answers 400 to `safeguards`.
 
 1. **Bearer auth for `anthropic` deployments.** `auth: bearer_token` sends the credential as
    `Authorization: Bearer`; `api_key` (the default) sends `x-api-key`; never both. The load refuses
-   `bearer_token` on `api.anthropic.com` and its subdomains (Anthropic's API takes an API key in
-   `x-api-key` only) and `sigv4` on any `anthropic` deployment. Error answers keep the billing rule
+   `bearer_token` on `api.anthropic.com` and its subdomains (spendgate sends Anthropic's API an API
+   key in `x-api-key`; from memory, not confirmed against a source here: Anthropic's API also takes
+   OAuth access tokens as `Authorization: Bearer`, which spendgate does not store) and `sigv4` on
+   any `anthropic` deployment. Error answers keep the billing rule
    of M-28: a host other than Anthropic's own made no promise that they are free.
 2. **The query string is dropped.** Routing matches the path; the upstream URL is the deployment's
    `base_url` plus a fixed path. A test pins that `?beta=true` reaches neither the provider nor the
@@ -57,10 +59,17 @@ gateway answers 400 to `safeguards`.
    `MoneyLedger.stopped` (the key's scope chain read whole, disabled scopes, a kill switch on the
    chain, the key or one it replaced, the model under any route key, every candidate provider; a
    session switch is not read, since only a hold enters a session); the key's request rate and
-   concurrency (not its token rate: a count produces no tokens). It is then sent to the first
-   deployment of the route that is not cooling, at `base_url` plus `/v1/messages/count_tokens`, with
-   the same auth, version and beta headers and the deployment's model name, and its answer changes
-   no breaker. A 2xx is relayed only when its `input_tokens` is a count; anything else is an error
+   concurrency (not its token rate: a count produces no tokens). Anthropic documents counting as
+   free on its own API only, so a count is sent only to a deployment on `api.anthropic.com` (or a
+   subdomain) or to one whose operator set `forward_count_tokens: true` (on the deployment or its
+   `anthropic` provider block; any other provider fails the load), because they know the server
+   does not bill counts. A route with neither refuses the count with `invalid_request`, naming
+   `forward_count_tokens`, before any contact; the client then estimates the count itself, as its
+   gateway page describes. The count is sent to the first such deployment that is not cooling, at
+   `base_url` plus `/v1/messages/count_tokens`, with the same auth, version and beta headers and
+   the deployment's model name, and its answer changes no breaker. Each count sent is reported to
+   the observer and logged as one `count` line (request id, key prefix, route, deployment,
+   provider, the status answered and the upstream's), never with its body. A 2xx is relayed only when its `input_tokens` is a count; anything else is an error
    (502, or the provider's error mapped as on `/v1/messages`), never a number spendgate made up.
    Nothing is held, charged or written to the ledger; the cost header says zero.
 4. **What the recorded client sends is accepted, field by field.**
@@ -107,6 +116,8 @@ gateway answers 400 to `safeguards`.
   gateway page).
 - A token count costs no money but takes a place in the key's request rate and concurrency, and a
   provider answer that is not a count reaches the client as an error.
+- Behind a LiteLLM proxy or another compatible server, counts are refused until the operator sets
+  `forward_count_tokens: true` on that deployment; until then the client estimates its counts.
 - `MoneyLedger` has a ninth method; test doubles built on `MoneyLedgerProxy` inherit it.
 - Cache writes are charged per lifetime where the answer reports the split
   ([ADR-0064](0064-cache-write-prices-per-ttl.md), M-54): the bundled Anthropic entries price
@@ -134,6 +145,8 @@ gateway answers 400 to `safeguards`.
 - A five-minute and a one-hour cache write price in the catalog would book the client's writes
   exactly. Answered by [ADR-0064](0064-cache-write-prices-per-ttl.md): each is charged at its own
   price where the answer reports the split, the rest at the one-hour price.
-- Whether every Anthropic-compatible server leaves a count unbilled. Anthropic's own API does; what
-  a LiteLLM proxy does with `count_tokens` (answer it itself or forward it) was not looked up, and a
-  server that billed counts would see them unbooked here.
+- Which Anthropic-compatible servers leave a count unbilled. Anthropic's own API does, by its
+  documentation; what a LiteLLM proxy (1.113.2 or another) does with `count_tokens` for its
+  backends (answer it itself or forward it, and whether a backend bills it) was not looked up.
+  Counts reach such a server only where its operator sets `forward_count_tokens: true`; one that
+  billed them would see them unbooked here, as M-53 and the threat model (TH-43) record.

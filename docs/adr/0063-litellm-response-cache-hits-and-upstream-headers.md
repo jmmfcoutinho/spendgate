@@ -12,10 +12,10 @@ cached answer replays the first answer's `usage`, so up to 0.9.1 spendgate price
 identical calls were booked four times while the provider billed one. The headers that tell which
 LiteLLM deployment served a call and what LiteLLM says it cost were neither recorded nor relayed.
 
-What LiteLLM does was read from its source (litellm 1.113.2, the wheel from PyPI, not run) and
-observed on a live LiteLLM 1.113.2 proxy with its response cache on (non-stream and stream
-`/v1/chat/completions` for OpenAI and Anthropic models, and `/v1/messages` both ways; evidence kept
-with the maintainer's session records):
+What LiteLLM does was read from its source and observed (non-stream and stream
+`/v1/chat/completions` for OpenAI and Anthropic models, and `/v1/messages` both ways): observed on
+2026-12-11 against a local LiteLLM 1.113.2 proxy with its in-memory response cache and a fake
+upstream; source lines cited are from the litellm 1.113.2 wheel:
 
 - **The hit signal is `x-litellm-cache-key`.** `get_custom_headers` sets it from the answer's
   hidden `cache_key` (`litellm/proxy/common_request_processing.py:3088`) and drops every header
@@ -43,8 +43,13 @@ with the maintainer's session records):
 ## Decision
 
 1. **`upstream: direct | litellm`** (default `direct`) under `providers.<slug>`, overridable per
-   deployment like `base_url` and `auth`. `litellm` is allowed only for `openai` and `anthropic`
-   and refused at config load elsewhere. It reaches the pipeline on `Deployment.upstream`. A
+   deployment like `base_url` and `auth`. `litellm` means a LiteLLM proxy you run, whose cache hits
+   you are not billed for: a hosted LiteLLM-based gateway may bill cache hits, and spendgate would
+   book them at zero. `litellm` is allowed only for `openai` and `anthropic` and refused at config
+   load elsewhere, and refused on a deployment (its own setting or its provider's) whose
+   `base_url` is a provider's own API: `api.openai.com`, an Azure OpenAI host or
+   `api.anthropic.com` (`core.hosts`, the hosts the billing rule of M-28 uses), which bill every
+   answer. It reaches the pipeline on `Deployment.upstream`. A
    `direct` deployment's LiteLLM headers are never read.
 2. **The cache-hit rule (M-52).** On a `litellm` deployment a 2xx answer is a response-cache hit
    only when `x-litellm-cache-key` has a clean value (below) and `x-litellm-response-cost` is plain
@@ -68,11 +73,17 @@ with the maintainer's session records):
 5. **Clean values only.** A header value is kept (stored, logged, relayed) only when it is 1 to 200
    printable ASCII characters; otherwise it is NULL or left out.
 6. **Relaying.** `relay_upstream_headers` (per provider, overridable per deployment, default empty)
-   names up to 16 headers copied from the upstream answer (a stream's head) onto the client's,
-   each only with a clean value. Names are lower-case `x-[a-z0-9-]{1,60}`; a name containing
-   `auth`, `key`, `token`, `secret`, `cookie`, `session`, `credential`, `signature` or `password`,
-   or any `x-spendgate-*` name, is refused at config load. spendgate's own headers are set after
-   them and win.
+   names headers copied from the upstream answer (a stream's head) onto the client's. The names
+   are chosen, each at most once, from a fixed list of LiteLLM's: `x-litellm-model-id`,
+   `x-litellm-model-name`, `x-litellm-model-group`, `x-litellm-response-cost`,
+   `x-litellm-cache-key`, `x-litellm-call-id`, `x-litellm-version`,
+   `x-litellm-response-duration-ms`, `x-litellm-attempted-retries` and
+   `x-litellm-attempted-fallbacks`. Any other name is refused at config load with a message that
+   lists them: a filter on the name alone would pass `x-litellm-model-api-base`, whose value is a
+   backend URL that can hold a user and password or an `?api-key=` query. A value is copied only
+   when it is clean (above) and, as a second check, holds none of `@`, `://`, `key=`, `token=`,
+   `secret` or `password` (any case); otherwise that header is left out. spendgate's own headers
+   are set after them and win.
 7. **Schema.** Migration 0006 adds the nullable `calls.cache_hit`, `calls.upstream_model_id` and
    `calls.upstream_cost_nano` on both backends, with no backfill: an expand step that the previous
    release runs on. New rows store `cache_hit` 0 or 1.
@@ -93,6 +104,11 @@ with the maintainer's session records):
   like a hit. 1.113.2 does not; the rule is tied to it and needs checking on a LiteLLM upgrade.
 - `tpm` (M-34) counts a hit's replayed tokens: conservative, the limit is about the caller.
 - The new headers are relayed only when the operator lists them; the default answer is unchanged.
+  A LiteLLM header not on the list (a new one, or one that names a backend) needs a change here
+  before it can be relayed.
+- A deployment on OpenAI's, Azure OpenAI's or Anthropic's own API cannot be marked `litellm`, so
+  their headers never make a call free. A hosted LiteLLM-based gateway on another host can be:
+  configuring it `litellm` is the operator's statement that its cache hits are not billed.
 
 ## Rejected
 
