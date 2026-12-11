@@ -234,11 +234,13 @@ _LITELLM_FIRST_PARTY = (
 )
 
 
-def _litellm_only(provider: str, upstream: str | None) -> None:
+def _litellm_only(provider: str, upstream: str | None, counts: bool | None) -> None:
     if upstream == LITELLM and provider not in LITELLM_PROVIDERS:
         raise ValueError(
             f"upstream: litellm is for the openai and anthropic providers, not {provider}"
         )
+    if counts is not None and provider != "anthropic":
+        raise ValueError(f"forward_count_tokens is for the anthropic provider, not {provider}")
 
 
 class Provider(_Strict):
@@ -251,6 +253,8 @@ class Provider(_Strict):
     api_version: str | None = None
     upstream: UpstreamName = "direct"
     relay_upstream_headers: RelayNames = Field(default_factory=list)
+    # true: count_tokens may also reach a server other than api.anthropic.com (M-53, ADR-0062).
+    forward_count_tokens: bool | None = None  # None: false
 
 
 class DeploymentSpec(_Strict):
@@ -263,10 +267,11 @@ class DeploymentSpec(_Strict):
     api_version: str | None = None
     upstream: UpstreamName | None = None  # default: the provider's
     relay_upstream_headers: RelayNames | None = None  # default: the provider's
+    forward_count_tokens: bool | None = None  # default: the provider's
 
     @model_validator(mode="after")
     def _upstream_provider(self) -> Self:
-        _litellm_only(self.provider, self.upstream)
+        _litellm_only(self.provider, self.upstream, self.forward_count_tokens)
         return self
 
     def upstream_issues(self, provider: Provider, base_url: str, at: str) -> list[tuple[str, str]]:
@@ -275,6 +280,12 @@ class DeploymentSpec(_Strict):
             return []
         where = f"{at}.upstream" if self.upstream else f"providers.{self.provider}.upstream"
         return [(where, _LITELLM_FIRST_PARTY)]
+
+    def counts_of(self, provider: Provider) -> bool:
+        """Whether count_tokens may reach this deployment whatever its host: its own or else its
+        provider's `forward_count_tokens`."""
+        own = self.forward_count_tokens
+        return bool(provider.forward_count_tokens if own is None else own)
 
     def upstream_of(self, provider: Provider) -> tuple[str, tuple[str, ...]]:
         """The upstream and the relayed header names, each its own or else its provider's."""
@@ -441,5 +452,5 @@ class Config(_Strict):
     @model_validator(mode="after")
     def _upstream_providers(self) -> Self:
         for slug, provider in self.providers.items():
-            _litellm_only(slug, provider.upstream)
+            _litellm_only(slug, provider.upstream, provider.forward_count_tokens)
         return self

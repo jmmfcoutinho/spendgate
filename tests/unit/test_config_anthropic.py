@@ -69,3 +69,45 @@ def test_a_beta_that_changes_the_price_cannot_be_allowed(tmp_path: Path, prefix:
     message = failure(config(tmp_path, betas=f"[{prefix}2026-01-01]"))
     assert "anthropic.allowed_betas" in message
     assert f"{prefix}2026-01-01 changes what a call costs and cannot be allowed" in message
+
+
+FORWARD = ", forward_count_tokens: true"
+
+
+def test_m53_forward_count_tokens_is_off_unless_set_and_a_deployment_overrides_its_provider(
+    tmp_path: Path,
+) -> None:
+    (d,) = load(config(tmp_path), env=ENV).routes["anthropic/claude-sonnet-5-5"].deployments
+    assert not d.forward_count_tokens
+    path = config(tmp_path)
+    model = "model: anthropic/claude-sonnet-5-5"
+    text = path.read_text().replace(model + "}", model + FORWARD + "}")
+    path.write_text(text)
+    (d,) = load(path, env=ENV).routes["anthropic/claude-sonnet-5-5"].deployments
+    assert d.forward_count_tokens
+    provider = "providers:\n  anthropic: {forward_count_tokens: true}\nmodels:"
+    path.write_text(config(tmp_path).read_text().replace("models:", provider, 1))
+    (d,) = load(path, env=ENV).routes["anthropic/claude-sonnet-5-5"].deployments
+    assert d.forward_count_tokens
+    off = text.replace(FORWARD, ", forward_count_tokens: false").replace("models:", provider, 1)
+    path.write_text(off)
+    (d,) = load(path, env=ENV).routes["anthropic/claude-sonnet-5-5"].deployments
+    assert not d.forward_count_tokens
+
+
+@pytest.mark.parametrize(
+    "where",
+    [
+        "providers:\n  openai: {forward_count_tokens: true}\nmodels:",
+        "providers:\n  openai: {forward_count_tokens: false}\nmodels:",
+        """models:
+  gpt:
+    catalog_id: openai/gpt-5.5
+    deployments: [{provider: openai, base_url: "https://a.example.test",
+                   credential: "env:OPENAI_API_KEY", forward_count_tokens: true}]""",
+    ],
+)
+def test_m53_forward_count_tokens_is_refused_outside_anthropic(tmp_path: Path, where: str) -> None:
+    path = config(tmp_path)
+    path.write_text(path.read_text().replace("models:", where, 1))
+    assert "forward_count_tokens is for the anthropic provider, not openai" in failure(path)

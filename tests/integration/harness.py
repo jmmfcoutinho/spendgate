@@ -34,6 +34,7 @@ from spendgate.pipeline.adapters import build_providers
 from spendgate.pipeline.faults import InternalEvent
 from spendgate.pipeline.model import (
     AttemptEvent,
+    CountedEvent,
     HeldEvent,
     LedgerEvent,
     RefusedEvent,
@@ -182,6 +183,7 @@ class Recorder:
         self.held: list[HeldEvent] = []
         self.attempts: list[AttemptEvent] = []
         self.settled: list[SettledEvent] = []
+        self.counted: list[CountedEvent] = []
         self.internal: list[InternalEvent] = []
         self.ledger: list[LedgerEvent] = []
         self.heartbeat_failures: list[str] = []
@@ -197,6 +199,9 @@ class Recorder:
 
     def on_settled(self, event: SettledEvent) -> None:
         self.settled.append(event)
+
+    def on_counted(self, event: CountedEvent) -> None:
+        self.counted.append(event)
 
     def on_internal(self, event: InternalEvent) -> None:
         self.internal.append(event)

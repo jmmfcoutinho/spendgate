@@ -3,10 +3,13 @@
 The upstream is an Anthropic-compatible server on a host of its own that wants a bearer token and
 the LiteLLM model name as it is. The bodies, query string and headers are the ones recorded
 2026-12-11 (CLI 2.1.341, claude-agent-sdk 0.2.192). Cache reads and writes are booked at their own
-prices; a token count is relayed and never held or charged (M-53).
+prices; a token count is relayed and never held or charged (M-53), and reaches a server other than
+api.anthropic.com only where the deployment has `forward_count_tokens: true`.
 """
 
+import io
 import json
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,6 +21,9 @@ import pytest
 from spendgate.core.cost import Usage, actual_cost
 from spendgate.core.money import Money
 from spendgate.core.policy import KillSwitch, KillTarget
+from spendgate.gateway.logs import JsonFormatter
+from spendgate.gateway.metrics import Metrics
+from spendgate.gateway.wiring import GatewayObserver
 from spendgate.ledger.key_types import KeySpec
 from spendgate.ledger.port import LedgerUnavailable, Refused, StopQuery
 from spendgate.providers.anthropic import AnthropicConfig, AnthropicProvider
@@ -36,17 +42,21 @@ from tests.integration.stream_rig import sse
 
 LITELLM = "https://litellm.upstream.test"
 SONNET = "anthropic/claude-sonnet-5-5"
+# This LiteLLM proxy is taken not to bill counts, so it may be sent them.
+FORWARD = "forward_count_tokens: true"
 ROUTES = (
     MODELS
     + f"""\
   {SONNET}:
     catalog_id: {SONNET}
     deployments:
-      - {{provider: anthropic, base_url: "{LITELLM}", auth: bearer_token, model: {SONNET}}}
+      - {{provider: anthropic, base_url: "{LITELLM}", auth: bearer_token, model: {SONNET},
+         {FORWARD}}}
   claude-sonnet-5-5:
     catalog_id: {SONNET}
     deployments:
-      - {{provider: anthropic, base_url: "{LITELLM}", auth: bearer_token, model: {SONNET}}}
+      - {{provider: anthropic, base_url: "{LITELLM}", auth: bearer_token, model: {SONNET},
+         {FORWARD}}}
 """
 )
 PROVIDERS = {"anthropic": AnthropicProvider(AnthropicConfig(allowed_betas=CLI_BETAS))}
@@ -62,9 +72,9 @@ PRICED_FROM = 10 * 86_400
 
 
 @asynccontextmanager
-async def cli_stack(tmp_path: Path, **knobs: object) -> AsyncIterator[Stack]:
+async def cli_stack(tmp_path: Path, routes: str = ROUTES, **knobs: object) -> AsyncIterator[Stack]:
     """The rig with the LiteLLM routes and the CLI's betas, on a day Sonnet 5.5 is priced."""
-    async with open_stack(tmp_path, models=ROUTES, providers=PROVIDERS, **knobs) as s:  # type: ignore[arg-type]
+    async with open_stack(tmp_path, models=routes, providers=PROVIDERS, **knobs) as s:  # type: ignore[arg-type]
         s.clock.advance(seconds=PRICED_FROM)
         yield s
 
@@ -346,3 +356,88 @@ async def test_m53_a_token_count_is_refused_when_its_stops_cannot_be_read(tmp_pa
         assert answer.status_code == 503, answer.text
         assert answer.json()["error"]["code"] == "ledger_unavailable"
         s.assert_no_contact()
+
+
+@async_test
+async def test_m53_a_count_for_a_server_not_marked_forward_count_tokens_is_refused_before_contact(
+    tmp_path: Path,
+) -> None:
+    unmarked = ROUTES.replace(f",\n         {FORWARD}", "")
+    assert FORWARD not in unmarked
+    async with cli_stack(tmp_path, unmarked) as s:
+        answer = await count(s)
+        assert answer.status_code == 400, answer.text
+        error = answer.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert "forward_count_tokens" in error["message"]
+        s.assert_no_contact()
+        assert not s.observer.counted
+        assert await s.totals() == (0, 0)
+
+
+@async_test
+async def test_m53_a_count_skips_a_deployment_not_marked_for_one_that_is(tmp_path: Path) -> None:
+    first = '      - {provider: anthropic, base_url: "https://other.upstream.test"}\n'
+    ours = ROUTES.removeprefix(MODELS)
+    routes = MODELS + ours.replace("    deployments:\n", "    deployments:\n" + first)
+    async with cli_stack(tmp_path, routes) as s:
+        s.fake.enqueue(Script(usage=FakeUsage(input_tokens=7)))
+        assert (await count(s)).status_code == 200
+        (seen,) = s.fake.requests
+        assert seen.headers["host"] == "litellm.upstream.test"
+        assert s.observer.counted[-1].deployment == f"{SONNET}/1"
+
+
+@async_test
+async def test_m53_a_count_for_anthropics_own_api_is_forwarded_without_the_key(
+    tmp_path: Path,
+) -> None:
+    own = f"""\
+  {SONNET}:
+    catalog_id: {SONNET}
+    deployments: [{{provider: anthropic, base_url: "https://api.anthropic.com"}}]
+"""
+    async with cli_stack(tmp_path, MODELS + own) as s:
+        s.fake.enqueue(Script(usage=FakeUsage(input_tokens=11)))
+        answer = await count(s)
+        assert answer.status_code == 200, answer.text
+        assert answer.json() == {"input_tokens": 11}
+        (seen,) = s.fake.requests
+        assert (seen.headers["host"], seen.path) == (
+            "api.anthropic.com",
+            "/v1/messages/count_tokens",
+        )
+
+
+@pytest.mark.parametrize(("script", "status", "upstream"), [
+    (Script(usage=FakeUsage(input_tokens=5)), 200, 200),
+    (Script(status=400), 400, 400),
+    (Script(refuse_connection=True), 502, None),
+])  # fmt: skip
+@async_test
+async def test_m53_each_count_sent_upstream_is_reported_and_logged_without_its_body(
+    tmp_path: Path, script: Script, status: int, upstream: int | None
+) -> None:
+    async with cli_stack(tmp_path) as s:
+        s.fake.enqueue(script)
+        answer = await count(s)
+        assert answer.status_code == status
+        (event,) = s.observer.counted
+        rid = answer.headers["x-spendgate-request-id"]
+        assert (event.request_id, event.route, event.deployment) == (rid, SONNET, f"{SONNET}/0")
+        assert (event.provider, event.status, event.http_status) == ("anthropic", status, upstream)
+        assert event.key_id
+        buf = io.StringIO()
+        handler = logging.StreamHandler(buf)
+        handler.setFormatter(JsonFormatter())
+        logger = logging.getLogger("test.m53.count")
+        logger.handlers, logger.propagate = [handler], False
+        logger.setLevel(logging.INFO)
+        GatewayObserver(Metrics(), logger).on_counted(event)
+        line = json.loads(buf.getvalue())
+        assert line == {
+            "event": "count", "request_id": rid, "key_prefix": event.key_id[:8], "route": SONNET,
+            "deployment": f"{SONNET}/0", "provider": "anthropic", "status": status,
+            "http_status": upstream, "level": "INFO", "ts": line["ts"],
+        }  # fmt: skip
+        assert "foo" not in buf.getvalue()  # the counted message's text is never logged

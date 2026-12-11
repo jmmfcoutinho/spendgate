@@ -170,6 +170,19 @@ class SettledEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class CountedEvent:
+    """A token count sent upstream (M-53): never its body, never a price."""
+
+    request_id: str
+    key_id: str
+    route: str  # the alias the client named
+    deployment: str  # `<alias>/<index>`
+    provider: str
+    status: int  # what the client was answered
+    http_status: int | None  # the upstream's status; None: no answer
+
+
+@dataclass(frozen=True, slots=True)
 class LedgerEvent:
     """One money-path ledger call: `op` is a fixed name (hold, settle, release, renew)."""
 
@@ -193,6 +206,8 @@ class Observer(Protocol):
 
     def on_settled(self, event: SettledEvent) -> None: ...
 
+    def on_counted(self, event: CountedEvent) -> None: ...
+
     def on_internal(self, event: InternalEvent) -> None: ...
 
     def on_ledger(self, event: LedgerEvent) -> None: ...
@@ -211,6 +226,9 @@ class NoopObserver:
         pass
 
     def on_settled(self, event: SettledEvent) -> None:
+        pass
+
+    def on_counted(self, event: CountedEvent) -> None:
         pass
 
     def on_internal(self, event: InternalEvent) -> None:

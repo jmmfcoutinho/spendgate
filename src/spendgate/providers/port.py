@@ -156,6 +156,7 @@ class Deployment:
     ambient: bool = False  # no stored credential: the host's cloud identity (`adc`, `entra`)
     upstream: str = "direct"  # `litellm`: its answers' LiteLLM headers are read (ADR-0063)
     relay_headers: tuple[str, ...] = ()  # upstream headers copied onto the client's answer
+    forward_count_tokens: bool = False  # count_tokens may reach a host other than Anthropic's
 
 
 @dataclass(frozen=True, slots=True)

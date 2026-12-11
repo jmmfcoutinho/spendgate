@@ -37,6 +37,7 @@ class ResolvedDeployment:
     ambient: bool = False  # `credential: adc`: the host's own cloud identity, no stored secret
     upstream: str = "direct"  # `litellm`: a LiteLLM proxy's headers are read (ADR-0063)
     relay_headers: tuple[str, ...] = ()
+    forward_count_tokens: bool = False  # count_tokens may reach a host other than Anthropic's
 
 
 def is_vertex(provider: str, auth: str) -> bool:

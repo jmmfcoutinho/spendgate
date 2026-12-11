@@ -240,6 +240,7 @@ def _deployment(
         credential,
         ambient,
         *spec.upstream_of(prov),
+        spec.counts_of(prov),
     )
 
 

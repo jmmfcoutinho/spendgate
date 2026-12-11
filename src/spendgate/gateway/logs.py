@@ -27,6 +27,7 @@ ALLOWED_FIELDS: frozenset[str] = frozenset(
         # What an `upstream: litellm` deployment's headers said (ADR-0063), cleaned at read.
         "cache_hit", "upstream_model_id", "upstream_cost",
         "job",  # which background job failed (`background_job_failed`)
+        "provider",  # a token count's deployment provider (`count`, M-53)
         # Budget warnings (pipeline.alerts): budget facts only, never request or key data.
         "budget_id", "period", "period_start", "spent", "cap", "scope_kind",
         # Secret reloads (SIGHUP): comma-separated config paths, never a value.

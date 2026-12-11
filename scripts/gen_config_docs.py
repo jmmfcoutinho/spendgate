@@ -216,8 +216,9 @@ D: dict[str, str] = {
         "How the proxy authenticates to the provider. For `anthropic`: `api_key` sends the "
         "credential in `x-api-key`, `bearer_token` as `Authorization: Bearer` (an "
         "Anthropic-compatible proxy such as LiteLLM), never both; `bearer_token` is refused on "
-        "`api.anthropic.com`, which takes an API key in `x-api-key` only, and `sigv4` is refused "
-        "(ADR-0062)."
+        "`api.anthropic.com`, where spendgate sends an API key in `x-api-key` (from memory: "
+        "Anthropic's API also takes OAuth access tokens as Bearer, which spendgate does not "
+        "store), and `sigv4` is refused (ADR-0062)."
     ),
     "Provider.credential": (
         "Secret reference for the key or token. Not used with `sigv4`, which reads the standard "
@@ -240,17 +241,32 @@ D: dict[str, str] = {
     ),
     "Provider.upstream": (
         "What answers `base_url`: `direct` (the provider, or any server whose headers are not "
-        "read) or `litellm` (a LiteLLM proxy, `openai` and `anthropic` only). On `litellm` a 2xx "
+        "read) or `litellm`: a LiteLLM proxy you run, whose cache hits you are not billed for (a "
+        "hosted LiteLLM-based gateway may bill cache hits, and spendgate would book them at zero). "
+        "`openai` and `anthropic` only, and refused on `api.openai.com`, an Azure OpenAI host or "
+        "`api.anthropic.com`. On `litellm` a 2xx "
         "with LiteLLM's `x-litellm-cache-key` and an `x-litellm-response-cost` of exactly zero is "
         "a response-cache hit, settled at zero (M-52); LiteLLM's model id and stated cost are "
         "recorded per call, never charged (ADR-0063)."
     ),
     "Provider.relay_upstream_headers": (
         "Upstream response headers copied onto the client's answer (a stream's from its head), "
-        "e.g. `[x-litellm-model-id, x-litellm-response-cost]`. At most 16 lower-case `x-` names; "
-        "none containing `auth`, `key`, `token`, `secret`, `cookie`, `session`, `credential`, "
-        "`signature` or `password`, and no `x-spendgate-*`. A value is copied only when it is 1 to "
-        "200 printable ASCII characters; spendgate's own headers win."
+        "e.g. `[x-litellm-model-id, x-litellm-response-cost]`. Each name at most once, from "
+        "LiteLLM's: `x-litellm-model-id`, `x-litellm-model-name`, `x-litellm-model-group`, "
+        "`x-litellm-response-cost`, `x-litellm-cache-key`, `x-litellm-call-id`, "
+        "`x-litellm-version`, `x-litellm-response-duration-ms`, `x-litellm-attempted-retries`, "
+        "`x-litellm-attempted-fallbacks`; any other name (such as `x-litellm-model-api-base`, a "
+        "backend URL) fails the load. A value is copied only when it is 1 to 200 printable ASCII "
+        "characters and contains none of `@`, `://`, `key=`, `token=`, `secret` or `password` "
+        "(any case); spendgate's own headers win (ADR-0063)."
+    ),
+    "Provider.forward_count_tokens": (
+        "`anthropic` only (any other provider fails the load). `/v1/messages/count_tokens` is "
+        "relayed unbilled (M-53), and Anthropic documents token counting as free on its own API "
+        "only, so a count is forwarded to `api.anthropic.com` and to a deployment with "
+        "`forward_count_tokens: true`; any other route refuses it with `invalid_request` before "
+        "contact (the `claude` CLI then estimates the count locally). Set `true` only for a "
+        "server you know does not bill counts (ADR-0062). Unset: `false`."
     ),
     "Provider.api_version": (
         "Azure OpenAI query version; leave unset for the v1 path (recommended). A classic version "
@@ -274,6 +290,9 @@ D: dict[str, str] = {
     "DeploymentSpec.relay_upstream_headers": (
         "Overrides `providers.<slug>.relay_upstream_headers` for this deployment "
         "(`[]` relays none)."
+    ),
+    "DeploymentSpec.forward_count_tokens": (
+        "Overrides `providers.<slug>.forward_count_tokens` for this deployment (`anthropic` only)."
     ),
     # ModelRoute
     "ModelRoute.catalog_id": (

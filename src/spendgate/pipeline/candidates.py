@@ -224,4 +224,5 @@ def _deployment(d: ResolvedDeployment) -> Deployment:
         d.ambient,
         d.upstream,
         d.relay_headers,
+        d.forward_count_tokens,
     )
