@@ -248,6 +248,13 @@ def get_reservation_flow(request_id: str) -> Flow[ReservationRow | None]:
     )
 
 
+def _upstream(row: Row) -> tuple[bool | None, str | None, int | None]:
+    """A row's upstream facts (ADR-0063); NULL where it was written before them."""
+    hit, model_id = oi(row, "cache_hit"), row["upstream_model_id"]
+    named = model_id if isinstance(model_id, str) else None
+    return None if hit is None else bool(hit), named, oi(row, "upstream_cost_nano")
+
+
 def get_calls_flow(request_id: str) -> Flow[tuple[CallRow, ...]]:
     rows = yield q(sql.CALLS_OF, id=request_id)
     return tuple(
@@ -265,6 +272,7 @@ def get_calls_flow(request_id: str) -> Flow[tuple[CallRow, ...]]:
             oi(r, "review_required_at"),
             i(r, "finished_at"),
             oi(r, "http_status"),
+            *_upstream(r),
         )
         for r in rows
     )

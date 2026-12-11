@@ -209,6 +209,11 @@ class AttemptRecord:
     review_required: bool = False  # the C-22 sanity flag; the usage is still booked in full
     latency_ms: int | None = None
     ttfb_ms: int | None = None
+    # What an `upstream: litellm` deployment's headers said (ADR-0063): a response-cache hit is
+    # charged nothing (M-52); the model id and stated USD cost (nano, rounded up) are recorded only.
+    cache_hit: bool = False
+    upstream_model_id: str | None = None
+    upstream_cost_nano: int | None = None
 
 
 @dataclass(frozen=True, slots=True)

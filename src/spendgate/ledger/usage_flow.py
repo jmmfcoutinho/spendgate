@@ -40,6 +40,7 @@ def _sum_rows(rows: list[UsageRow]) -> UsageRow:
         characters=sum(r.characters for r in rows),
         cost_nano=sum(r.cost_nano for r in rows),
         outcomes=outcomes,
+        cache_hits=sum(r.cache_hits for r in rows),
     )
 
 

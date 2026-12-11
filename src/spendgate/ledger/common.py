@@ -279,5 +279,8 @@ def attempt_params(a: AttemptRecord, *, charged: int, overrun: int) -> dict[str,
         "audio_ms": a.usage.audio_ms,
         "characters": a.usage.characters,
         "images": a.usage.images,
+        "cache_hit": int(a.cache_hit),
+        "upstream_model_id": a.upstream_model_id,
+        "upstream_cost_nano": a.upstream_cost_nano,
     }
     return {k: fit(v) if isinstance(v, int) else v for k, v in columns.items()}
