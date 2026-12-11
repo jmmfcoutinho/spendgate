@@ -1,0 +1,610 @@
+{
+ "model": "claude-sonnet-5-5",
+ "messages": [
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "text",
+     "text": "Recorded text, replaced."
+    },
+    {
+     "type": "text",
+     "text": "Recorded text, replaced."
+    }
+   ]
+  },
+  {
+   "role": "system",
+   "content": [
+    {
+     "type": "text",
+     "text": "Recorded text, replaced.",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "output_config": {
+    "effort": "medium"
+   }
+  }
+ ],
+ "system": [
+  {
+   "type": "text",
+   "text": "x-anthropic-billing-header: cc_version=0.0.0.test; cc_entrypoint=sdk-cli;"
+  },
+  {
+   "type": "text",
+   "text": "Recorded text, replaced.",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  },
+  {
+   "type": "text",
+   "text": "Recorded text, replaced.",
+   "cache_control": {
+    "type": "ephemeral"
+   }
+  }
+ ],
+ "tools": [
+  {
+   "name": "Agent",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "description": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "prompt": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "subagent_type": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "model": {
+      "description": "A short description.",
+      "type": "string",
+      "enum": [
+       "sonnet",
+       "opus",
+       "haiku",
+       "fable"
+      ]
+     },
+     "effort": {
+      "description": "A short description.",
+      "type": "string",
+      "enum": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     },
+     "run_in_background": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "isolation": {
+      "description": "A short description.",
+      "type": "string",
+      "enum": [
+       "worktree",
+       "remote"
+      ]
+     }
+    },
+    "required": [
+     "description",
+     "prompt"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Bash",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "command": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "timeout": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "description": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "run_in_background": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "dangerouslyDisableSandbox": {
+      "description": "A short description.",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "command"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Edit",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "file_path": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "old_string": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "new_string": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "replace_all": {
+      "description": "A short description.",
+      "default": false,
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "file_path",
+     "old_string",
+     "new_string"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Glob",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "pattern": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "path": {
+      "description": "A short description.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "pattern"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Grep",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "pattern": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "path": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "glob": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "output_mode": {
+      "description": "A short description.",
+      "type": "string",
+      "enum": [
+       "content",
+       "files_with_matches",
+       "count"
+      ]
+     },
+     "-B": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "-A": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "-C": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "context": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "-n": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "-i": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "-o": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "type": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "head_limit": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "offset": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "multiline": {
+      "description": "A short description.",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "pattern"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ListAgents",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "channel": {
+      "description": "A short description.",
+      "type": "string",
+      "maxLength": 256
+     },
+     "q": {
+      "description": "A short description.",
+      "type": "string",
+      "maxLength": 256
+     },
+     "cursor": {
+      "description": "A short description.",
+      "type": "string",
+      "maxLength": 256
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Read",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "file_path": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "offset": {
+      "description": "A short description.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+     },
+     "limit": {
+      "description": "A short description.",
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "maximum": 9007199254740991
+     },
+     "pages": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "allow_large": {
+      "description": "A short description.",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "file_path"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ReportFindings",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "level": {
+      "description": "A short description.",
+      "type": "string",
+      "enum": [
+       "low",
+       "medium",
+       "high",
+       "xhigh",
+       "max"
+      ]
+     },
+     "findings": {
+      "description": "A short description.",
+      "maxItems": 32,
+      "type": "array",
+      "items": {
+       "type": "object",
+       "properties": {
+        "file": {
+         "description": "A short description.",
+         "type": "string"
+        },
+        "line": {
+         "description": "A short description.",
+         "type": "integer",
+         "minimum": -9007199254740991,
+         "maximum": 9007199254740991
+        },
+        "summary": {
+         "description": "A short description.",
+         "type": "string"
+        },
+        "short_summary": {
+         "description": "A short description.",
+         "type": "string",
+         "maxLength": 60
+        },
+        "failure_scenario": {
+         "description": "A short description.",
+         "type": "string"
+        },
+        "category": {
+         "description": "A short description.",
+         "type": "string",
+         "maxLength": 40
+        },
+        "severity": {
+         "description": "A short description.",
+         "type": "string",
+         "enum": [
+          "important",
+          "pre_existing",
+          "nit"
+         ]
+        },
+        "verdict": {
+         "description": "A short description.",
+         "type": "string",
+         "enum": [
+          "CONFIRMED",
+          "PLAUSIBLE"
+         ]
+        },
+        "outcome": {
+         "description": "A short description.",
+         "type": "string",
+         "enum": [
+          "fixed",
+          "skipped",
+          "no_change_needed"
+         ]
+        }
+       },
+       "required": [
+        "file",
+        "summary",
+        "failure_scenario"
+       ],
+       "additionalProperties": false
+      }
+     }
+    },
+    "required": [
+     "findings"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ScheduleWakeup",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "delaySeconds": {
+      "description": "A short description.",
+      "type": "number"
+     },
+     "reason": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "prompt": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "stop": {
+      "description": "A short description.",
+      "type": "boolean"
+     },
+     "noop": {
+      "description": "A short description.",
+      "type": "boolean"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Skill",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "skill": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "args": {
+      "description": "A short description.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "skill"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "ToolSearch",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "query": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "max_results": {
+      "description": "A short description.",
+      "default": 5,
+      "type": "number"
+     }
+    },
+    "required": [
+     "query"
+    ],
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "Workflow",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "script": {
+      "description": "A short description.",
+      "type": "string",
+      "maxLength": 524288
+     },
+     "name": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "description": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "title": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "args": {
+      "description": "A short description."
+     },
+     "scriptPath": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "resumeFromRunId": {
+      "description": "A short description.",
+      "type": "string",
+      "pattern": "^wf_[a-z0-9-]{6,}$"
+     }
+    },
+    "additionalProperties": false
+   }
+  },
+  {
+   "name": "DeferredToolPlaceholder",
+   "description": "A short description.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   },
+   "defer_loading": true
+  },
+  {
+   "name": "Write",
+   "description": "A short description.",
+   "input_schema": {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "type": "object",
+    "properties": {
+     "file_path": {
+      "description": "A short description.",
+      "type": "string"
+     },
+     "content": {
+      "description": "A short description.",
+      "type": "string"
+     }
+    },
+    "required": [
+     "file_path",
+     "content"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "metadata": {
+  "user_id": "{\"device_id\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"account_uuid\":\"\",\"session_id\":\"00000000-0000-4000-8000-000000000000\"}"
+ },
+ "max_tokens": 128000,
+ "thinking": {
+  "type": "adaptive",
+  "display": "omitted"
+ },
+ "context_management": {
+  "edits": [
+   {
+    "type": "clear_thinking_20251015",
+    "keep": "all"
+   }
+  ]
+ },
+ "output_config": {
+  "effort": "medium"
+ },
+ "stream": true
+}

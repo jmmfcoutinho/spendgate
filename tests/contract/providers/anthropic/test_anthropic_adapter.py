@@ -168,7 +168,6 @@ def test_unknown_top_level_field_is_refused_by_name() -> None:
         ("service_tier", "priority"),
         ("container", {"id": "c1"}),
         ("mcp_servers", []),
-        ("context_management", {}),
         ("cache_control", {"type": "ephemeral"}),
     ],
 )
@@ -179,9 +178,11 @@ def test_price_changing_options_the_catalog_does_not_price_are_refused(
     assert r.param == field
 
 
-def test_server_tools_are_refused_only_custom_tools_pass() -> None:
+def test_server_tools_are_refused_by_name_only_custom_tools_pass() -> None:
     tool: Json = {"type": "web_search_20250305", "name": "web_search", "max_uses": 3}
-    assert refusal({**MIN, "tools": [tool]}).param == "tools[0].max_uses"
+    refused = refusal({**MIN, "tools": [tool]})
+    assert refused.param == "tools[0].type"
+    assert "web_search_20250305 is billed per use" in refused.message
     assert refusal({**MIN, "tools": [{"type": "code_execution_20250522", "name": "x"}]}).param == (
         "tools[0].type"
     )
