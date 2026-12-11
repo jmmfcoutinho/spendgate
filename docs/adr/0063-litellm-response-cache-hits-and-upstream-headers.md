@@ -57,6 +57,9 @@ with the maintainer's session records):
 3. **A hit costs nothing.** Its reading is a cost of zero; the replayed usage is kept on the row,
    not priced. The call settles at zero, which ends its hold; the row says `cache_hit`. The output
    ceiling and hold are unchanged: whether a call will be a hit is not known before it is sent.
+   The adapter's floor still applies: a hit stream cut before its end, or one whose usage is
+   doubtful (M-39), costs the hold as M-13 says, `cache_hit` recorded. Only an answer that ended
+   as it should is free.
 4. **LiteLLM's stated cost is recorded, never charged.** Every `litellm` row keeps
    `upstream_model_id` (`x-litellm-model-id`) and `upstream_cost_nano` (`x-litellm-response-cost`
    in USD nano, rounded up; NULL when absent or malformed). spendgate keeps charging its own price,

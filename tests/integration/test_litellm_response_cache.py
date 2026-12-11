@@ -224,3 +224,16 @@ async def test_m52_an_anthropic_messages_answer_behind_litellm_is_judged_the_sam
         assert row.cache_hit is hit
         assert (row.charged_nano == 0) is hit
         assert (await s.totals())[1] == 0
+
+
+@async_test
+async def test_m52_a_hit_stream_cut_before_its_end_still_costs_the_hold(tmp_path: Path) -> None:
+    """The hit rule removes the price of the usage, not M-13's floor: a stream that did not end
+    as it should is charged its hold, whatever its head said."""
+    async with open_stack(tmp_path, models=MODELS, catalog_override=PRICES) as s:
+        s.fake.enqueue(Script(usage=USED, headers=HIT + SSE, cut_after_frames=1))
+        body = {"model": "cached", "messages": [{"role": "user", "content": "hi"}]}
+        await s.post(CHAT, body | {"max_tokens": 100, "stream": True})
+        (row,) = await s.ledger.get_calls(s.observer.settled[-1].request_id)
+        assert (row.cache_hit, row.charged_nano) == (True, s.observer.held[-1].hold.nano)
+        assert await s.totals() == (row.charged_nano, 0)
