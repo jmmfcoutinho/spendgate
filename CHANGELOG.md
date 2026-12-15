@@ -6,6 +6,18 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- The daily price watch has proposed no price update since 2026-12-09: Google and AWS each added
+  models the importers did not know, and the importers refuse any model they do not know. On Bedrock,
+  OpenAI GPT-6.3 Astra is now mapped from its model card (the `us.` and `global.` profiles, no
+  in-Region use on bedrock-runtime, 130,000 output tokens, 1,050,000-token context, the long-context
+  tier above 272,000 input tokens), so the next price watch proposes its prices. On Vertex AI, Nano
+  Banana 3 (image generation), Gemini 4 Live Translate and Gemini Robotics ER 2 Streaming (both on the
+  Live API) are skipped, as the gateway serves none of them. None of these models has a bundled
+  price yet, so calls to them are still refused (`model_not_priced`). Maintainer scripts only: the
+  proxy fetches no prices at runtime.
+
 ## [0.10.0] - 2026-12-11
 
 A feature release for teams that run agents through a LiteLLM proxy. Upgrade if you want Anthropic's

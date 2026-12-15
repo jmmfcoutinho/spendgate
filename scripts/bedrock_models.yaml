@@ -292,6 +292,14 @@ models:
     global: *global_31
     limits: { max_output_tokens: 128000, context_window: 1050000 }
     long_context: { threshold_input_tokens: 272000 }  # card: more than 272K input tokens
+  - id: openai.gpt-6.3-astra
+    price: [AmazonBedrockFoundationModels, OpenAI, "OpenAI GPT-6.3 Astra"]
+    card: openai-gpt-6-3-astra
+    geo:
+      us: [ca-central-1, ca-west-1, us-east-1, us-east-2, us-west-1, us-west-2]
+    global: *global_31
+    limits: { max_output_tokens: 130000, context_window: 1050000 }
+    long_context: { threshold_input_tokens: 272000 }  # card: more than 272K input tokens
   - id: writer.palmyra-x4-v1:0
     price: [AmazonBedrockFoundationModels, Writer, "Palmyra X4"]
     card: writer-palmyra-x4

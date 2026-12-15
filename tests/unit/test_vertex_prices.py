@@ -156,6 +156,10 @@ def test_standard_gemini_skus_map_to_a_model_meter_endpoint_and_tier(
         ("Gemini 3.1 Flash Image Global Text Input - Predictions", "image generation"),
         ("Gemini 1.5 Pro Text Input - Predictions", "retired model"),
         ("Gemini 3.8 Live Text Input - Online Predictions", "Live API"),
+        # The SKU that stopped the price watch from 2026-12-09.
+        ("Gemini Nano Banana 3 Global Text Output - Online Predictions", "image generation"),
+        ("Gemini Robotics ER 2 Streaming Text Input - Online Predictions", "Live API"),
+        ("Gemini 4 Live Translate Text Output - Online Predictions", "Live API"),
     ],
 )
 def test_gemini_skus_the_adapter_never_bills_are_skipped_with_a_reason(
