@@ -11,7 +11,7 @@ documentation; remove it in the last commit before the pull request merges.
    `models.<alias>.image_defaults` for size and quality left to the model.
 3. CI green on #203. **In progress**, see Open below.
 4. Independent security-focused review of #203 (CONTRIBUTING.md section 4), findings fixed or
-   reported. **In progress.**
+   reported. **Review done**; fixes in 50e72ed and f266d85; the maintainer has the report.
 5. Gemini image models, on the same mode, through `/v1/images/generations` translated by the
    Google adapter (ADR-0065 point 7). **Not started**: waits for #203's review, since review may
    change the mode. Needs a new session, which can read `GEMINI_API_KEY` from the environment.
@@ -35,3 +35,5 @@ documentation; remove it in the last commit before the pull request merges.
 - 2026-12-18: CI found a new HIGH CVE in shadow-utils in the base image (fails every pull
   request); upgraded in the Dockerfile (dbdc6ec). Comment on #203 names the two blockers that
   need the maintainer.
+- 2026-12-18: CI green on bbba777 except branch-name and commit-messages (both need the
+  maintainer). Independent review received; fixes in 50e72ed and f266d85.
