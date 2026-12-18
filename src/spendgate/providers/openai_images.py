@@ -77,10 +77,15 @@ def _fields(body: Body, allowed: frozenset[str]) -> None:
         if name in body and not isinstance(body[name], str):
             _refuse(name, "must be a string")
     for name, values in _ENUMS.items():
-        if name in body and body[name] not in values:
+        if name in body and not (isinstance(body[name], str) and body[name] in values):
             _refuse(name, f"must be one of {', '.join(sorted(values))}")
     if "output_compression" in body:
         _compression(body["output_compression"])
+
+
+def _index(text: str) -> bool:
+    """`image[N]`'s N: ASCII digits only (`int` also reads other scripts' digits)."""
+    return text.isascii() and text.isdigit()
 
 
 def pictures(files: Mapping[str, bytes]) -> list[tuple[str, bytes]]:
@@ -95,7 +100,7 @@ def pictures(files: Mapping[str, bytes]) -> list[tuple[str, bytes]]:
 def _uploads(files: Mapping[str, bytes]) -> None:
     for key in files:
         named = key in ("image", "mask") or (
-            key.startswith("image[") and key.endswith("]") and key[6:-1].isdigit()
+            key.startswith("image[") and key.endswith("]") and _index(key[6:-1])
         )
         if not named:
             _refuse(key, "is not a file this endpoint takes (image, image[] or mask)")

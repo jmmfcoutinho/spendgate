@@ -103,7 +103,7 @@ def test_m55_a_quality_the_entry_does_not_price_is_refused() -> None:
     assert unknown.code is ErrorCode.INVALID_REQUEST
 
 
-def test_m55_an_entry_without_image_output_holds_nothing() -> None:
+def test_m55_an_entry_without_image_output_is_not_priced() -> None:
     held = _held({}, None)
     assert isinstance(held, Refusal)
     assert held.code is ErrorCode.MODEL_NOT_PRICED

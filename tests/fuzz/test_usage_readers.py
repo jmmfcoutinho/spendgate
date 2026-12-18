@@ -24,6 +24,7 @@ from typing import Any
 from hypothesis import strategies as st
 
 from spendgate.core.cost import Usage
+from spendgate.providers import openai_images as images
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers.anthropic import PATH as ANTHROPIC_PATH
 from spendgate.providers.anthropic import AnthropicProvider
@@ -366,6 +367,7 @@ def check_retry_after(case: tuple[str, str]) -> None:
 def check_shared_readers(doc: Any) -> None:  # noqa: ANN401
     for endpoint in sorted(shapes.ENDPOINTS):
         valid_usage(parse_usage(doc, endpoint))
+    valid_usage(images.usage(doc))  # the Images API's own reader (ADR-0065)
     valid_usage(converse_usage(doc))
 
 

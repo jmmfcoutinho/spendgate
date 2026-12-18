@@ -52,9 +52,11 @@ def refused(
         ({"output_compression": 101}, "output_compression"),
         ({"prompt": ""}, "prompt"),
         ({"prompt": "x" * 32_001}, "prompt"),
+        ({"background": ["opaque"]}, "background"),  # a list is refused, not a crash
+        ({"output_format": {"png": 1}}, "output_format"),
     ],
 )
-def test_m55_a_field_the_hold_does_not_count_is_refused_before_the_hold(
+def test_m55_a_field_outside_the_allowlist_or_its_range_is_refused_before_the_hold(
     extra: dict[str, Json], param: str
 ) -> None:
     assert refused(images.GENERATIONS, PROMPT | extra) == param
@@ -77,12 +79,26 @@ def test_m55_the_documented_generation_fields_are_accepted() -> None:
         ({"image": PNG, "file": PNG}, "file"),
         ({f"image[{i}]": PNG for i in range(17)}, "image"),
         ({"image": PNG, "image[x]": PNG}, "image[x]"),
+        ({"image": PNG, "image[\u00b2]": PNG}, "image[\u00b2]"),  # a superscript two is no index
     ],
 )
 def test_m55_an_edit_takes_1_to_16_pictures_and_a_png_mask(
     files: dict[str, bytes], param: str
 ) -> None:
     assert refused(images.EDITS, PROMPT | {"n": "1"}, files) == param
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        {f"image[{i}]": PNG for i in range(16)},
+        {"image": PNG, "image[0]": JPEG, "image[1]": PNG, "mask": PNG},
+    ],
+    ids=["16 pictures", "image and image[] together"],
+)
+def test_m55_an_edit_accepts_up_to_16_pictures_in_either_form(files: dict[str, bytes]) -> None:
+    assert refused(images.EDITS, PROMPT | {"n": "1"}, files) is None
+    assert len(images.pictures(files)) == len(files) - ("mask" in files)
 
 
 def test_m55_generations_take_no_file() -> None:
