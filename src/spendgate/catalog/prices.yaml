@@ -77,7 +77,7 @@ models:
   # only where the pricing page lists long-context prices. gpt-5.6-sol read 2026-12-06: its promotional price ran "until
   # November 30, 2026" and is not encoded, so it is priced from 2026-12-01. Not encoded: the Cyber, Rosalind, Law and
   # Healthcare models (trusted access or promotional prices, and no model page or no long-context cache-write price),
-  # gpt-5-search-api (search tool), image, Realtime, audio and GPT-Live models (not served), gpt-4o-mini-tts (billed per
+  # gpt-5-search-api (search tool), Realtime, audio and GPT-Live models (not served), gpt-4o-mini-tts (billed per
   # audio token; the speech adapter reports only characters). max_image_tokens stays at the estimator default: the
   # vision guide covers only gpt-6-astra.
   - id: openai/gpt-6.2-astra
@@ -541,6 +541,107 @@ models:
     note: "0.006 USD per minute (pricing page lists 'Whisper'). Deprecated 2026-08-26; shutdown 2027-02-26 (deprecations page)."
     meters: { audio_input_per_minute: "0.006" }
     deprecation_date: "2027-02-26"
+
+  # --- OpenAI GPT Image, Images API (/v1/images/generations and /v1/images/edits; ADR-0065, M-55). Prices: the pricing
+  # page and each model's page, read 2026-12-18: text input 5, image input 8, image output 30 USD per 1M tokens, the same
+  # on every model; no text output, and the Images API applies no cached input. limits.image_output: the parameters of
+  # the calculator in the image generation guide (developers.openai.com/api/docs/guides/image-generation, "Calculating
+  # costs", script GptImageTokenCalculator, read 2026-12-18): patches by quality, "gpt-image-2.6" (Sunburst and Flare)
+  # and "gpt-image-2.5" (Sunburst and Flare) low 16 / medium 24 / high 48 / xhigh 64 / max 96, "gpt-image-2" low 16 /
+  # medium 48 / high 96; GPT Image 2.6 multiplies low by 4.2 and medium by 3.3. The rule reproduces gpt-image-2's nine
+  # published per-image prices, and a real gpt-image-2.6-flare call (low, 1024x1024) reported the 824 output tokens it
+  # gives. Snapshots: the models list. gpt-image-2 shuts down 2027-02-10 (deprecations page, notice 2026-11-10). Their
+  # data residency and FedRAMP entries, with the 10% uplift, are in the section below (ADR-0051). ---
+  - id: openai/gpt-image-2.6-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page)."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+  - id: openai/gpt-image-2.6-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page)."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+  - id: openai/gpt-image-2.5-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page)."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-sunburst-2026-09-08
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page). Snapshot of gpt-image-2.5-sunburst."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page)."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-flare-2026-09-08
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page). Snapshot of gpt-image-2.5-flare."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page). Deprecated 2026-11-10; shutdown 2027-02-10."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 48, high: 96 } }
+    deprecation_date: "2027-02-10"
+  - id: openai/gpt-image-2-2026-04-21
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out per 1M tokens (pricing page and model page). Snapshot of gpt-image-2; shutdown 2027-02-10."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 48, high: 96 } }
+    deprecation_date: "2027-02-10"
 
   # --- OpenAI data residency and FedRAMP hosts (ADR-0051). A deployment on <region>.api.openai.com is priced only by an
   # entry that lists that region. Pricing page (developers.openai.com/api/docs/pricing, read 2026-12-02): "Regional
@@ -1304,6 +1405,113 @@ models:
     price_multiplier: "1.1"
     meters: { audio_input_per_minute: "0.006" }
     deprecation_date: "2027-02-26"
+  # GPT Image (ADR-0065): no dated snapshot before the cut-off, so every host takes the uplift.
+  - id: openai/gpt-image-2.6-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+  - id: openai/gpt-image-2.6-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+  - id: openai/gpt-image-2.5-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-sunburst-2026-09-08
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2.5-flare-2026-09-08
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+  - id: openai/gpt-image-2
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 48, high: 96 } }
+    deprecation_date: "2027-02-10"
+  - id: openai/gpt-image-2-2026-04-21
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "10% uplift: released after 2026-03-05 (or undated); FedRAMP too."
+    regions: [ae, au, ca, eu, gb, gov, in, jp, kr, sg, us]
+    price_multiplier: "1.1"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output: { patches: { low: 16, medium: 48, high: 96 } }
+    deprecation_date: "2027-02-10"
 
   # ===================== Azure OpenAI (Foundry Models) =====================
   # Source: Azure Retail Prices API (https://prices.azure.com/api/retail/prices, serviceName 'Foundry Models'), read 2026-11-13.

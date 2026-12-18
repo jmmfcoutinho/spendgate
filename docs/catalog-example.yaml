@@ -177,6 +177,22 @@ models:
 
   # Realtime (gpt-realtime-*) entries are not in v0.1: the Realtime API is on the roadmap.
 
+  # --- Image generation, per token (OpenAI GPT Image; ADR-0065) --------------------------------
+  # limits.image_output: the patches and multipliers by quality of OpenAI's token calculator
+  # (image generation guide, "Calculating costs", read 2026-12-18).
+  - id: openai/gpt-image-2.6-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output:
+        patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }
+        multipliers: { low: "4.2", medium: "3.3" }
+
   # --- Text-to-speech, per 1,000 characters (ElevenLabs API pay as you go) ---------------------
   - id: elevenlabs/eleven_v4
     mode: speech

@@ -216,8 +216,11 @@ class PriceEntry(Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
-        elif self.mode == "image" and m.image_output_per_mtok is None:
-            raise ValueError("image needs image_output_per_mtok")
+        elif self.mode == "image":
+            if m.input_per_mtok is None or m.image_output_per_mtok is None:
+                raise ValueError("image needs input_per_mtok and image_output_per_mtok")
+            if self.limits is None or self.limits.image_output is None:
+                raise ValueError("image needs limits.image_output")  # no other bound (M-55)
         if self.mode != "image" and self.limits is not None and self.limits.image_output:
             raise ValueError("limits.image_output is for mode image only")
         problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
