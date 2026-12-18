@@ -103,7 +103,7 @@ M-25); any other meter, even at price `"0"`, is a load error:
 | image | input, image input, image output (`_per_mtok`) |
 
 `per_image` is in no mode: no adapter reads a billed image count. GPT Image bills pictures by the token, and
-the hold counts them with OpenAI's calculator (`limits.image_output`). An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
+the hold counts them with OpenAI's calculator (`limits.image_output`), whose `patches` must list every quality the model offers: a quality left to the model is held at the dearest one listed. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
 and token meters (gpt-4o-transcribe) uses tokens when the reply reports usage and the minute rate for
 the reservation and when usage is missing.
 

@@ -59,6 +59,13 @@ def test_m55_the_rule_gives_the_tokens_a_real_gpt_image_2_6_call_reported() -> N
     assert tokens(V2_6, 1024, 1024, "low") == 824
 
 
+def test_m55_an_exact_half_is_rounded_up_so_the_hold_covers_either_reading() -> None:
+    # 16 patches x 672 / 1024 is 10.5. gpt-image-2.6-flare at low, 672x1024, billed 454 output
+    # tokens on 2026-12-18 (half to even); rounding the half up gives 500, at or above both.
+    assert tokens(V2_6, 672, 1024, "low") == 500
+    assert tokens(V2_5, 1040, 2560, "low") == 131
+
+
 @pytest.mark.parametrize("spec", [V2_6, V2_5, V2], ids=["2.6", "2.5", "2"])
 def test_m55_no_size_holds_more_tokens_than_the_largest(spec: ImageOutput) -> None:
     for quality in spec.patches:

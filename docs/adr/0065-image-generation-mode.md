@@ -26,9 +26,10 @@ gives a calculator. Its script (`GptImageTokenCalculator`) holds the rule:
   `{low: 16, medium: 24, high: 48, xhigh: 64, max: 96}`. `gpt-image-2` takes
   `{low: 16, medium: 48, high: 96}`.
 - For width `w` and height `h`, with `L = max(w, h)`, `S = min(w, h)` and `o` patches: the count is
-  `ceil(o * round(o * S / L) * (2,000,000 + w * h) / 4,000,000)`. The `round` is JavaScript's
-  `Math.round` on a value that is never exactly half in the allowed sizes; spendgate rounds half
-  to even on exact fractions.
+  `ceil(o * round(o * S / L) * (2,000,000 + w * h) / 4,000,000)`. `o * S / L` is exactly half for
+  hundreds of allowed sizes (16 patches at 672x1024 gives 10.5). The API rounds such a half to
+  even: `gpt-image-2.6-flare` at low and 672x1024 billed 454 output tokens on 2026-12-18, where
+  rounding up gives 500. spendgate's hold rounds the half up, so it holds at least either reading.
 - GPT Image 2.6 multiplies the count by 4.2 at low quality and 3.3 at medium, rounding up.
 - Allowed sizes: each edge a multiple of 16 and at most 3840 pixels, 655,360 to 8,294,400 pixels
   in all, an aspect ratio of at most 3:1.
@@ -95,9 +96,14 @@ picture below the largest size at the dearest quality.
      quality the request allows. A size left to the model (`auto` or unset) is held at 2880x2880:
      the most pixels the API takes, which a test checks gives the most tokens of every allowed
      size at every quality. A quality left to the model is held at the dearest one the entry
-     lists. These tokens are priced at the dearer of the output meters.
+     lists, so an entry must list every quality the model offers: one it leaves out could be
+     chosen by the model and billed above the hold. These tokens are priced at the dearer of the
+     output meters.
    - **Input:** the prompt is held like any text, and each reference picture and mask at
-     `limits.max_image_tokens`, or the estimator's default of 61,000 tokens when that is unset.
+     `limits.max_image_tokens`, or the estimator's default of 61,000 tokens when that is unset,
+     all of it once per picture made: OpenAI bills an edit's input `n` times (one 1024x1024
+     picture with `n` 2 billed 2,048 picture tokens and twice the prompt's text tokens,
+     2026-12-18).
      The bundled GPT Image entries set 1,920: the most one picture billed in the measurements
      above, 1,536, plus 25 percent. The mask is held at the same bound though it billed nothing.
      The input is priced at the dearer of the input meters.

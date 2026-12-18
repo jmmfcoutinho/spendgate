@@ -24,7 +24,7 @@ from spendgate.core.cost import Estimate
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.held_meters import AUDIO_TOKEN_METERS, INPUT_METERS, OUTPUT_METERS
 from spendgate.core.heuristic import utf8_bound
-from spendgate.core.image_output import held_output
+from spendgate.core.image_output import held_output, picture_count
 from spendgate.core.input_count import Input, input_counts, new_input
 from spendgate.core.sent import Sent, count_sent, image_bytes
 from spendgate.core.text_count import MAX_DEPTH, Counter, Tokenizer
@@ -350,9 +350,13 @@ def _collect(kind: RequestKind, body: Body, acc: Input) -> int:
         characters = _text_param(body, "input", acc, required=True)
         _text_param(body, "instructions", acc)
         return characters
-    elif kind is RequestKind.IMAGE:  # the prompt, and each picture an edit uploads (M-55)
-        _text_param(body, "prompt", acc, required=True)
-        acc.images += sum(isinstance(v, bytes | bytearray) for v in body.values())
+    elif kind is RequestKind.IMAGE:  # the prompt and each uploaded picture, per picture made
+        made = picture_count(body.get("n"))  # OpenAI bills the input once per picture (M-55)
+        if isinstance(made, Refusal):
+            raise _Invalid("n", made.message)
+        for _ in range(made):
+            _text_param(body, "prompt", acc, required=True)
+        acc.images += made * sum(isinstance(v, bytes | bytearray) for v in body.values())
     else:
         _collect_text_kind(body, acc)
     return 0

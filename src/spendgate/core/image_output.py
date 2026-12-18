@@ -14,7 +14,6 @@ counts for the same quality setting"), so the hold adds the safety margin to it.
 import re
 from collections.abc import Mapping
 from decimal import ROUND_CEILING
-from fractions import Fraction
 from typing import Annotated, Literal, Self, get_args
 
 from pydantic import Field, model_validator
@@ -58,7 +57,9 @@ def tokens(spec: ImageOutput, width: int, height: int, quality: Quality) -> int:
     """The calculator's output tokens for one picture; `quality` must be one of `spec.patches`."""
     patches = spec.patches[quality]  # a quality the entry prices: `held_output` checks it
     longer, shorter = max(width, height), min(width, height)
-    across = round(Fraction(patches * shorter, longer))  # half to even, as the calculator
+    # The API rounds an exact half to even (672x1024 at low billed 454, 2026-12-18); rounding it up
+    # holds at least that and what a half-up reading of the calculator gives (ADR-0065).
+    across = (2 * patches * shorter + longer) // (2 * longer)  # round half up
     count = -(-patches * across * (2_000_000 + width * height) // 4_000_000)
     multiplier = spec.multipliers.get(quality)
     if multiplier is None:

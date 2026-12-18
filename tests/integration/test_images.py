@@ -130,6 +130,25 @@ async def test_m55_an_entrys_picture_bound_holds_each_picture_and_mask_in_place_
 
 
 @async_test
+async def test_m55_an_edit_holds_its_prompt_pictures_and_mask_once_per_picture_made(
+    tmp_path: Path,
+) -> None:
+    # OpenAI bills an edit's input once per picture made: one 1024x1024 picture with n 2 billed
+    # 2,048 picture tokens and twice the prompt's text tokens (2026-12-18).
+    async with open_stack(tmp_path, models=ROUTES, catalog_override=PRICES) as s:
+        used = FakeUsage(input_tokens=40, image_input_tokens=2 * 3 * 1536, output_tokens=2 * 824)
+        s.fake.enqueue(Script(usage=used))
+        form = {"model": "picture-bounded", "prompt": PROMPT, "size": "1024x1024", "quality": "low"}
+        resp = await _edit(s, form | {"n": "2"}, pictures=2, mask=True)
+        assert resp.status_code == 200, resp.text
+        hold, charged = await _row_of_last(s)
+        read = 2 * 3 * PICTURE_BOUND * PICTURE_IN  # two pictures and the mask, for each of two
+        made = 2 * LOW_1024 * PICTURE_OUT
+        assert read + made + 2 * len(PROMPT) * TEXT // 4 < hold < read + made + 2 * SOME_PROMPT
+        assert charged <= hold
+
+
+@async_test
 async def test_m55_a_size_and_quality_left_to_the_model_are_held_at_the_dearest(
     tmp_path: Path,
 ) -> None:

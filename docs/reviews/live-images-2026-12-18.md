@@ -173,6 +173,24 @@ for label, model, (w, h), with_mask in CASES:
 (out_dir / ("input_tokens_2.json" if len(sys.argv) > 2 else "input_tokens.json")).write_text(json.dumps(results, indent=1) + "\n")
 ```
 
+## Two probes after review (same day)
+
+An independent review asked two questions the calls above did not answer. Both were answered by a
+direct call to OpenAI, output at low quality:
+
+| Call | Usage | Request id |
+|---|---|---|
+| generate, `gpt-image-2.6-flare`, 672x1024 | 10 text in, 454 out | `req_80433aea39f849c08e2ef9cdd43e3020` |
+| edit, `gpt-image-2.6-flare`, one 1024x1024 picture, `n` 2, 1024x1024 | 40 text in, 2,048 picture in, 1,643 out | `req_52f167edd3ce4b4287fadb35de621c18` |
+
+Cost at list prices: 0.013670 and 0.065874 USD.
+
+- At 672x1024 the calculator's `16 x 672 / 1024` is exactly 10.5. The API rounded it to even (454
+  tokens; rounding up gives 500). The hold now rounds such a half up, so it covers either reading.
+- An edit's input is billed once per picture made: the one picture counted 2,048 tokens and the
+  prompt twice its text tokens with `n` 2. The hold now takes the prompt, the pictures and the
+  mask `n` times.
+
 ## How it was run
 
 Config (the pepper and the OpenAI key from the environment; the key a placeholder the network proxy

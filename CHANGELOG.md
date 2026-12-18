@@ -22,7 +22,8 @@ All notable changes to this project are documented here. The format follows
   calculator gives for the requested size and quality, plus 25 percent, or at the largest size and
   the dearest quality when the request leaves them to the model (about 0.89 USD a picture on GPT
   Image 2.6); each reference picture and mask at the entry's `max_image_tokens` (1,920 on the
-  bundled GPT Image entries, about 0.015 USD). It is charged from the answer's usage, image tokens
+  bundled GPT Image entries, about 0.015 USD), and the prompt and pictures once per picture made,
+  as OpenAI bills an edit's input. It is charged from the answer's usage, image tokens
   at their own prices, and at the full hold when the answer carries none. A size the API refuses,
   a quality the model's entry does not price, streaming and partial pictures are refused before
   anything is held or sent.
