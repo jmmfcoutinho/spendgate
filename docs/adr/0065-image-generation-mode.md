@@ -152,6 +152,11 @@ picture below the largest size at the dearest quality.
   script, the entries' parameters must be read again. The LiteLLM cross-check lists them as having
   no LiteLLM entry (it does not map LiteLLM's `image_generation` mode), so only reading OpenAI's
   pages again catches a price change.
+- Pictures come back base64-encoded, so an answer can reach the 64 MiB cap on buffered answers
+  with several large PNG pictures. Such an answer is charged its full hold and the caller gets an
+  error, as for any answer over the cap; protocol.md 2.9 tells callers how to stay under it.
+  Nothing refuses such a request beforehand: how large a picture compresses is not known before it
+  is made.
 - On OpenAI's data residency and FedRAMP hosts the image entries carry the 10 percent uplift, as
   every OpenAI model released after 2026-03-05 does (ADR-0051). Whether those hosts serve the
   Images API was not checked; a rejection there is charged as M-28 charges any rejection.

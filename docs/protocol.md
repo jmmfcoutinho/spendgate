@@ -130,6 +130,8 @@ Generations take JSON. Allowed: `model`, `prompt` (1 to 32,000 characters), `n` 
 
 A size outside the rule above is `invalid_request`; a quality the catalog entry does not price is `model_not_priced` (404, `param` `quality`). The hold is `n` pictures at the output tokens of OpenAI's calculator for the size and quality, plus 25 percent, priced at the image output meter; `auto` or an unset size is held at 2880x2880 and `auto` or an unset quality at the dearest the entry prices, unless the route sets `image_defaults`: then the request is sent with the route's size or quality in place of `auto` or the missing field, and held at it (a value the client names is kept). The prompt is held as text and each picture and the mask at the entry's `limits.max_image_tokens` (1,920 on the bundled GPT Image entries), else 61,000 tokens, priced at the dearer input meter. The charge is the response's `usage`: input its details call text at `input_per_mtok`, the rest of the input at `image_input_per_mtok`, every output token at `image_output_per_mtok`; an answer without readable usage is charged the full hold. Response: OpenAI's JSON, as sent.
 
+Pictures come back base64-encoded in the JSON, and a buffered answer over 64 MiB reaches the client as `502 upstream_unavailable` (`error_code` `response_too_large` in the ledger) and is charged its full hold, as any sent call whose answer cannot be read. Several pictures at the largest sizes in PNG can come near that cap (one 1024x1024 PNG of a simple drawing was 0.8 MB; a detailed 2880x2880 one is larger): ask for `jpeg` or `webp` with `output_compression`, a smaller size, or fewer pictures per call.
+
 ## 3. Identity
 
 | Header | Required | Meaning |
