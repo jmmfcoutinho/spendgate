@@ -18,7 +18,7 @@ made-up numbers:
 catalog_version: 1
 models:
   - id: openai/example-model            # provider slug / the name callers send
-    mode: chat                          # chat, responses, messages, embedding, transcription, speech
+    mode: chat                          # chat, responses, messages, embedding, transcription, speech, image
     currency: USD
     effective_from: "2026-11-17"        # first day this entry applies (UTC)
     source_url: https://example.com/pricing   # the provider's official page
@@ -44,6 +44,13 @@ The rules that trip people up:
   (billed per token, such as gpt-4o-transcribe) needs it too, set to the model's documented output
   limit: no request field bounds the transcript or the audio, so the hold takes this value whatever
   the key sets.
+- **Image models** (mode `image`, [ADR-0065](adr/0065-image-generation.md)) price the prompt
+  (`input_per_mtok`), the images they make (`image_output_per_mtok`) and, where billed apart,
+  reference images (`image_input_per_mtok`) and text and thinking (`output_per_mtok`, which needs
+  `limits.max_output_tokens`). List the output tokens of one image per size, and per quality where
+  the model has qualities, in `limits.image_output_tokens` (`{"1024x1024/high": 7050}`,
+  `{"2K": 1680}`): a size or quality not listed is refused. To serve a GPT Image 2.5 or 2.6 model,
+  copy its bundled entry into an override and add the sizes you use, with your source.
 - **Only meters the hold counts.** A meter the mode does not hold is a load error, even at price
   `"0"`: output meters on an embedding, characters outside speech, minutes on speech, `per_image`
   anywhere, or speech priced per character and per token at once

@@ -30,7 +30,7 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | Group | Field | Type / values | Required | Meaning |
 |---|---|---|---|---|
 | Identity | `id` | `provider/model` | yes | Lookup key |
-| | `mode` | chat, responses, messages, embedding, transcription, speech | yes | Endpoint family; decides which meters are mandatory and which endpoints the model may be sent to ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)) |
+| | `mode` | chat, responses, messages, embedding, transcription, speech, image | yes | Endpoint family; decides which meters are mandatory and which endpoints the model may be sent to ([ADR-0033](adr/0033-caller-caused-errors-do-not-open-the-breaker.md)) |
 | Price | `currency` | USD, EUR | yes | Currency of all meters |
 | | `effective_from` | date | yes | First day this entry applies |
 | | `source_url` | https URL | yes | Provider's official page |
@@ -46,6 +46,7 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription or speech entry with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription or speech call is held at this value alone: no request field bounds the transcript or the audio, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19; [ADR-0042](adr/0042-hold-covers-every-meter.md), M-26). |
 | | `limits.context_window` | int | no | Request validation |
 | | `limits.max_image_tokens` | int | no | Input tokens the hold assumes for each image part: the most the model bills for one image at any detail level a client can request, plus a margin. Unset means the conservative default of 61,000 (the largest per-image cost a provider documents, 48,169, plus 25 percent). Set it only to lower the hold, citing the provider page and the date it was read in the entry's `note` or a comment above the entry (M-14). `tests/unit/test_catalog.py` keeps a per-provider minimum table that every bundled entry must meet |
+| | `limits.image_output_tokens` | map of `<size>` or `<size>/<quality>` (`1024x1536/high`, `2K`) to int | no; image mode only | Output tokens of one generated image, from a cited provider page (M-55, [ADR-0065](adr/0065-image-generation.md)). A request's size and quality must be listed, else `model_not_priced`; a missing or `auto` quality is held at the dearest one listed for the size, so list every quality the model offers. Without `max_output_tokens` the hold is `n` times this value, and an entry with neither refuses every call; with it the hold is that limit and this map only says which sizes are priced |
 | Lifecycle | `deprecation_date` | date | no | First day the model is refused (set it to the provider's shutdown date) |
 
 ### Meters
@@ -66,6 +67,8 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | `audio_granularity_seconds` | seconds, default 1 | rounding unit for `audio_seconds`, rounded UP, minimum one unit |
 | `per_1k_characters` | per 1,000 characters | `characters` |
 | `per_image` | per image | `images` (refused in every mode: see the mode rules) |
+| `image_input_per_mtok` | per 1M | `image_input_tokens` (reference images; disjoint from `input_tokens`): image mode only |
+| `image_output_per_mtok` | per 1M | `image_output_tokens` (generated images; disjoint from `output_tokens`): image mode only |
 
 Fallbacks when a meter is absent (never free): cached tokens bill at `input_per_mtok`; cache-write
 tokens at `input_per_mtok`, which is below the bill of a provider that charges a premium for writes; on
@@ -86,7 +89,8 @@ Mode rules (enforced by the schema): chat/responses/messages need `input_per_mto
 embedding needs `input_per_mtok`; transcription needs `audio_input_per_minute` or `audio_input_per_mtok`,
 and `limits.max_output_tokens` when it has an output meter (the transcript is billed per token, M-19);
 speech needs `per_1k_characters` or `audio_output_per_mtok`, not both, and `limits.max_output_tokens` when
-it has an output meter (M-26). An `anthropic` entry needs `cache_write_per_mtok` (M-27; presence only, the price is not checked).
+it has an output meter (M-26); image needs `input_per_mtok` and `image_output_per_mtok`, and
+`limits.max_output_tokens` when it prices `output_per_mtok` (text and thinking, M-55). An `anthropic` entry needs `cache_write_per_mtok` (M-27; presence only, the price is not checked).
 
 **An entry prices only the meters its mode's hold counts** ([ADR-0042](adr/0042-hold-covers-every-meter.md),
 M-25); any other meter, even at price `"0"`, is a load error:
@@ -97,9 +101,10 @@ M-25); any other meter, even at price `"0"`, is a load error:
 | embedding | input, cached input, cache write |
 | speech per character | `per_1k_characters` |
 | speech per token | input, cached input, cache write, output, reasoning, audio output |
+| image | input, output, image input, image output |
 
-`per_image` is in no mode: no adapter reads a billed image count, and generated images cannot be counted
-before the call. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
+`per_image` is in no mode: providers bill generated images as image output tokens, which the image
+mode prices per token. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
 and token meters (gpt-4o-transcribe) uses tokens when the reply reports usage and the minute rate for
 the reservation and when usage is missing.
 
