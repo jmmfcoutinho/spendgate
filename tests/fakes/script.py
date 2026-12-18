@@ -15,6 +15,7 @@ class FakeUsage:
     reasoning_tokens: int = 0
     audio_seconds: Decimal = Decimal(0)
     characters: int = 0
+    image_input_tokens: int = 0  # the Images API: reference images (input_tokens is the text)
 
 
 DEFAULT_USAGE = FakeUsage()

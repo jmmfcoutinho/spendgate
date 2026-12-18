@@ -1,8 +1,9 @@
-"""Google adapter: Gemini API (API key) and Vertex AI (service account or ADC), chat only.
+"""Google adapter: Gemini API (API key) and Vertex AI (service account or ADC): chat and images.
 
 One adapter, two auth strategies, one wire shape. `render()` rebuilds a Gemini body from validated
 OpenAI chat fields (`google_request`, refusing what it cannot carry, never dropping silently);
-`response()` and `relay()` map answers back (`google_shapes`, `google_stream`).
+`response()` and `relay()` map answers back (`google_shapes`, `google_stream`). The images
+endpoints go to a Gemini image model's `generateContent` the same way (`google_images`, M-55).
 """
 
 import json
@@ -17,6 +18,7 @@ from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
+from spendgate.providers import google_images as images
 from spendgate.providers.google_credentials import (
     Credentials,
     VertexTokens,
@@ -97,14 +99,20 @@ class GoogleProvider:
         )
 
     def validate(self, req: CleanRequest) -> Refusal | None:
-        """Chat completions only; field refusals come from `render`, after the ceiling."""
-        if req.endpoint != CHAT:
+        """Chat completions and images; field refusals come from `render`, after the ceiling."""
+        if req.endpoint != CHAT and req.endpoint not in images.ENDPOINTS:
             return Refusal(
-                ErrorCode.INVALID_REQUEST, "Google supports chat completions only.", "endpoint"
+                ErrorCode.INVALID_REQUEST,
+                "Google supports chat completions and image generation only.",
+                "endpoint",
             )
         return None
 
     def render(self, req: CleanRequest) -> Sent:
+        if req.endpoint in images.ENDPOINTS:
+            ceiling = held_ceiling(req, "maxOutputTokens")
+            body = images.to_gemini(req.endpoint, req.body, req.files, ceiling)
+            return Sent(body, partial(wire_json, body), frozenset())
         gemini = chat_to_gemini(req.body, held_ceiling(req, "max_completion_tokens"))
         return Sent(gemini, partial(wire_json, gemini), JSON_FIELDS, STRUCTURED)
 
@@ -150,7 +158,10 @@ class GoogleProvider:
             return UpstreamResponse(
                 502, {}, b""
             )  # a 200 we cannot read: the pipeline charges the hold
-        body = completion(chunk, req.model, req.response_id, req.created)
+        if req.endpoint in images.ENDPOINTS:
+            body = images.images_answer(chunk, req.created)
+        else:
+            body = completion(chunk, req.model, req.response_id, req.created)
         return UpstreamResponse(
             resp.status, {"content-type": "application/json"}, json.dumps(body).encode()
         )
@@ -166,6 +177,8 @@ class GoogleProvider:
         body = load(response.body)
         if body is None:
             return None
+        if req.endpoint in images.ENDPOINTS:
+            return images.image_usage(body)
         return read_usage(
             body.get("usageMetadata"),
             output_seen=has_billed_output(body),
