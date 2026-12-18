@@ -6,6 +6,36 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+**Upgrading from 0.10.0:** no migration. Changes that can be noticed:
+
+- **`/v1/images/generations` and `/v1/images/edits` are no longer a 404.** A request there is now
+  checked like any other: with a model no route serves, it gets the same error as on other paths.
+  No key can make pictures until you add a `models:` route to a GPT Image model; a key's
+  `allowed_models` then applies as usual.
+
+### Added
+
+- **Image generation with OpenAI's GPT Image models (issue #202).** `POST /v1/images/generations`
+  and `POST /v1/images/edits` (up to 16 reference pictures and a mask) on `openai` deployments.
+  Each call is held before it is sent: `n` pictures at the output tokens OpenAI's own cost
+  calculator gives for the requested size and quality, plus 25 percent, or at the largest size and
+  the dearest quality when the request leaves them to the model (about 0.89 USD a picture on GPT
+  Image 2.6); each reference picture at 61,000 input tokens unless the entry sets
+  `max_image_tokens`. It is charged from the answer's usage, image tokens at their own prices, and
+  at the full hold when the answer carries none. A size the API refuses, a quality the model's entry
+  does not price, streaming and partial pictures are refused before anything is held or sent.
+  `azure_openai` refuses both paths. Picture tokens are counted with the text tokens in the ledger's
+  input and output tokens, the `call` log line and `spendgate_tokens_total` (M-55,
+  [ADR-0065](docs/adr/0065-image-generation-mode.md)).
+- **Catalog: mode `image`**, meters `image_input_per_mtok` and `image_output_per_mtok`, and
+  `limits.image_output` (the calculator's patches and multipliers by quality); `schema.json` and
+  [catalog-schema.md](docs/catalog-schema.md) describe them.
+- **Bundled prices for GPT Image** (OpenAI's pricing page, read 2026-12-18): `gpt-image-2.6-sunburst`,
+  `gpt-image-2.6-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare` and their 2026-09-08
+  snapshots, and `gpt-image-2` and its 2026-04-21 snapshot (shut down 2027-02-10): text input 5,
+  image input 8, image output 30 USD per 1M tokens; with the 10 percent uplift on OpenAI's data
+  residency and FedRAMP hosts.
+
 ## [0.10.0] - 2026-12-11
 
 A feature release for teams that run agents through a LiteLLM proxy. Upgrade if you want Anthropic's

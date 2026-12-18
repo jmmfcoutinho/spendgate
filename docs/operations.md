@@ -1041,7 +1041,7 @@ path (`unknown` if it could not be read). Names:
 | `spendgate_usage_review_required_total{model}` | Absurd provider usage, booked in full and flagged |
 | `spendgate_throttles_total{model,deployment}`, `spendgate_cooldowns_total{deployment}` | Provider 429s and deployment cooldowns |
 | `spendgate_upstream_latency_ms{model,deployment}`, `spendgate_time_to_first_token_ms{model,deployment}` | Latency histograms |
-| `spendgate_tokens_total{kind}` | Tokens by kind |
+| `spendgate_tokens_total{kind}` | Tokens by kind; `input` and `output` count a GPT Image call's picture tokens with its text tokens, as the ledger and the `call` log line do (ADR-0065) |
 | `spendgate_catalog_age_seconds`, `spendgate_catalog_info{sha}` | Age and checksum of the price catalog |
 | `spendgate_alert_webhooks_total{result}` | Budget-warning webhook posts: `delivered`, `failed` (gave up after retries), `dropped` (queue full or server stopping); only with `alerts.webhook` |
 | `spendgate_ledger_latency_ms{op}` | Ledger call latency: `op` is `hold`, `settle`, `release` or `renew` |
