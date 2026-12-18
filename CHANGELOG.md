@@ -45,6 +45,14 @@ All notable changes to this project are documented here. The format follows
   (OpenAI publishes no input rule for GPT Image): no reference picture billed more than 1,536
   tokens, and a mask billed none.
 
+### Security
+
+- Container image: shadow's `login.defs` and `passwd` are upgraded to Debian's fix for
+  CVE-2026-150246 (a local privilege escalation through AccountsService and a symlink race in
+  shadow-utils, as Trivy describes it), which the pinned `python:3.13-slim` digest predates. The
+  image has no AccountsService and no setuid or setgid file, and runs as an unprivileged user; the
+  0.10.0 images carry the old version.
+
 ## [0.10.0] - 2026-12-11
 
 A feature release for teams that run agents through a LiteLLM proxy. Upgrade if you want Anthropic's

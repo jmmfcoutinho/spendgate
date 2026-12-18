@@ -39,12 +39,12 @@ FROM python:3.13-slim@sha256:e48f59cdba69a3cbd9ed2cf0f348d90d45a8d350d98134cf107
 # No file keeps a setuid or setgid bit (su, mount, passwd and the like): nothing in the image can
 # gain privileges by running one.
 # zlib1g, libzstd1 (CVE-2026-124851), glibc's libc6 and libc-bin (CVE-2026-18374, -19499, -19542,
-# -5435) and OpenSSL's libssl3t64, openssl and openssl-provider-legacy (CVE-2026-107494, -124709) are
-# upgraded to the Debian security fixes the pinned base digest predates; drop each once
-# Dependabot refreshes the digest past it.
+# -5435), OpenSSL's libssl3t64, openssl and openssl-provider-legacy (CVE-2026-107494, -124709) and
+# shadow's login.defs and passwd (CVE-2026-150246) are upgraded to the Debian security fixes the
+# pinned base digest predates; drop each once Dependabot refreshes the digest past it.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends --only-upgrade zlib1g libzstd1 libc6 libc-bin \
-       libssl3t64 openssl openssl-provider-legacy \
+       libssl3t64 openssl openssl-provider-legacy login.defs passwd \
     && rm -rf /var/lib/apt/lists/* /var/cache/apt /var/cache/debconf /var/log/apt /var/log/dpkg.log \
     && rm -rf /usr/local/lib/python3.13/site-packages/pip* /usr/local/bin/pip* \
        /usr/local/lib/python3.13/ensurepip /usr/local/lib/python3.13/idlelib \
