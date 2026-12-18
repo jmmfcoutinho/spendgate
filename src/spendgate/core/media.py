@@ -50,3 +50,20 @@ def is_remote(url: str) -> bool:
     """An http(s) URL, admitted only with `allow_remote_media`: the provider fetches it and treats
     it as an image. spendgate never fetches it, so it cannot check what the URL serves."""
     return _REMOTE.match(url) is not None
+
+
+# Magic numbers of the image files an upload may carry (an image edit's references, M-55).
+_SIGNATURES = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+)
+
+
+def image_file_type(data: bytes) -> str | None:
+    """The MIME type of PNG, JPEG or WebP file bytes, from their signature; None otherwise."""
+    for magic, mime in _SIGNATURES:
+        if data.startswith(magic):
+            return mime
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":  # noqa: PLR2004
+        return "image/webp"
+    return None

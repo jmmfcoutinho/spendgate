@@ -18,6 +18,7 @@ from collections.abc import Callable, Mapping
 from decimal import ROUND_CEILING, Decimal
 from enum import StrEnum
 
+from spendgate.core import image_estimate as images
 from spendgate.core.audio import AudioError, measure
 from spendgate.core.catalog import PriceEntry
 from spendgate.core.cost import Estimate
@@ -40,6 +41,7 @@ class RequestKind(StrEnum):
     EMBEDDING = "embedding"
     TRANSCRIPTION = "transcription"
     SPEECH = "speech"
+    IMAGE = "image"
 
 
 # Extra percentage on the counted text; 25 matches the ledger's default safety factor (1.25).
@@ -295,6 +297,8 @@ def _unforwarded_ceiling(entry: PriceEntry) -> int | Refusal:
 def _resolve_ceiling(
     kind: RequestKind, body: Body, entry: PriceEntry, key_cap: int | None
 ) -> int | Refusal:
+    if kind is RequestKind.IMAGE:
+        return images.output_ceiling(body, entry)
     names = _CEILING_FIELDS.get(kind)
     if names is None:
         return _unforwarded_ceiling(entry)
@@ -345,6 +349,9 @@ def _collect(kind: RequestKind, body: Body, acc: Input) -> int:
         characters = _text_param(body, "input", acc, required=True)
         _text_param(body, "instructions", acc)
         return characters
+    elif kind is RequestKind.IMAGE:
+        _text_param(body, "prompt", acc, required=True)
+        acc.images = images.references(body)
     else:
         _collect_text_kind(body, acc)
     return 0
@@ -398,6 +405,17 @@ def _held_or_resolved(
     return resolve_output_ceiling(kind, body, entry=entry, key_max_output_tokens=key_cap)
 
 
+def _billed_input(kind: RequestKind, entry: PriceEntry, tokens: int, held: int) -> tuple[int, int]:
+    """(input tokens, reference image tokens) the hold prices, of `tokens` with `held` images."""
+    if kind is RequestKind.IMAGE:
+        return images.split(entry, tokens, held * image_tokens(entry))
+    if kind in (RequestKind.SPEECH, RequestKind.TRANSCRIPTION) and not _priced(
+        entry, *INPUT_METERS
+    ):
+        return 0, 0  # not billed for the text that rides along; its bound still picks the tier
+    return tokens, 0
+
+
 def estimate(  # noqa: PLR0913 - keyword-only knobs of one pure function
     kind: RequestKind,
     body: Body,
@@ -413,14 +431,13 @@ def estimate(  # noqa: PLR0913 - keyword-only knobs of one pure function
 
     `body` is the parsed, allowlist-validated request (transcriptions: the `file` bytes and the
     form fields as a mapping). Meters other than text tokens are set only when the entry prices
-    them, so `worst_case` cannot fail on a count added out of caution. Images are always counted as
-    `image_tokens(entry)` input tokens and also per image when the entry has `per_image`. Audio
-    length is measured from the bytes, never read from the request, and also expressed as tokens at
+    them, so `worst_case` cannot fail on a count added out of caution. An image is `image_tokens`
+    input tokens (image input ones on an image entry that prices them, M-55). Audio length is
+    measured from the bytes, never read from the request, and also expressed as tokens at
     `AUDIO_TOKENS_PER_SECOND`: as audio tokens when the entry prices them, as unsplit tokens when it
     prices text (kept apart, so TPM counts only the former), and in the tier bound always. A given
     `output_ceiling` (the one the caller resolved and forwards upstream) is used as is, so hold and
-    request agree (M-15). Given `render`, what the adapter sends is counted too and the larger is
-    held (M-42).
+    request agree (M-15). Given `render`, what the adapter sends is counted too, the larger held.
     """
     _check_knobs(safety, key_max_output_tokens)
     ceiling = _held_or_resolved(kind, body, entry, key_max_output_tokens, output_ceiling)
@@ -433,10 +450,7 @@ def estimate(  # noqa: PLR0913 - keyword-only knobs of one pure function
     except _Invalid as exc:
         return exc.refusal
     tokens, bound = input_counts(acc, safety, image_tokens(entry))
-    if kind in (RequestKind.SPEECH, RequestKind.TRANSCRIPTION) and not _priced(
-        entry, *INPUT_METERS
-    ):
-        tokens = 0  # not billed for the text that rides along; its bound still picks the tier
+    tokens, references = _billed_input(kind, entry, tokens, acc.images)
     clip = _audio_tokens(acc.audio_seconds)
     return Estimate(
         input_tokens=tokens,
@@ -447,4 +461,5 @@ def estimate(  # noqa: PLR0913 - keyword-only knobs of one pure function
         audio_seconds=acc.audio_seconds,
         characters=characters if _priced(entry, "per_1k_characters") else 0,
         images=acc.images if _priced(entry, "per_image") else 0,
+        image_input_tokens=references,
     )

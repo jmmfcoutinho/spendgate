@@ -10,7 +10,13 @@ from decimal import ROUND_CEILING, Context, Decimal, DivisionByZero, InvalidOper
 from typing import Literal
 
 from spendgate.core.catalog import PriceEntry
-from spendgate.core.held_meters import AUDIO_TOKEN_METERS, INPUT_METERS, OUTPUT_METERS
+from spendgate.core.held_meters import (
+    AUDIO_TOKEN_METERS,
+    HOLD_OUTPUT_METERS,
+    IMAGE_INPUT_METER,
+    IMAGE_OUTPUT_METER,
+    INPUT_METERS,
+)
 from spendgate.core.money import Money
 from spendgate.core.service_tiers import STANDARD, UNKNOWN
 
@@ -58,6 +64,9 @@ class Usage:
     # Last, so that positional construction keeps its meaning.
     cache_write_5m_tokens: int = 0
     cache_write_1h_tokens: int = 0
+    # Image generation (M-55): reference images read and images made, apart from the text counters.
+    image_input_tokens: int = 0
+    image_output_tokens: int = 0
 
     def __post_init__(self) -> None:
         _require_counts(self)
@@ -75,7 +84,8 @@ class Usage:
     def tokens(self) -> int:
         """Every token, text and audio, each once (M-34). 0: billed by other units, not counted."""
         audio = self.audio_input_tokens + self.cached_audio_input_tokens + self.audio_output_tokens
-        return self.input_tokens + self.output_tokens + audio
+        images = self.image_input_tokens + self.image_output_tokens
+        return self.input_tokens + self.output_tokens + audio + images
 
 
 @dataclass(frozen=True, slots=True)
@@ -99,9 +109,16 @@ class Estimate:
     audio_seconds: Decimal = _ZERO
     characters: int = 0
     images: int = 0
+    image_input_tokens: int = 0
 
     def __post_init__(self) -> None:
         _require_counts(self)
+
+    @property
+    def held_tokens(self) -> int:
+        """The tokens a rate limit counts for the hold: billed input and the output ceiling."""
+        text = self.input_tokens + self.max_output_tokens
+        return text + self.audio_input_tokens + self.image_input_tokens
 
 
 def counters(obj: Usage | Estimate) -> tuple[str, ...]:
@@ -151,6 +168,8 @@ _RULES = (
     _Rule("audio_seconds", "audio_input_per_minute", _SECONDS_PER_MINUTE, None),
     _Rule("characters", "per_1k_characters", 1000, None),
     _Rule("images", "per_image", 1, None),
+    _Rule("image_input_tokens", IMAGE_INPUT_METER, _MTOK, "in"),
+    _Rule("image_output_tokens", IMAGE_OUTPUT_METER, _MTOK, "out"),
 )
 _BY_FIELD = {rule.field: rule for rule in _RULES}
 # Worst case bills each group's units at the dearest meter present in the entry.
@@ -342,7 +361,8 @@ def _worst_lines(entry: PriceEntry, est: Estimate, long_tier: bool) -> list[_Lin
     lines = _audio_line(entry, est, long_tier)
     text: tuple[tuple[int, tuple[str, ...], Side], ...] = (
         (est.input_tokens, INPUT_METERS, "in"),
-        (est.max_output_tokens, OUTPUT_METERS, "out"),
+        (est.image_input_tokens, (IMAGE_INPUT_METER,), "in"),
+        (est.max_output_tokens, HOLD_OUTPUT_METERS, "out"),
     )
     for count, group, side in text:
         if count == 0:

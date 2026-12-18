@@ -160,9 +160,11 @@ class Closed:
 
 
 def ledger_usage(usage: Usage) -> LedgerUsage:
+    """The ledger's counters. Image tokens are booked with the text ones: the call row has no
+    columns of their own (ADR-0065), and its cost is priced from the split before this."""
     return LedgerUsage(
-        tokens_in=usage.input_tokens,
-        tokens_out=usage.output_tokens,
+        tokens_in=usage.input_tokens + usage.image_input_tokens,
+        tokens_out=usage.output_tokens + usage.image_output_tokens,
         tokens_cached=usage.cached_input_tokens,
         tokens_cache_write=usage.cache_write_tokens,
         tokens_cache_write_5m=usage.cache_write_5m_tokens,

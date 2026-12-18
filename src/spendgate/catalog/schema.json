@@ -81,7 +81,9 @@
         "audio_input_per_minute": { "$ref": "#/$defs/decimal" },
         "audio_granularity_seconds": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "default": 1, "description": "Audio duration is rounded UP to a multiple of this many seconds (min one unit)." },
         "per_1k_characters": { "$ref": "#/$defs/decimal" },
-        "per_image": { "$ref": "#/$defs/decimal" }
+        "per_image": { "$ref": "#/$defs/decimal" },
+        "image_input_per_mtok": { "$ref": "#/$defs/decimal", "description": "Image mode: reference images a request carries, per million image input tokens (M-55)." },
+        "image_output_per_mtok": { "$ref": "#/$defs/decimal", "description": "Image mode: generated images, per million image output tokens (M-55)." }
       }
     },
     "entry": {
@@ -90,7 +92,7 @@
       "required": ["id", "mode", "currency", "effective_from", "source_url", "verified", "meters"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*/[A-Za-z0-9][A-Za-z0-9._:/-]*$", "description": "provider-slug/model, as the caller names it." },
-        "mode": { "enum": ["chat", "responses", "messages", "embedding", "transcription", "speech"] },
+        "mode": { "enum": ["chat", "responses", "messages", "embedding", "transcription", "speech", "image"] },
         "currency": { "enum": ["USD", "EUR"] },
         "effective_from": { "$ref": "#/$defs/date" },
         "source_url": { "type": "string", "format": "uri", "pattern": "^https://" },
@@ -121,12 +123,42 @@
           "properties": {
             "max_output_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
             "context_window": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
-            "max_image_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." }
+            "max_image_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." },
+            "image_output_tokens": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": { "type": "string", "pattern": "^[0-9]+(x[0-9]+|K)?(/[a-z]{1,16})?$" },
+              "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+              "description": "Image mode only (M-55): output tokens of one generated image, by `<size>` or `<size>/<quality>` as a request spells them, from a cited provider page. A size or quality not listed is refused; a missing or auto quality holds the dearest one listed for the size. Without limits.max_output_tokens the hold is n times this."
+            }
           }
         },
         "deprecation_date": { "$ref": "#/$defs/date", "description": "First day the model is refused (the provider's shutdown date). Unset means no known end." }
       },
       "allOf": [
+        {
+          "description": "Image mode (M-55, ADR-0065): the prompt and the images it makes, and only the meters its hold counts.",
+          "if": { "properties": { "mode": { "const": "image" } } },
+          "then": {
+            "properties": {
+              "meters": {
+                "required": ["input_per_mtok", "image_output_per_mtok"],
+                "propertyNames": { "enum": ["input_per_mtok", "output_per_mtok", "image_input_per_mtok", "image_output_per_mtok", "audio_granularity_seconds"] }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "meters": { "properties": { "image_input_per_mtok": false, "image_output_per_mtok": false } },
+              "limits": { "properties": { "image_output_tokens": false } }
+            }
+          }
+        },
+        {
+          "description": "An image entry that bills text and thinking out is held at limits.max_output_tokens (M-55).",
+          "if": { "required": ["mode", "meters"], "properties": { "mode": { "const": "image" }, "meters": { "required": ["output_per_mtok"] } } },
+          "then": { "required": ["limits"], "properties": { "limits": { "required": ["max_output_tokens"] } } }
+        },
         {
           "if": { "properties": { "mode": { "enum": ["chat", "responses", "messages"] } } },
           "then": {

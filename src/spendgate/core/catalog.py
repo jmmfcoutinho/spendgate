@@ -18,6 +18,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 from spendgate.core.catalog_fit import merged_problem
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.held_meters import TEXT_MODES, meters_problem, write_fallback_problem
+from spendgate.core.image_sizes import ImageTokens
 from spendgate.core.money import INT64_MAX, FxSnapshot, Money, convert_to
 from spendgate.core.outcomes import (
     ProviderRuleError,
@@ -126,6 +127,8 @@ class Meters(_Strict):
     audio_granularity_seconds: PosInt = 1
     per_1k_characters: Price | None = None
     per_image: Price | None = None
+    image_input_per_mtok: Price | None = None
+    image_output_per_mtok: Price | None = None
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
@@ -153,13 +156,14 @@ class Limits(_Strict):
     context_window: PosInt | None = None
     # Input tokens held per image part; unset means the estimator's conservative default.
     max_image_tokens: PosInt | None = None
+    image_output_tokens: ImageTokens | None = None  # image mode: per image by size (M-55)
 
 
 class PriceEntry(_Strict):
     """One priced model version."""
 
     id: Annotated[str, Field(strict=True, pattern=f"^{_ID.pattern}$")]
-    mode: Literal["chat", "responses", "messages", "embedding", "transcription", "speech"]
+    mode: Literal["chat", "responses", "messages", "embedding", "transcription", "speech", "image"]
     currency: Literal["USD", "EUR"]
     effective_from: IsoDate
     source_url: Annotated[str, Field(strict=True, pattern=r"^https://")]
@@ -235,7 +239,8 @@ class PriceEntry(_Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
-        problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
+        sizes = self.limits is not None and self.limits.image_output_tokens is not None
+        problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling, sizes)
         if found := problem or write_fallback_problem(m.priced):
             raise ValueError(found)
         return self
