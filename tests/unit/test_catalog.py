@@ -225,6 +225,9 @@ IMAGE_TOKEN_MINIMUM = {
     "google": 1_120,  # aistudio.google.com/docs/media-resolution: Gemini 4 and 3 default
 }
 LARGEST_DOCUMENTED_IMAGE_TOKENS = 48_169  # OpenAI vision guide: gpt-4o-mini, high detail
+# GPT Image documents no input rule: the most one reference picture billed in eleven measured edits
+# (docs/reviews/live-images-2026-12-18.md, ADR-0065).
+GPT_IMAGE_MEASURED_PICTURE_TOKENS = 1_536
 
 
 def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> None:
@@ -232,6 +235,8 @@ def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> N
     for e in catalog.entries():
         if e.mode in ("chat", "responses", "messages"):
             assert image_tokens(e) >= IMAGE_TOKEN_MINIMUM[e.provider], e.id
+        elif e.mode == "image":
+            assert image_tokens(e) >= GPT_IMAGE_MEASURED_PICTURE_TOKENS * 5 // 4, e.id
     assert DEFAULT_IMAGE_TOKENS >= LARGEST_DOCUMENTED_IMAGE_TOKENS
     assert max(IMAGE_TOKEN_MINIMUM.values()) <= DEFAULT_IMAGE_TOKENS
 

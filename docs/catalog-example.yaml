@@ -179,7 +179,8 @@ models:
 
   # --- Image generation, per token (OpenAI GPT Image; ADR-0065) --------------------------------
   # limits.image_output: the patches and multipliers by quality of OpenAI's token calculator
-  # (image generation guide, "Calculating costs", read 2026-12-18).
+  # (image generation guide, "Calculating costs", read 2026-12-18). max_image_tokens: each
+  # reference picture of an edit, measured (no published rule): 1,536 at most, plus 25 percent.
   - id: openai/gpt-image-2.6-flare
     mode: image
     currency: USD
@@ -192,6 +193,7 @@ models:
       image_output:
         patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }
         multipliers: { low: "4.2", medium: "3.3" }
+      max_image_tokens: 1920
 
   # --- Text-to-speech, per 1,000 characters (ElevenLabs API pay as you go) ---------------------
   - id: elevenlabs/eleven_v4

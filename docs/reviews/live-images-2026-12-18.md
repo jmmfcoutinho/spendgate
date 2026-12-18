@@ -46,11 +46,132 @@ gateway logged no call for them, and the ledger kept 2 calls, 0 held, 0.066069 U
 
 - OpenAI's calculator gave the output tokens exactly (824 at low, 1024x1024), as in the direct call
   recorded in `tests/contract/providers/openai/fixtures/images_generation_live.json`.
-- A 1024x1024 reference picture cost 1,024 input tokens. The hold assumes 61,000 per picture, about
-  60 times that; a cited or measured bound in `limits.max_image_tokens` would lower it (ADR-0065).
+- A 1024x1024 reference picture cost 1,024 input tokens. The hold assumed 61,000 per picture, about
+  60 times that; the measurements below lowered it to 1,920 (ADR-0065).
 - The first run showed the `call` log line with `output_tokens: 0` and only the text input: the log
   and `spendgate_tokens_total` counted text tokens only, while the ledger counts the picture tokens
   too. Fixed in the same change (`test_m55_the_call_log_and_metrics_count_picture_tokens_as_the_ledger_does`).
+
+## Reference pictures and `auto`, measured (same day)
+
+OpenAI publishes no rule for the input tokens of a GPT Image reference picture: the images-vision
+guide says its rules do not cover GPT Image and to read `usage.input_tokens_details` after an edit
+(read 2026-12-18). So eleven edits were made directly against OpenAI (not through the gateway),
+each with one reference picture of a given size unless noted, a three-word prompt, output
+1024x1024 at low quality, `n` 1. The pictures were plain gradients: what is in a picture does not
+change its count, only its size.
+
+| Reference picture | Model | Picture input tokens | Text input | Output | Cost at list price (USD) | Request id |
+|---|---|---|---|---|---|---|
+| 256x256 | `gpt-image-2.6-flare` | 256 | 20 | 824 | 0.026868 | `req_3cc4c74d799145d6b38c11a70bdd2015` |
+| 1024x1024 | `gpt-image-2.6-flare` | 1,024 | 20 | 824 | 0.033012 | `req_8899671b25744636b8a72e52fe5a6c41` |
+| 1536x1024 | `gpt-image-2.6-flare` | 1,536 | 20 | 824 | 0.037108 | `req_a0e17949e771496fb44b7023096b4acb` |
+| 2048x2048 | `gpt-image-2.6-flare` | 1,521 | 20 | 824 | 0.036988 | `req_72bc89f086a94201829061e0425072ff` |
+| 4000x1000 | `gpt-image-2.6-flare` | 1,452 | 20 | 824 | 0.036436 | `req_992f6ad83ba44925b8337460138c12c3` |
+| 1024x1024 with a 1024x1024 mask | `gpt-image-2.6-flare` | 1,024 | 20 | 824 | 0.033012 | `req_de2ec88460b047b69b071ead39117eb5` |
+| 2048x2048 | `gpt-image-2.5-flare` | 1,521 | 20 | 196 | 0.018148 | `req_6c3cba8543424d7bb89ce5f62c8e4990` |
+| 2048x2048 | `gpt-image-2` | 1,521 | 10 | 196 | 0.018098 | `req_c01ed876099c48d7961a86277b1128b6` |
+| 1000x4000 | `gpt-image-2.6-flare` | 1,452 | 20 | 824 | 0.036436 | `req_e717fcc3fa3249d880a72adaa92cb4ad` |
+| 3840x3840 | `gpt-image-2.6-flare` | 1,521 | 20 | 824 | 0.036988 | `req_8f1a05bdd2ed4a5997c85e15c2bf2c7b` |
+| two of 1536x1024 | `gpt-image-2.6-flare` | 3,072 | 30 | 824 | 0.049446 | `req_9d6dcb1dc8114d9b8a81ad4db5d3415d` |
+
+**Total: 0.362540 USD** at list prices (text input 5, image input 8, image output 30 USD per 1M
+tokens), computed from each answer's usage.
+
+What it showed:
+
+- No reference picture billed more than 1,536 tokens, from the smallest to the largest picture the
+  API takes and at 4:1 either way; larger pictures came out at or below it. A mask billed nothing.
+  Two pictures billed twice one. The three model families counted alike. The bundled entries'
+  `limits.max_image_tokens` is 1,536 plus 25 percent, 1,920, and a test keeps every bundled image
+  entry at or above it (`tests/unit/test_catalog.py`). Before this, each picture was held at the
+  estimator default of 61,000 tokens.
+- The output rule held on GPT Image 2.5 and `gpt-image-2` too: low quality at 1024x1024 billed
+  196 tokens on both, as `core.image_output.tokens` gives. Until then only GPT Image 2.6 had been
+  checked against a real call.
+- `size` and `quality` left to the model (`auto`): the API reference says both default to `auto`
+  and that the model chooses, and lists nothing that bounds the choice (read 2026-12-18). No call
+  was made to sample it, as a sample cannot bound it. The fix is the route's `image_defaults`
+  (ADR-0065), checked end to end in `tests/integration/test_images.py`.
+
+The script, run with `uv run --with pillow python measure_inputs.py OUT_DIR` for the first eight
+cases and again with a second argument for the last three; the key was added by the session's
+network proxy, so the SDK held a placeholder:
+
+```python
+"""Measure the input tokens GPT Image edits bill per reference picture, by picture size (issue #202).
+
+One reference picture per call, so `usage.input_tokens_details.image_tokens` is that picture's
+cost. Output kept at 1024x1024, low, n 1 (the cheapest call). Calls OpenAI directly: the key is
+added by the session's network proxy, so the SDK gets a placeholder.
+Usage: python measure_inputs.py OUT_DIR
+"""
+
+import io
+import json
+import sys
+from pathlib import Path
+
+import openai
+from PIL import Image
+
+out_dir = Path(sys.argv[1])
+client = openai.OpenAI(api_key="sk-placeholder-replaced-by-proxy", max_retries=0, timeout=300)
+
+
+def png(width: int, height: int, alpha: bool = False) -> bytes:
+    """A gradient picture: what is in it does not matter, only its size."""
+    mode = "RGBA" if alpha else "RGB"
+    img = Image.linear_gradient("L").resize((width, height)).convert(mode)
+    if alpha:  # a mask: transparent left half marks the area to edit
+        mask = Image.new("L", (width, height), 255)
+        mask.paste(0, (0, 0, width // 2, height))
+        img.putalpha(mask)
+    buf = io.BytesIO()
+    img.save(buf, "PNG")
+    return buf.getvalue()
+
+
+CASES: list[tuple[str, str, tuple[int, int], bool]] = [] if len(sys.argv) > 2 else [
+    # (label, model, reference picture size, with a mask of the same size)
+    ("256x256", "gpt-image-2.6-flare", (256, 256), False),
+    ("1024x1024", "gpt-image-2.6-flare", (1024, 1024), False),
+    ("1536x1024", "gpt-image-2.6-flare", (1536, 1024), False),
+    ("2048x2048", "gpt-image-2.6-flare", (2048, 2048), False),
+    ("4000x1000", "gpt-image-2.6-flare", (4000, 1000), False),
+    ("1024x1024 + mask", "gpt-image-2.6-flare", (1024, 1024), True),
+    ("2048x2048 on gpt-image-2.5-flare", "gpt-image-2.5-flare", (2048, 2048), False),
+    ("2048x2048 on gpt-image-2", "gpt-image-2", (2048, 2048), False),
+]
+
+if len(sys.argv) > 2:  # the second round: shapes the first did not try
+    CASES = [
+        ("1000x4000", "gpt-image-2.6-flare", (1000, 4000), False),
+        ("3840x3840", "gpt-image-2.6-flare", (3840, 3840), False),
+        ("2 x 1536x1024", "gpt-image-2.6-flare", (1536, 1024), False),
+    ]
+
+results = []
+for label, model, (w, h), with_mask in CASES:
+    kwargs: dict[str, object] = {}
+    if with_mask:
+        kwargs["mask"] = ("mask.png", png(w, h, alpha=True), "image/png")
+    try:
+        raw = client.images.with_raw_response.edit(
+            model=model, prompt="Make it blue.", image=[(f"{i}.png", png(w, h), "image/png") for i in range(2 if label.startswith("2 x") else 1)],
+            size="1024x1024", quality="low", n=1, **kwargs,  # type: ignore[arg-type]
+        )
+        usage = raw.parse().usage
+        row = {"case": label, "model": model, "picture": f"{w}x{h}", "mask": with_mask,
+               "usage": usage.model_dump() if usage else None,
+               "request_id": raw.headers.get("x-request-id")}
+    except openai.APIStatusError as exc:
+        row = {"case": label, "model": model, "error": exc.status_code, "body": str(exc.body)[:300]}
+    print(json.dumps(row), flush=True)
+    results.append(row)
+
+(out_dir / ("input_tokens_2.json" if len(sys.argv) > 2 else "input_tokens.json")).write_text(json.dumps(results, indent=1) + "\n")
+```
 
 ## How it was run
 

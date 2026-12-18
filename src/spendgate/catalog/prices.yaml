@@ -551,7 +551,11 @@ models:
   # medium 48 / high 96; GPT Image 2.6 multiplies low by 4.2 and medium by 3.3. The rule reproduces gpt-image-2's nine
   # published per-image prices, and a real gpt-image-2.6-flare call (low, 1024x1024) reported the 824 output tokens it
   # gives. Snapshots: the models list. gpt-image-2 shuts down 2027-02-10 (deprecations page, notice 2026-11-10). Their
-  # data residency and FedRAMP entries, with the 10% uplift, are in the section below (ADR-0051). ---
+  # data residency and FedRAMP entries, with the 10% uplift, are in the section below (ADR-0051).
+  # limits.max_image_tokens: measured, as OpenAI documents no input rule for GPT Image ("check usage.input_tokens_details
+  # after an edit", images-vision guide, read 2026-12-18). Eleven edits on 2026-12-18 (docs/reviews/live-images-2026-12-18.md)
+  # billed at most 1,536 tokens for one reference picture, from 256x256 to 3840x3840 and 4:1 either way, a mask 0, the same
+  # on 2.6, 2.5 and 2: 1,536 plus 25 percent is 1,920. ---
   - id: openai/gpt-image-2.6-sunburst
     mode: image
     currency: USD
@@ -563,6 +567,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.6-flare
     mode: image
     currency: USD
@@ -574,6 +579,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-sunburst
     mode: image
     currency: USD
@@ -585,6 +591,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-sunburst-2026-09-08
     mode: image
     currency: USD
@@ -596,6 +603,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-flare
     mode: image
     currency: USD
@@ -607,6 +615,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-flare-2026-09-08
     mode: image
     currency: USD
@@ -618,6 +627,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2
     mode: image
     currency: USD
@@ -629,6 +639,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 48, high: 96 } }
+      max_image_tokens: 1920
     deprecation_date: "2027-02-10"
   - id: openai/gpt-image-2-2026-04-21
     mode: image
@@ -641,6 +652,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 48, high: 96 } }
+      max_image_tokens: 1920
     deprecation_date: "2027-02-10"
 
   # --- OpenAI data residency and FedRAMP hosts (ADR-0051). A deployment on <region>.api.openai.com is priced only by an
@@ -1419,6 +1431,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.6-flare
     mode: image
     currency: USD
@@ -1432,6 +1445,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 }, multipliers: { low: "4.2", medium: "3.3" } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-sunburst
     mode: image
     currency: USD
@@ -1445,6 +1459,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-sunburst-2026-09-08
     mode: image
     currency: USD
@@ -1458,6 +1473,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-flare
     mode: image
     currency: USD
@@ -1471,6 +1487,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2.5-flare-2026-09-08
     mode: image
     currency: USD
@@ -1484,6 +1501,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 24, high: 48, xhigh: 64, max: 96 } }
+      max_image_tokens: 1920
   - id: openai/gpt-image-2
     mode: image
     currency: USD
@@ -1497,6 +1515,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 48, high: 96 } }
+      max_image_tokens: 1920
     deprecation_date: "2027-02-10"
   - id: openai/gpt-image-2-2026-04-21
     mode: image
@@ -1511,6 +1530,7 @@ models:
     meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
     limits:
       image_output: { patches: { low: 16, medium: 48, high: 96 } }
+      max_image_tokens: 1920
     deprecation_date: "2027-02-10"
 
   # ===================== Azure OpenAI (Foundry Models) =====================
