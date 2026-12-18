@@ -149,7 +149,8 @@ def usage(value: Json) -> Usage | None:
         return None
     try:
         total, made = _counter(value, "input_tokens"), _counter(value, "output_tokens")
-        details = value.get("input_tokens_details") or {}
+        details = value.get("input_tokens_details")
+        details = {} if details is None else details
         if not isinstance(details, Mapping):
             raise ValueError("input_tokens_details")
         text = min(_counter(details, "text_tokens"), total) if "text_tokens" in details else 0

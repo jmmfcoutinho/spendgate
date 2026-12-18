@@ -2,7 +2,14 @@
 
 from tests.fakes.shape_types import Shape
 from tests.fakes.shapes_anthropic import CountTokens, Messages
-from tests.fakes.shapes_openai import Chat, Embeddings, Responses, Speech, Transcriptions
+from tests.fakes.shapes_openai import (
+    Chat,
+    Embeddings,
+    Images,
+    Responses,
+    Speech,
+    Transcriptions,
+)
 from tests.fakes.shapes_other import AzureSpeech, BedrockConverse, ElevenLabs, Gemini
 
 SHAPES: tuple[Shape, ...] = (
@@ -11,6 +18,7 @@ SHAPES: tuple[Shape, ...] = (
     Embeddings(),
     Transcriptions(),
     Speech(),
+    Images(),
     Messages(),
     CountTokens(),
     BedrockConverse(),

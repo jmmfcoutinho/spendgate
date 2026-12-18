@@ -113,6 +113,7 @@ class OpenAIWire:
 
     name: str  # the provider slug, set by each adapter
     _takes_thinking = True  # `thinking` on chat; Azure OpenAI does not take it
+    _serves_images = True  # the Images API; Azure OpenAI image prices are not read (ADR-0065)
 
     def __init__(self, *, remote_ok: bool = False) -> None:
         self._remote_ok = remote_ok  # config: may image parts be remote URLs (provider fetches)
@@ -129,6 +130,8 @@ class OpenAIWire:
 
     def _check(self, req: CleanRequest) -> None:
         """The allowlist, which `translate` checks again; raises `Untranslatable`."""
+        if req.endpoint in images.ENDPOINTS and not self._serves_images:
+            raise Untranslatable(f"images are not served by {self.name}", "endpoint")
         shapes.check(req.endpoint, req.body, req.files, remote_ok=self._remote_ok)
         if "thinking" in req.body and not self._takes_thinking:
             raise Untranslatable(f"thinking is not supported by {self.name}", "thinking")

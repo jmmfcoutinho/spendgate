@@ -1,5 +1,5 @@
 """A minimal, strict multipart/form-data parser for uploads: a transcription's audio (protocol
-2.5) and an image edit's pictures (protocol 2.7).
+2.5) and an image edit's pictures (protocol 2.9).
 
 Why our own: Starlette's form parser needs the `python-multipart` package (a sixth runtime
 dependency) and spools files to temporary disk, after which the bytes would be read back into

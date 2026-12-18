@@ -27,11 +27,21 @@ from spendgate.core.errors import Refusal
 from spendgate.core.estimate import RequestKind, estimate
 from spendgate.core.held_meters import HELD_METERS
 from tests.unit.audio_builders import wav
-from tests.unit.hold_bill import GROUP, NOT_A_PRICE, Sent, most_billed, quantities
+from tests.unit.hold_bill import (
+    GROUP,
+    NOT_A_PRICE,
+    Sent,
+    calculator_tokens,
+    most_billed,
+    quantities,
+)
 
 MODES: tuple[str, ...] = get_args(PriceEntry.model_fields["mode"].annotation)
 METERS = tuple(m for m in Meters.model_fields if m not in NOT_A_PRICE)
 LIMIT, KEY_LOW, KEY_HIGH, CALLER = 500, 3, 9_000, 40
+PATCHES = {"low": 16, "medium": 24, "high": 48, "xhigh": 64, "max": 96}
+MULTIPLIERS = {"low": "4.2", "medium": "3.3"}
+PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(64)
 
 
 class Shape(NamedTuple):
@@ -66,6 +76,7 @@ BASES: Mapping[str, tuple[tuple[str, ...], ...]] = {
     "embedding": (("input_per_mtok",),),
     "transcription": (("audio_input_per_minute",), ("audio_input_per_mtok",)),
     "speech": (("per_1k_characters",), ("audio_output_per_mtok",)),
+    "image": (("input_per_mtok", "image_output_per_mtok"),),
 }
 PROVIDER = {"messages": "anthropic"}
 TIERS: tuple[dict[str, object] | None, ...] = (
@@ -126,6 +137,11 @@ DECIDED: Mapping[str, Mapping[str, str]] = {
             "audio_output_per_mtok": HELD,
             "per_1k_characters": HELD,
         },
+        "image": {
+            "input_per_mtok": HELD,
+            "image_input_per_mtok": HELD,
+            "image_output_per_mtok": HELD,
+        },
     }.items()
 }
 CEILING_FIELD = {
@@ -151,6 +167,8 @@ def build(
         "long_context": tier,
         "limits": {"max_output_tokens": limit, "context_window": 9_000},
     }
+    if mode == "image":  # GPT Image 2.6's calculator parameters (ADR-0065)
+        raw["limits"] = {"image_output": {"patches": PATCHES, "multipliers": MULTIPLIERS}}
     try:
         return PriceEntry.model_validate(raw)
     except ValidationError:
@@ -166,12 +184,20 @@ def request(mode: str, shape: Shape) -> dict[str, object]:
         return {"messages": [{"role": "user", "content": shape.text}]}
     if mode == "transcription":
         return {"file": WAVS[shape], "prompt": shape.text}
+    if mode == "image":  # an edit of one picture, its size and quality left to the model
+        return {"prompt": shape.text, "image": PICTURE}
     return {"input": shape.text}
 
 
 def sent(mode: str, shape: Shape, ceiling: int | None) -> Sent:
     seconds = shape.seconds if mode == "transcription" else Decimal(0)
-    return Sent(ceiling, shape.tokens, len(shape.text), seconds)
+    if mode != "image":
+        return Sent(ceiling, shape.tokens, len(shape.text), seconds)
+    made = max(  # the largest picture the API takes (2880 squared pixels), at every quality
+        calculator_tokens(patches, float(MULTIPLIERS.get(q, "1")), 2880, 2880)
+        for q, patches in PATCHES.items()
+    )
+    return Sent(ceiling, shape.tokens, len(shape.text), seconds, pictures=1, picture_tokens=made)
 
 
 def uncovered(mode: str, entry: PriceEntry) -> Iterator[str]:
@@ -241,7 +267,8 @@ def test_m25_every_mode_meter_and_counter_has_a_decided_hold() -> None:
         "input_tokens", "cached_input_tokens", "cache_write_tokens", "cache_write_5m_tokens",
         "cache_write_1h_tokens", "output_tokens",
         "reasoning_tokens", "audio_input_tokens", "cached_audio_input_tokens",
-        "audio_output_tokens", "audio_seconds", "characters", "images",
+        "audio_output_tokens", "audio_seconds", "characters", "images", "image_input_tokens",
+        "image_output_tokens",
     }  # fmt: skip
     assert {f.name for f in fields(Estimate)} == {
         "input_tokens", "input_tokens_bound", "max_output_tokens", "audio_input_tokens",
@@ -251,7 +278,7 @@ def test_m25_every_mode_meter_and_counter_has_a_decided_hold() -> None:
 
 @pytest.mark.parametrize("mode", MODES)
 def test_m25_the_hold_covers_every_set_of_meters_that_loads(mode: str) -> None:
-    """All 8,192 sets of meters, at prices that make any of them the dearest of its group."""
+    """All 65,536 sets of meters, at prices that make any of them the dearest of its group."""
     checked = 0
     for size in range(len(METERS) + 1):
         for chosen in combinations(METERS, size):
