@@ -344,9 +344,9 @@ def _price(
 
 
 def _estimate_body(inbound: Inbound, body: Mapping[str, Json]) -> Mapping[str, object]:
-    """Transcriptions are estimated from the file bytes plus the form fields."""
+    """An upload is estimated from its file bytes plus the form fields (an audio clip, pictures)."""
     if inbound.files:
-        return {**body, "file": inbound.files.get("file", b"")}
+        return {**body, **inbound.files}
     return body
 
 

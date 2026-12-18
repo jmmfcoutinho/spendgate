@@ -15,6 +15,7 @@ from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
 from spendgate.providers import openai_fields as fields
+from spendgate.providers import openai_images as images
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers import openai_usage as wire
 from spendgate.providers.cache_control import ONE_HOUR_PRICE
@@ -27,6 +28,7 @@ from spendgate.providers.port import (
     UpstreamError,
     UpstreamRequest,
     UpstreamResponse,
+    load_json,
     never_raises_error,
     never_raises_least,
     never_raises_response,
@@ -160,6 +162,9 @@ class OpenAIWire:
         if req.endpoint == shapes.SPEECH:  # audio bytes carry no usage: billed by input characters
             ok = HTTPStatus.OK <= response.status < HTTPStatus.MULTIPLE_CHOICES
             return shapes.speech_usage(req.body) if ok else None
+        if req.endpoint in images.ENDPOINTS:  # pictures: their own usage shape (ADR-0065)
+            body = load_json(response.body)
+            return images.usage(body.get("usage")) if isinstance(body, Mapping) else None
         return wire.usage_of(response, req.endpoint)
 
     @never_raises_error

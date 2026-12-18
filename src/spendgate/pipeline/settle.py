@@ -161,8 +161,10 @@ class Closed:
 
 def ledger_usage(usage: Usage) -> LedgerUsage:
     return LedgerUsage(
-        tokens_in=usage.input_tokens,
-        tokens_out=usage.output_tokens,
+        # A picture's tokens are recorded with the text ones: the ledger keeps no column of its own
+        # for them, and the charge is priced from `Usage` before (ADR-0065).
+        tokens_in=usage.input_tokens + usage.image_input_tokens,
+        tokens_out=usage.output_tokens + usage.image_output_tokens,
         tokens_cached=usage.cached_input_tokens,
         tokens_cache_write=usage.cache_write_tokens,
         tokens_cache_write_5m=usage.cache_write_5m_tokens,
