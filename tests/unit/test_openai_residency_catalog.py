@@ -64,7 +64,12 @@ def multiplier(entry: dict[str, object]) -> Decimal:
 
 def test_m45_every_openai_model_is_priced_on_every_residency_and_fedramp_host() -> None:
     entries = openai_entries()
-    plain = {(e["id"], e["effective_from"]): e for e in entries if "regions" not in e}
+    # Image models are not priced on these hosts, so they are refused there (ADR-0065).
+    plain = {
+        (e["id"], e["effective_from"]): e
+        for e in entries
+        if "regions" not in e and e["mode"] != "image"
+    }
     for (model_id, since), base in plain.items():
         scoped = [
             e
