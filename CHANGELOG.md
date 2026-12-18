@@ -11,7 +11,8 @@ All notable changes to this project are documented here. The format follows
 - **`/v1/images/generations` and `/v1/images/edits` are no longer a 404.** A request there is now
   checked like any other: with a model no route serves, it gets the same error as on other paths.
   No key can make pictures until you add a `models:` route to a GPT Image model; a key's
-  `allowed_models` then applies as usual.
+  `allowed_models` then applies as usual. Consider `image_defaults` on that route: without it, a
+  request that leaves size or quality to the model is held at about 0.89 USD a picture.
 
 ### Added
 
@@ -20,12 +21,18 @@ All notable changes to this project are documented here. The format follows
   Each call is held before it is sent: `n` pictures at the output tokens OpenAI's own cost
   calculator gives for the requested size and quality, plus 25 percent, or at the largest size and
   the dearest quality when the request leaves them to the model (about 0.89 USD a picture on GPT
-  Image 2.6); each reference picture at 61,000 input tokens unless the entry sets
-  `max_image_tokens`. It is charged from the answer's usage, image tokens at their own prices, and
-  at the full hold when the answer carries none. A size the API refuses, a quality the model's entry
-  does not price, streaming and partial pictures are refused before anything is held or sent.
+  Image 2.6); each reference picture and mask at the entry's `max_image_tokens` (1,920 on the
+  bundled GPT Image entries, about 0.015 USD). It is charged from the answer's usage, image tokens
+  at their own prices, and at the full hold when the answer carries none. A size the API refuses,
+  a quality the model's entry does not price, streaming and partial pictures are refused before
+  anything is held or sent.
   `azure_openai` refuses both paths. Picture tokens are counted with the text tokens in the ledger's
   input and output tokens, the `call` log line and `spendgate_tokens_total` (M-55,
+  [ADR-0065](docs/adr/0065-image-generation-mode.md)).
+- **`models.<alias>.image_defaults`** (`size`, `quality` or both): on an image route, a request
+  that leaves size or quality to the model (unset or `auto`) is sent with the route's value and
+  held at it, not at the largest size and dearest quality; a value the client names is kept. Start
+  refuses a value the route's catalog entry could not hold (M-55,
   [ADR-0065](docs/adr/0065-image-generation-mode.md)).
 - **Catalog: mode `image`**, meters `image_input_per_mtok` and `image_output_per_mtok`, and
   `limits.image_output` (the calculator's patches and multipliers by quality); `schema.json` and
@@ -34,7 +41,9 @@ All notable changes to this project are documented here. The format follows
   `gpt-image-2.6-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare` and their 2026-09-08
   snapshots, and `gpt-image-2` and its 2026-04-21 snapshot (shut down 2027-02-10): text input 5,
   image input 8, image output 30 USD per 1M tokens; with the 10 percent uplift on OpenAI's data
-  residency and FedRAMP hosts.
+  residency and FedRAMP hosts. Their `max_image_tokens` of 1,920 comes from eleven measured edits
+  (OpenAI publishes no input rule for GPT Image): no reference picture billed more than 1,536
+  tokens, and a mask billed none.
 
 ## [0.10.0] - 2026-12-11
 

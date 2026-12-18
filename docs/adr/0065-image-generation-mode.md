@@ -42,7 +42,37 @@ Checks made for this record:
   `output_tokens: 824`. The rule gives exactly 824.
 
 The guide also calls the count an estimate ("The models can use different token counts for the
-same quality setting"). No public number bounds the input tokens of a reference picture in an edit.
+same quality setting").
+
+No public rule bounds the input tokens of a reference picture in an edit. The images-vision guide
+says its vision rules do not cover GPT Image and that an edit's picture tokens are to be read from
+`usage.input_tokens_details` after the call (read 2026-12-18). So they were measured: eleven edits
+on 2026-12-18, one reference picture each unless noted, output fixed at 1024x1024 and low quality
+(`docs/reviews/live-images-2026-12-18.md` has the script and each answer's request id):
+
+| Reference picture | Model | Picture input tokens |
+|---|---|---|
+| 256x256 | gpt-image-2.6-flare | 256 |
+| 1024x1024 | gpt-image-2.6-flare | 1,024 |
+| 1024x1024 with a 1024x1024 mask | gpt-image-2.6-flare | 1,024 |
+| 1536x1024 | gpt-image-2.6-flare | 1,536 |
+| 2048x2048 | gpt-image-2.6-flare | 1,521 |
+| 3840x3840 | gpt-image-2.6-flare | 1,521 |
+| 4000x1000 | gpt-image-2.6-flare | 1,452 |
+| 1000x4000 | gpt-image-2.6-flare | 1,452 |
+| two of 1536x1024 | gpt-image-2.6-flare | 3,072 |
+| 2048x2048 | gpt-image-2.5-flare | 1,521 |
+| 2048x2048 | gpt-image-2 | 1,521 |
+
+No picture cost more than 1,536 tokens: larger ones came out at or below it, whatever their shape
+(a 1024x1024 picture is 1,024 tokens, one per 32x32 pixel square). A mask cost nothing, pictures
+added up, and the three models counted alike. The same calls also checked the output
+rule on GPT Image 2.5 and `gpt-image-2`: low quality at 1024x1024 billed 196 tokens on both, as the
+rule gives.
+
+The API reference says `size` and `quality` default to `auto`, and that `auto` lets the model
+choose. It lists no sizes or qualities that `auto` keeps to, so nothing published bounds an `auto`
+picture below the largest size at the dearest quality.
 
 ## Decision
 
@@ -68,9 +98,15 @@ same quality setting"). No public number bounds the input tokens of a reference 
      lists. These tokens are priced at the dearer of the output meters.
    - **Input:** the prompt is held like any text, and each reference picture and mask at
      `limits.max_image_tokens`, or the estimator's default of 61,000 tokens when that is unset.
-     That default is the largest documented per-image vision cost plus 25 percent; it is an
-     assumption for GPT Image, which documents none. The input is priced at the dearer of the
-     input meters.
+     The bundled GPT Image entries set 1,920: the most one picture billed in the measurements
+     above, 1,536, plus 25 percent. The mask is held at the same bound though it billed nothing.
+     The input is priced at the dearer of the input meters.
+   - **Where a bound may come from:** a `limits.max_image_tokens` below the default normally cites
+     the provider's page. Where the provider documents no rule, as for GPT Image, a measurement
+     may stand in: recorded under `docs/reviews/` with its script and request ids, covering the
+     smallest, largest and most elongated pictures the API takes, and checked by a test that the
+     bundled entries hold at least the most it measured plus the margin. A picture that bills more
+     than the bound is booked in full as overrun, as any estimate's excess is (M-14).
 
 4. **Booking:** the response's `usage` gives `input_tokens_details.text_tokens` and `image_tokens`
    and `output_tokens`. Input that is not called text is booked as image input (the dearer
@@ -86,7 +122,16 @@ same quality setting"). No public number bounds the input tokens of a reference 
    is refused because it changes the price. `markup` and `response_format` (DALL-E only) are
    refused too, and so is an output format other than PNG, JPEG or WebP.
 
-6. **Gemini image models come later,** in a separate change on the same mode. Clients will call
+6. **A route may choose for the model (`image_defaults`).** `models.<alias>.image_defaults` names
+   a `size`, a `quality` or both. An image request on that route that leaves one of them to the
+   model (unset or `auto`) is sent with the route's value, and held at it, in place of the largest
+   size or the dearest quality. A value the client names is kept. Load refuses a value the route's
+   entry could not hold: a size the API does not take, a quality the entry does not price, `auto`,
+   or a route whose entry is not of mode `image`. Without the key, nothing changes. The client
+   gets the picture it would have got had it named the value itself; the operator who sets the
+   key chooses that trade for the route's callers.
+
+7. **Gemini image models come later,** in a separate change on the same mode. Clients will call
    `/v1/images/generations` with a `google/...` model, and the Google adapter will translate the
    call to `generateContent` with image output. That change needs its own calculator data or
    per-image bound, and this record will be amended for it.
@@ -95,11 +140,14 @@ same quality setting"). No public number bounds the input tokens of a reference 
 
 - A caller can make and edit pictures through the proxy, and a call that could exceed a budget is
   refused before it reaches OpenAI.
-- Holds are high for requests that leave size and quality to the model. An `auto` request on GPT
-  Image 2.6 is held at max quality and 2880x2880: 23,719 tokens, 29,649 with the margin, about
-  0.89 USD per picture. A caller who names size and quality gets a hold close to the bill.
-- An edit with many reference pictures is held at 61,000 tokens per picture (about 0.49 USD each)
-  until a cited or measured bound lowers it.
+- Holds are high for requests that leave size and quality to the model, on a route without
+  `image_defaults`. An `auto` request on GPT Image 2.6 is held at max quality and 2880x2880:
+  23,719 tokens, 29,649 with the margin, about 0.89 USD per picture. A caller who names size and
+  quality, or a route that names them, gets a hold close to the bill.
+- A reference picture in an edit is held at 1,920 tokens, about 0.015 USD. The bound rests on
+  measurement, not on a published rule: if OpenAI changes how pictures are counted, a picture can
+  bill more than its hold until the entries are measured again, and the excess is booked as
+  overrun.
 - The bundled entries depend on a calculator script, not a price table. If OpenAI changes the
   script, the entries' parameters must be read again. The LiteLLM cross-check lists them as having
   no LiteLLM entry (it does not map LiteLLM's `image_generation` mode), so only reading OpenAI's
@@ -114,5 +162,12 @@ same quality setting"). No public number bounds the input tokens of a reference 
   its rules, so the table would refuse valid sizes or need thousands of rows.
 - **Holding by per-image price.** OpenAI publishes per-image prices only for `gpt-image-2`, and
   the bill is per token.
+- **A bound from the community's reading of the bills.** A forum post reports a similar patch rule,
+  but the forum refused to serve it here, and it is no provider page; the measurements above are ours,
+  with their request ids.
+- **Holding `auto` at what it usually picks.** Nothing published bounds it, and a hold below what
+  the call can bill breaks the budget guarantee.
+- **Rewriting `auto` without the operator asking.** It changes the picture a client gets; only the
+  operator, per route, may choose that.
 - **A ledger column for image tokens.** The cost is exact without it. Reporting by modality can
   come later as its own change.
