@@ -78,6 +78,15 @@ class Route:
     # route with a Vertex AI deployment, whose region-less entries are Gemini API prices
     # (ADR-0034), or one on an OpenAI data residency or FedRAMP host (ADR-0051).
     listed_only: bool = False
+    # (field, value) sent and held for an image `size` or `quality` left to the model (ADR-0065).
+    image_defaults: tuple[tuple[str, str], ...] = ()
+
+    def with_image_defaults[V](self, body: Mapping[str, V | str]) -> dict[str, V | str]:
+        """A copy of `body` with the route's `image_defaults` in place of each `size` or `quality`
+        it leaves to the model (unset or `auto`): what is sent, and so held (ADR-0065). Other
+        routes have none: load refuses `image_defaults` on a model that is not of mode image."""
+        chosen = {f: v for f, v in self.image_defaults if body.get(f) in (None, "auto")}
+        return {**body, **chosen}
 
     def price(self, catalog: Catalog, now: int) -> PriceEntry:
         """The one entry that prices every deployment at `now` (ADR-0028 point 4), or raises

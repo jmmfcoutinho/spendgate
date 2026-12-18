@@ -48,6 +48,13 @@ models:
     catalog_id: openai/text-embedding-3-small
     deployments:
       - { provider: openai }
+  pictures:                              # GPT Image: /v1/images/generations and /v1/images/edits
+    catalog_id: openai/gpt-image-2.6-flare
+    deployments:
+      - { provider: openai }
+    # Sent and held for a size or quality left to the model; without it, those are held at the
+    # largest size and dearest quality (about 0.89 USD a picture).
+    image_defaults: { size: 1024x1024, quality: medium }
 
 defaults:
   limits: { rpm: 600, concurrency: 16 }

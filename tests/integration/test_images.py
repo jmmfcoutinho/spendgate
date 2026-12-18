@@ -29,11 +29,18 @@ ROUTES = (
   picture-2:
     catalog_id: openai/gpt-image-2-test
     deployments: [{provider: openai, base_url: "https://a.upstream.test"}]
+  picture-bounded:
+    catalog_id: openai/gpt-image-bounded-test
+    deployments: [{provider: openai, base_url: "https://a.upstream.test"}]
+  picture-chosen:
+    catalog_id: openai/gpt-image-test
+    deployments: [{provider: openai, base_url: "https://a.upstream.test"}]
+    image_defaults: {size: 1024x1024, quality: low}
 """
 )
 
 
-def _entry(price_id: str, limits: str) -> str:
+def _entry(price_id: str, limits: str, more: str = "") -> str:
     return f"""\
   - id: {price_id}
     mode: image
@@ -42,7 +49,7 @@ def _entry(price_id: str, limits: str) -> str:
     source_url: https://example.test/pricing
     verified: true
     meters: {{input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30"}}
-    limits: {{image_output: {limits}}}
+    limits: {{image_output: {limits}{more}}}
 """
 
 
@@ -51,6 +58,10 @@ PRICES = _entry(
     "{patches: {low: 16, medium: 24, high: 48, xhigh: 64, max: 96}, "
     'multipliers: {low: "4.2", medium: "3.3"}}',
 ) + _entry("openai/gpt-image-2-test", "{patches: {low: 16, medium: 48, high: 96}}")
+_V26 = '{patches: {low: 16, medium: 24, high: 48, xhigh: 64, max: 96}, multipliers: {low: "4.2"}}'
+# The bound the bundled GPT Image entries carry: 1,536 measured, plus 25% (ADR-0065).
+PICTURE_BOUND = 1920
+PRICES += _entry("openai/gpt-image-bounded-test", _V26, f", max_image_tokens: {PICTURE_BOUND}")
 TEXT, PICTURE_IN, PICTURE_OUT = 5_000, 8_000, 30_000  # nano-USD a token
 PROMPT = "a red square on a white page"
 LOW_1024 = 1030  # 824 tokens (OpenAI's calculator, low, 1024x1024, GPT Image 2.6) plus 25%
@@ -105,6 +116,20 @@ async def test_m55_an_edit_holds_each_picture_and_mask_and_is_charged_its_usage(
 
 
 @async_test
+async def test_m55_an_entrys_picture_bound_holds_each_picture_and_mask_in_place_of_the_default(
+    tmp_path: Path,
+) -> None:
+    async with open_stack(tmp_path, models=ROUTES, catalog_override=PRICES) as s:
+        s.fake.enqueue(Script(usage=FakeUsage(input_tokens=14, image_input_tokens=2048)))
+        form = {"model": "picture-bounded", "prompt": PROMPT, "size": "1024x1024", "quality": "low"}
+        resp = await _edit(s, form, pictures=2, mask=True)
+        assert resp.status_code == 200, resp.text
+        hold, _ = await _row_of_last(s)
+        read = 3 * PICTURE_BOUND * PICTURE_IN  # two pictures and the mask
+        assert read + LOW_1024 * PICTURE_OUT < hold < read + LOW_1024 * PICTURE_OUT + SOME_PROMPT
+
+
+@async_test
 async def test_m55_a_size_and_quality_left_to_the_model_are_held_at_the_dearest(
     tmp_path: Path,
 ) -> None:
@@ -114,6 +139,42 @@ async def test_m55_a_size_and_quality_left_to_the_model_are_held_at_the_dearest(
         assert resp.status_code == 200, resp.text
         hold, _ = await _row_of_last(s)
         assert 29_649 * PICTURE_OUT < hold < 29_649 * PICTURE_OUT + SOME_PROMPT
+
+
+@async_test
+async def test_m55_a_routes_image_defaults_are_sent_and_held_for_a_choice_left_to_the_model(
+    tmp_path: Path,
+) -> None:
+    async with open_stack(tmp_path, models=ROUTES, catalog_override=PRICES) as s:
+        for _ in range(3):
+            s.fake.enqueue(Script(usage=FakeUsage(input_tokens=14, output_tokens=824)))
+        body: dict[str, object] = {"model": "picture-chosen", "prompt": PROMPT}
+        assert (await s.post(GENERATIONS, body)).status_code == 200  # neither field
+        hold, _ = await _row_of_last(s)
+        assert LOW_1024 * PICTURE_OUT < hold < LOW_1024 * PICTURE_OUT + SOME_PROMPT
+        sent = s.fake.requests[-1].json()
+        assert (sent["size"], sent["quality"]) == ("1024x1024", "low")
+        auto = body | {"size": "auto", "quality": "auto"}
+        assert (await s.post(GENERATIONS, auto)).status_code == 200
+        assert (s.fake.requests[-1].json()["size"], (await _row_of_last(s))[0]) == (
+            "1024x1024",
+            hold,
+        )
+        named = body | {"size": "1536x1024", "quality": "high"}  # what the client names is kept
+        assert (await s.post(GENERATIONS, named)).status_code == 200
+        sent = s.fake.requests[-1].json()
+        assert (sent["size"], sent["quality"]) == ("1536x1024", "high")
+
+
+@async_test
+async def test_m55_a_routes_image_defaults_reach_an_edits_form(tmp_path: Path) -> None:
+    async with open_stack(tmp_path, models=ROUTES, catalog_override=PRICES) as s:
+        s.fake.enqueue(Script(usage=FakeUsage(input_tokens=14, output_tokens=824)))
+        form = {"model": "picture-chosen", "prompt": PROMPT, "quality": "auto"}
+        assert (await _edit(s, form, pictures=1, mask=False)).status_code == 200
+        sent = s.fake.requests[-1].body
+        assert b'name="size"\r\n\r\n1024x1024' in sent
+        assert b'name="quality"\r\n\r\nlow' in sent
 
 
 @async_test

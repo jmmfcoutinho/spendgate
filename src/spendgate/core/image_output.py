@@ -101,6 +101,20 @@ def _qualities(value: object, spec: ImageOutput, model: str) -> tuple[Quality, .
     return (value,)
 
 
+def default_problem(spec: ImageOutput | None, field: str, value: str) -> str | None:
+    """Why `value` cannot be sent and held for a `size` or `quality` left to the model, or None.
+
+    A route's `image_defaults` (ADR-0065) must name what the entry holds: a size GPT Image accepts
+    and a quality the entry prices, never `auto` again.
+    """
+    if spec is None:
+        return "needs a catalog entry of mode image (with limits.image_output)"
+    if value == AUTO:
+        return "must name a size or quality, not auto"
+    found = _size(value) if field == "size" else _qualities(value, spec, "the route's entry")
+    return found.message if isinstance(found, Refusal) else None
+
+
 def picture_count(value: object) -> int | Refusal:
     """`n`: 1 when absent; a JSON integer or the digits of a form field, 1 to `MAX_PICTURES`."""
     if value is None:

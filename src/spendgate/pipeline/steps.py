@@ -274,7 +274,7 @@ def _clean_request(
         return Refusal(
             ErrorCode.INVALID_REQUEST, f"Model {routed.name} does not serve {path}.", "model"
         )
-    body: dict[str, Json] = dict(ctx.inbound.body)
+    body: dict[str, Json] = routed.route.with_image_defaults(ctx.inbound.body)  # ADR-0065
     ceiling = resolve_output_ceiling(kind, body, entry=entry, key_max_output_tokens=key_cap)
     if isinstance(ceiling, Refusal):
         return ceiling
