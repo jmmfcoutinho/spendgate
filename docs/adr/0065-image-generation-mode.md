@@ -1,6 +1,6 @@
 # ADR-0065: Pictures made by GPT Image are held by OpenAI's own token rule
 
-**Status:** Proposed
+**Status:** Proposed; point 7 fulfilled by [ADR-0066](0066-gemini-image-models.md)
 **Date:** 2026-12-18
 
 ## Context

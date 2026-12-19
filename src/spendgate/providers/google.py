@@ -1,4 +1,5 @@
-"""Google adapter: Gemini API (API key) and Vertex AI (service account or ADC), chat only.
+"""Google adapter: Gemini API (API key) and Vertex AI (service account or ADC): chat, and image
+generation on the Gemini API only (`google_images`, ADR-0066).
 
 One adapter, two auth strategies, one wire shape. `render()` rebuilds a Gemini body from validated
 OpenAI chat fields (`google_request`, refusing what it cannot carry, never dropping silently);
@@ -17,6 +18,7 @@ from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
+from spendgate.providers import google_images as images
 from spendgate.providers.google_credentials import (
     Credentials,
     VertexTokens,
@@ -97,14 +99,20 @@ class GoogleProvider:
         )
 
     def validate(self, req: CleanRequest) -> Refusal | None:
-        """Chat completions only; field refusals come from `render`, after the ceiling."""
-        if req.endpoint != CHAT:
+        """Chat completions and images; field refusals come from `render`, after the ceiling."""
+        if req.endpoint != CHAT and req.endpoint not in images.ENDPOINTS:
             return Refusal(
-                ErrorCode.INVALID_REQUEST, "Google supports chat completions only.", "endpoint"
+                ErrorCode.INVALID_REQUEST,
+                "Google supports chat completions and images only.",
+                "endpoint",
             )
         return None
 
     def render(self, req: CleanRequest) -> Sent:
+        if req.endpoint in images.ENDPOINTS:  # the ceiling is sent as maxOutputTokens (M-56)
+            images.check(req.endpoint, req.body, req.files)
+            body = images.to_gemini(req.body, req.files, held_ceiling(req, "model"))
+            return Sent(body, partial(wire_json, body), frozenset())
         gemini = chat_to_gemini(req.body, held_ceiling(req, "max_completion_tokens"))
         return Sent(gemini, partial(wire_json, gemini), JSON_FIELDS, STRUCTURED)
 
@@ -116,6 +124,9 @@ class GoogleProvider:
     def translate(self, req: CleanRequest, deployment: Deployment) -> UpstreamRequest:
         if (refusal := self.validate(req)) is not None:
             raise Untranslatable(refusal.message, refusal.param)
+        if req.endpoint in images.ENDPOINTS and deployment.auth is not AuthMode.API_KEY:
+            # Vertex AI image prices and limits were not read or measured (ADR-0066).
+            raise Untranslatable("Gemini image models are served on the Gemini API only.", "model")
         body = req.wire or self.render(req).wire
         method = "streamGenerateContent" if req.stream else "generateContent"
         url, headers = self._target(deployment, method)
@@ -150,7 +161,10 @@ class GoogleProvider:
             return UpstreamResponse(
                 502, {}, b""
             )  # a 200 we cannot read: the pipeline charges the hold
-        body = completion(chunk, req.model, req.response_id, req.created)
+        if req.endpoint in images.ENDPOINTS:
+            body = images.answer(chunk, req.created, images.usage(chunk))
+        else:
+            body = completion(chunk, req.model, req.response_id, req.created)
         return UpstreamResponse(
             resp.status, {"content-type": "application/json"}, json.dumps(body).encode()
         )
@@ -166,6 +180,8 @@ class GoogleProvider:
         body = load(response.body)
         if body is None:
             return None
+        if req.endpoint in images.ENDPOINTS:
+            return images.usage(body)
         return read_usage(
             body.get("usageMetadata"),
             output_seen=has_billed_output(body),

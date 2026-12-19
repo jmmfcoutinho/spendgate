@@ -1,0 +1,47 @@
+{
+  "_note": "Captured from the Gemini API on 2026-12-19 (issue #202), gemini-3.1-flash-lite-image, generateContent with responseModalities [IMAGE]; picture bytes, thought signatures and ids replaced with fakes. docs/reviews/live-gemini-images-2026-12-19.md.",
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "inlineData": {
+              "mimeType": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+            },
+            "thoughtSignature": "Zml4dHVyZS10aG91Z2h0LXNpZ25hdHVyZS0x"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0,
+      "safetyRatings": [
+        {
+          "category": "HARM_CATEGORY_HATE_SPEECH",
+          "probability": "NEGLIGIBLE"
+        }
+      ]
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 9,
+    "candidatesTokenCount": 1448,
+    "totalTokenCount": 1457,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 9
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "IMAGE",
+        "tokenCount": 1120
+      }
+    ],
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-3.1-flash-lite-image",
+  "responseId": "Fixture000000000000003"
+}

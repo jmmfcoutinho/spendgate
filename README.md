@@ -150,7 +150,7 @@ streams and the stream is settled from its usage.
 | Azure OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked | |
 | Anthropic | | | yes, stream | | | | |
 | AWS Bedrock | yes, stream (translated) | | | | | | |
-| Google (Gemini API, Vertex AI) | yes, stream (translated) | | | | | | |
+| Google (Gemini API, Vertex AI) | yes, stream (translated) | | | | | | yes, Gemini API (translated) |
 | Azure Speech | | | | | yes | | |
 | ElevenLabs | | | | | | yes, chunked | |
 

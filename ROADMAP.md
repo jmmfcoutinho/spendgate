@@ -11,8 +11,9 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
 - More dedicated providers where the OpenAI shape does not fit, such as Mistral.
 - OpenAI Realtime speech adapter, with its catalog entries.
 - Batch APIs.
-- Image generation with Gemini's image models (issue #202), through the OpenAI Images shape that
-  GPT Image already uses (ADR-0065).
+- Gemini image models on Vertex AI, and Nano Banana 3 (it takes no output cap), Nano Banana Pro
+  and 2.5 Flash Image on the Gemini API (issue #202 served three Gemini image models on the
+  Gemini API, ADR-0066).
 - Cross-model fallback (hold on the union of budgets at the dearest price). Failover today is only
   between deployments of the same catalog id.
 - Image ceilings per `detail` level (low, high, original), so a low-detail image is not held at
