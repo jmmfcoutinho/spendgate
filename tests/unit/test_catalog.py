@@ -228,6 +228,25 @@ LARGEST_DOCUMENTED_IMAGE_TOKENS = 48_169  # OpenAI vision guide: gpt-4o-mini, hi
 # GPT Image documents no input rule: the most one reference picture billed in eleven measured edits
 # (docs/reviews/live-images-2026-12-18.md, ADR-0065).
 GPT_IMAGE_MEASURED_PICTURE_TOKENS = 1_536
+# Gemini image models: the most one reference picture billed, 256x256 to 4000x1000, 2026-12-19
+# (docs/reviews/live-gemini-images-2026-12-19.md, ADR-0066).
+GEMINI_MEASURED_PICTURE_TOKENS = {
+    "gemini-3.1-flash-lite-image": 1_120,
+    "gemini-3.1-flash-image": 258,
+    "gemini-nano-banana-2.1": 1_120,
+}
+# Tokens of one output picture by size, aistudio.google.com/docs/pricing, read 2026-12-19.
+GEMINI_PICTURE_TOKENS = {
+    "gemini-3.1-flash-lite-image": {"1K": 1120},
+    "gemini-3.1-flash-image": {"512": 747, "1K": 1120, "2K": 1680, "4K": 2520},
+    "gemini-nano-banana-2.1": {"1K": 1120, "2K": 1680, "4K": 3780},
+}
+# Output beside one picture (thinking, unattributed), most measured on the same day.
+GEMINI_MEASURED_EXTRA_TOKENS = {
+    "gemini-3.1-flash-lite-image": 328,
+    "gemini-3.1-flash-image": 283,
+    "gemini-nano-banana-2.1": 871,
+}
 
 
 def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> None:
@@ -235,6 +254,8 @@ def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> N
     for e in catalog.entries():
         if e.mode in ("chat", "responses", "messages"):
             assert image_tokens(e) >= IMAGE_TOKEN_MINIMUM[e.provider], e.id
+        elif e.provider == "google" and e.mode == "image":
+            assert image_tokens(e) >= GEMINI_MEASURED_PICTURE_TOKENS[e.model] * 5 // 4, e.id
         elif e.mode == "image":
             assert image_tokens(e) >= GPT_IMAGE_MEASURED_PICTURE_TOKENS * 5 // 4, e.id
     assert DEFAULT_IMAGE_TOKENS >= LARGEST_DOCUMENTED_IMAGE_TOKENS
@@ -246,11 +267,25 @@ def test_m55_every_bundled_image_entry_prices_every_quality_its_model_offers() -
     # reference (read 2026-12-18): low, medium and high; GPT Image 2.6 and 2.5 also xhigh and max.
     catalog = parse([yaml.safe_load(bundled_text())], SHA, ledger_currency="USD")
     for e in catalog.entries():
-        if e.mode == "image":
+        if e.mode == "image" and e.provider == "openai":
             assert e.limits is not None and e.limits.image_output is not None, e.id
+            assert e.limits.image_output.patches is not None, e.id
             wide = e.model.startswith(("gpt-image-2.6", "gpt-image-2.5"))
             offered = {"low", "medium", "high"} | ({"xhigh", "max"} if wide else set())
             assert set(e.limits.image_output.patches) == offered, e.id
+
+
+def test_m56_every_bundled_gemini_image_entry_holds_googles_tokens_and_the_measured_rest() -> None:
+    catalog = parse([yaml.safe_load(bundled_text())], SHA, ledger_currency="USD")
+    seen = set()
+    for e in catalog.entries():
+        if e.mode == "image" and e.provider == "google":
+            assert e.limits is not None and e.limits.image_output is not None, e.id
+            spec = e.limits.image_output
+            assert spec.sizes == GEMINI_PICTURE_TOKENS[e.model], e.id
+            assert spec.extra_tokens >= GEMINI_MEASURED_EXTRA_TOKENS[e.model] * 5 // 4, e.id
+            seen.add(e.model)
+    assert seen == set(GEMINI_PICTURE_TOKENS)
 
 
 def test_bundled_free_statuses_follow_the_seed_blocks() -> None:

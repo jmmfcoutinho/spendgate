@@ -42,6 +42,7 @@ LIMIT, KEY_LOW, KEY_HIGH, CALLER = 500, 3, 9_000, 40
 PATCHES = {"low": 16, "medium": 24, "high": 48, "xhigh": 64, "max": 96}
 MULTIPLIERS = {"low": "4.2", "medium": "3.3"}
 PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(64)
+SIZES = {"512": 747, "1K": 1120, "2K": 1680, "4K": 2520}  # Gemini 3.1 Flash Image (ADR-0066)
 
 
 class Shape(NamedTuple):
@@ -76,7 +77,11 @@ BASES: Mapping[str, tuple[tuple[str, ...], ...]] = {
     "embedding": (("input_per_mtok",),),
     "transcription": (("audio_input_per_minute",), ("audio_input_per_mtok",)),
     "speech": (("per_1k_characters",), ("audio_output_per_mtok",)),
-    "image": (("input_per_mtok", "image_output_per_mtok"),),
+    # GPT Image (patches), and Gemini (sizes), which also bills text and thinking (ADR-0066).
+    "image": (
+        ("input_per_mtok", "image_output_per_mtok"),
+        ("input_per_mtok", "output_per_mtok", "image_output_per_mtok"),
+    ),
 }
 PROVIDER = {"messages": "anthropic"}
 TIERS: tuple[dict[str, object] | None, ...] = (
@@ -139,6 +144,7 @@ DECIDED: Mapping[str, Mapping[str, str]] = {
         },
         "image": {
             "input_per_mtok": HELD,
+            "output_per_mtok": HELD,
             "image_input_per_mtok": HELD,
             "image_output_per_mtok": HELD,
         },
@@ -167,8 +173,22 @@ def build(
         "long_context": tier,
         "limits": {"max_output_tokens": limit, "context_window": 9_000},
     }
-    if mode == "image":  # GPT Image 2.6's calculator parameters (ADR-0065)
-        raw["limits"] = {"image_output": {"patches": PATCHES, "multipliers": MULTIPLIERS}}
+    if mode == "image":  # its ceiling is `image_output`: absent with `limit` None
+        gemini = "output_per_mtok" in prices  # sizes (ADR-0066), else GPT Image 2.6's (ADR-0065)
+        spec: dict[str, object] = (
+            {"sizes": SIZES, "extra_tokens": 1024}
+            if gemini
+            else {"patches": PATCHES, "multipliers": MULTIPLIERS}
+        )
+        raw["limits"] = {"image_output": spec} if limit is not None else {}
+        if gemini:  # its adapter enforces the cap; text output is never dearer than a picture
+            raw["id"] = "google/m"
+            out, made = (
+                Decimal(prices.get(k, "0")) for k in ("output_per_mtok", "image_output_per_mtok")
+            )
+            raw["meters"] = dict(prices) | (
+                {"image_output_per_mtok": str(out)} if out > made else {}
+            )
     try:
         return PriceEntry.model_validate(raw)
     except ValidationError:
@@ -189,10 +209,13 @@ def request(mode: str, shape: Shape) -> dict[str, object]:
     return {"input": shape.text}
 
 
-def sent(mode: str, shape: Shape, ceiling: int | None) -> Sent:
+def sent(mode: str, shape: Shape, ceiling: int | None, entry: PriceEntry | None = None) -> Sent:
     seconds = shape.seconds if mode == "transcription" else Decimal(0)
     if mode != "image":
         return Sent(ceiling, shape.tokens, len(shape.text), seconds)
+    spec = entry.limits.image_output if entry is not None and entry.limits is not None else None
+    if spec is not None and spec.sizes is not None:  # Google stops all output at the cap sent
+        return Sent(ceiling, shape.tokens, len(shape.text), seconds, 1, ceiling or 0, shared=True)
     made = max(  # the largest picture the API takes (2880 squared pixels), at every quality
         calculator_tokens(patches, float(MULTIPLIERS.get(q, "1")), 2880, 2880)
         for q, patches in PATCHES.items()
@@ -217,8 +240,9 @@ def uncovered_request(mode: str, entry: PriceEntry, shape: Shape) -> Iterator[st
             held = estimate(kind, body | asked, entry=entry, key_max_output_tokens=key)
             if isinstance(held, Refusal):
                 continue  # nothing is sent
+            forwarded = field or (mode == "image" and entry.meters.output_per_mtok is not None)
             billed = most_billed(
-                entry, sent(mode, shape, held.max_output_tokens if field else None)
+                entry, sent(mode, shape, held.max_output_tokens if forwarded else None, entry)
             )
             if Decimal(worst_case(entry, held).nano) / 10**9 < billed:
                 yield f"{mode} {sorted(priced(entry))} {shape} caller={caller} key={key}"

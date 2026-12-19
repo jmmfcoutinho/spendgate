@@ -91,6 +91,9 @@ SAY: dict[str, object] = {"input": TEXT, "voice": "alloy"}
 EDIT: dict[str, object] = {"prompt": TEXT, "size": "1536x1024", "quality": "medium", "n": 2}
 CHARS = frozenset({"per_1k_characters"})
 UTTERED = HELD_METERS["speech"] - CHARS
+# GPT Image prices no text output: `output_per_mtok` loads only beside Gemini's `sizes` (ADR-0066),
+# whose hold the unit table covers (tests/unit/test_hold_table.py).
+GPT_IMAGE = HELD_METERS["image"] - {"output_per_mtok"}
 CASES = [
     Case("openai", CHAT, "chat", lambda b: b["max_completion_tokens"], body=MSGS),
     Case("openai", RESPONSES, "responses", lambda b: b["max_output_tokens"], body=INPUT),
@@ -111,8 +114,8 @@ CASES = [
     Case("elevenlabs", SPEECH, "speech", meters=UTTERED, body=SAY | {"voice": VOICE_ID}),
     Case("elevenlabs", SPEECH, "speech", meters=CHARS, body=SAY | {"voice": VOICE_ID}),
     # Size and quality left to the model: held at the largest picture at the dearest quality.
-    Case("openai", IMAGES, "image", body={"prompt": TEXT}),
-    Case("openai", IMAGE_EDITS, "image", body=EDIT),
+    Case("openai", IMAGES, "image", meters=GPT_IMAGE, body={"prompt": TEXT}),
+    Case("openai", IMAGE_EDITS, "image", meters=GPT_IMAGE, body=EDIT),
 ]
 REGION = "eu-west-1"  # the Region-scoped entries price it, at ten times the entry without Regions
 

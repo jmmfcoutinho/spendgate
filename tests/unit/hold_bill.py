@@ -67,6 +67,9 @@ class Sent:
     audio_seconds: Decimal = Decimal(0)
     pictures: int = 0  # pictures an image edit sends
     picture_tokens: int = 0  # output tokens of the pictures asked for (`calculator_tokens`)
+    # Gemini: text, thinking and pictures all count against the one `maxOutputTokens` sent, so the
+    # output is billed at most once, at whichever price is dearer (ADR-0066).
+    shared: bool = False
 
 
 def _ceil(value: Decimal) -> Decimal:
@@ -117,6 +120,11 @@ def most_billed(entry: PriceEntry, sent: Sent) -> Decimal:
     # A clip is billed by the minute or by the token; an unsplit answer bills its tokens as text.
     unsplit = ("audio tokens", "text") if sent.audio_seconds else ("audio tokens",)
     audio = max(line("audio minutes"), line("audio tokens", *unsplit))
-    total = line("text") + line("output") + audio + line("characters") + line("images")
-    total += line("pictures in") + line("pictures out")
+    made = (max if sent.shared else _plus)(line("output"), line("pictures out"))
+    total = line("text") + audio + line("characters") + line("images") + made
+    total += line("pictures in")
     return total * entry.price_multiplier
+
+
+def _plus(a: Decimal, b: Decimal) -> Decimal:
+    return a + b

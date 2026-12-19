@@ -109,6 +109,37 @@ IMAGE_LIMITS: dict[str, object] = {
 }
 
 
+GEMINI = {"input_per_mtok": "0.5", "output_per_mtok": "3", "image_output_per_mtok": "60"}
+GEMINI_LIMITS = {"image_output": {"sizes": {"1K": 1120, "4K": 2520}, "extra_tokens": 1024}}
+
+
+def gemini_with(
+    model_id: str = "google/m", meters: object = None, limits: object = None
+) -> Mutation:
+    """A Gemini image entry (ADR-0066, M-56), with one part changed."""
+
+    def apply(d: dict[str, object]) -> None:
+        model(d).update(
+            id=model_id,
+            mode="image",
+            meters=dict(GEMINI) if meters is None else meters,
+            limits=GEMINI_LIMITS if limits is None else limits,
+        )
+        model(d).pop("long_context")
+
+    return apply
+
+
+def gpt_image_then(change: Callable[[dict[str, object]], object]) -> Mutation:
+    """A GPT Image entry (patches), then `change` applied to it."""
+
+    def apply(d: dict[str, object]) -> None:
+        image_with({"image_output": {"patches": {"low": 16}}})(d)
+        change(model(d))
+
+    return apply
+
+
 def image_with(limits: object) -> Mutation:
     def apply(d: dict[str, object]) -> None:
         model(d).update(mode="image", meters=dict(IMAGE))
@@ -220,6 +251,30 @@ MUTATIONS: dict[str, Mutation] = {
     "speech neither": by_mode("speech", {"input_per_mtok": "1"}),
     **{f"image {name}": image_with(limits) for name, limits in IMAGE_LIMITS.items()},
     "image without prompt meter": by_mode("image", {"image_output_per_mtok": "1"}),
+    "gemini image ok": gemini_with(),
+    "gemini image sizes on openai": gemini_with("openai/m"),
+    "gemini image sizes on azure_openai": gemini_with("azure_openai/m"),
+    "gpt image patches on google": gpt_image_then(lambda m: m.update(id="google/m")),
+    "gpt image room without sizes": image_with(
+        {"image_output": {"patches": {"low": 16}, "extra_tokens": 0}}
+    ),
+    "gemini image without text meter": gemini_with(
+        meters={k: v for k, v in GEMINI.items() if k != "output_per_mtok"}
+    ),
+    "gemini image with picture input": gemini_with(meters=GEMINI | {"image_input_per_mtok": "1"}),
+    "gemini image unknown size": gemini_with(limits={"image_output": {"sizes": {"8K": 11340}}}),
+    "gemini image negative room": gemini_with(
+        limits={"image_output": {"sizes": {"1K": 1120}, "extra_tokens": -1}}
+    ),
+    "gemini image room with patches": gemini_with(
+        limits={"image_output": {"patches": {"low": 16}, "extra_tokens": 0}}
+    ),
+    "gemini image multipliers with sizes": gemini_with(
+        limits={"image_output": {"sizes": {"1K": 1120}, "multipliers": {}}}
+    ),
+    "gpt image with a text meter": gpt_image_then(
+        lambda m: m.update(meters=IMAGE | {"output_per_mtok": "1"})
+    ),
     "image without picture meter": by_mode("image", {"input_per_mtok": "1"}),
     "chat with image_output": put(
         "limits", {"max_output_tokens": 5, "image_output": {"patches": {"low": 16}}}
