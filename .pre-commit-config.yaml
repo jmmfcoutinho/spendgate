@@ -1,5 +1,5 @@
 # Local hooks so tool versions come from uv.lock, not a second pin list.
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit]
 repos:
   - repo: local
     hooks:

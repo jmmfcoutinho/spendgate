@@ -4,7 +4,6 @@ No network and no importer runs: a fake runner stands in for the importers, git 
 """
 
 import importlib.util
-import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -15,7 +14,6 @@ from typing import Any
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash") or "/bin/bash"
 CATALOG = """\
 catalog_version: 1
 models:
