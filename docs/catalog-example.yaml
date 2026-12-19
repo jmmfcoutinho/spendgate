@@ -210,3 +210,14 @@ models:
     verified: true
     checked_on: "2026-11-10"
     meters: { per_1k_characters: "0.04" }
+  # Image mode (M-55, ADR-0065), as an operator would price GPT Image 2.6 in an override: the bundled
+  # entry carries the prices but no tokens per size, which OpenAI does not publish. The sizes below are
+  # placeholders for your own readings of `usage.output_tokens`, not provider figures.
+  # - id: openai/gpt-image-2.6-sunburst
+  #   mode: image
+  #   currency: USD
+  #   effective_from: "2026-12-18"
+  #   source_url: https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst
+  #   verified: false
+  #   meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+  #   limits: { image_output_tokens: { "1152x1536/high": 2000 } }

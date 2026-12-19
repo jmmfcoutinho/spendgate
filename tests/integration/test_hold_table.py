@@ -33,6 +33,8 @@ from tests.unit.hold_bill import PROVIDER_AUDIO_TOKENS_PER_SECOND, Sent, most_bi
 RESPONSES, MESSAGES = "/v1/responses", "/v1/messages"
 EMBEDDINGS, SPEECH = "/v1/embeddings", "/v1/audio/speech"
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
+GENERATIONS, EDITS = "/v1/images/generations", "/v1/images/edits"
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(32)  # a PNG signature: what an edit's files are checked for
 WORDS = 100
 TEXT = " ".join(["word"] * WORDS)
 SECONDS = Decimal(4)
@@ -98,6 +100,11 @@ CASES = [
     Case("azure_openai", SPEECH, "speech", meters=CHARS, body=SAY),
     Case("elevenlabs", SPEECH, "speech", meters=UTTERED, body=SAY | {"voice": VOICE_ID}),
     Case("elevenlabs", SPEECH, "speech", meters=CHARS, body=SAY | {"voice": VOICE_ID}),
+    # M-55: an image entry with an output limit is held at it, whatever the request names.
+    Case("openai", GENERATIONS, "image", body={"prompt": TEXT, "size": "64x64", "quality": "high"}),
+    Case("openai", EDITS, "image", body={"prompt": TEXT, "size": "64x64"}),
+    Case("google", GENERATIONS, "image", body={"prompt": TEXT, "size": "1K"}),
+    Case("google", EDITS, "image", body={"prompt": TEXT}),
 ]
 REGION = "eu-west-1"  # the Region-scoped entries price it, at ten times the entry without Regions
 
@@ -119,6 +126,11 @@ def _entry(case: Case, *, regional: bool, tier: bool) -> str:
         "price_multiplier": "15" if regional else "1.5",
         "limits": {"max_output_tokens": LIMIT},
     }
+    if case.mode == "image":
+        raw["limits"] = {
+            "max_output_tokens": LIMIT,
+            "image_output_tokens": {"1K": 7, "64x64/high": 9},
+        }
     if regional:
         raw["regions"] = [REGION]
     if tier:
@@ -149,18 +161,20 @@ def _models(regional: bool, default: int | None) -> str:
 
 
 async def _post(s: Stack, case: Case, key: str, extra: Mapping[str, object]) -> int:
-    if case.path != TRANSCRIPTIONS:
+    if case.path not in (TRANSCRIPTIONS, EDITS):
         body = dict(case.body) | {"model": case.alias} | dict(extra)
         response = await s.post(case.path, body, key=key)
     else:
         form = {"model": case.alias} | {
             k: str(v) for k, v in (dict(case.body) | dict(extra)).items()
         }
+        upload = (
+            {"file": ("a.wav", wav(float(SECONDS)), "audio/wav")}
+            if case.path == TRANSCRIPTIONS
+            else {"image[]": ("a.png", PNG, "image/png")}
+        )
         response = await s.client.post(
-            case.path,
-            files={"file": ("a.wav", wav(float(SECONDS)), "audio/wav")},
-            data=form,
-            headers={"Authorization": f"Bearer {key}"},
+            case.path, files=upload, data=form, headers={"Authorization": f"Bearer {key}"}
         )
     return response.status_code
 
@@ -211,6 +225,7 @@ async def _covered(  # noqa: PLR0913, PLR0917 - one case row
         text_tokens=WORDS if case.body else 0,
         characters=len(TEXT),
         audio_seconds=SECONDS if case.mode == "transcription" else Decimal(0),
+        references=int(case.path == EDITS),
     )
     held = Decimal(s.observer.settled[-1].hold.nano) / 10**9
     assert held >= most_billed(entry, sent), (case.alias, extra)

@@ -30,6 +30,8 @@ GROUP: Mapping[str, str] = {
     "audio_input_per_minute": "audio minutes",
     "per_1k_characters": "characters",
     "per_image": "images",
+    "image_input_per_mtok": "image input",
+    "image_output_per_mtok": "image output",
 }
 NOT_A_PRICE = frozenset({"audio_granularity_seconds"})
 PROVIDER_AUDIO_TOKENS_PER_SECOND = 32  # Gemini audio input, the higher of two documented rates
@@ -37,6 +39,10 @@ UNKNOWN_OUTPUT_TOKENS = (
     100_000  # a model's own limit when neither the request nor the entry has one
 )
 GENERATED_SECONDS = Decimal(60)  # audio a speech call may produce: no request field bounds it
+# One reference image on an image call, at the most a provider is assumed to bill for one (no
+# GPT Image or Gemini image page gives a count; the estimator's default). Its output is the
+# model's limit, every token of it possibly an image: no request field bounds how many (M-55).
+REFERENCE_IMAGE_TOKENS = 61_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +53,7 @@ class Sent:
     text_tokens: int
     characters: int
     audio_seconds: Decimal = Decimal(0)
+    references: int = 0  # reference images of an image edit
 
 
 def _ceil(value: Decimal) -> Decimal:
@@ -59,9 +66,13 @@ def quantities(entry: PriceEntry, sent: Sent) -> Mapping[str, Decimal]:
     own_limit = UNKNOWN_OUTPUT_TOKENS if limit is None else limit
     audio = sent.audio_seconds or (GENERATED_SECONDS if entry.mode == "speech" else Decimal(0))
     step = entry.meters.audio_granularity_seconds
+    output = Decimal(own_limit if sent.ceiling is None else sent.ceiling)
+    image = entry.mode == "image"
     return {
         "text": Decimal(sent.text_tokens),
-        "output": Decimal(own_limit if sent.ceiling is None else sent.ceiling),
+        "output": output,
+        "image input": Decimal(REFERENCE_IMAGE_TOKENS * sent.references),
+        "image output": output if image else Decimal(0),
         "audio tokens": _ceil(audio * PROVIDER_AUDIO_TOKENS_PER_SECOND),
         "audio minutes": _ceil(audio / step) * step / 60,
         "characters": Decimal(sent.characters),
@@ -95,5 +106,9 @@ def most_billed(entry: PriceEntry, sent: Sent) -> Decimal:
     # A clip is billed by the minute or by the token; an unsplit answer bills its tokens as text.
     unsplit = ("audio tokens", "text") if sent.audio_seconds else ("audio tokens",)
     audio = max(line("audio minutes"), line("audio tokens", *unsplit))
-    total = line("text") + line("output") + audio + line("characters") + line("images")
+    # An image model's output tokens are text, thinking or images, each at its own price.
+    output = line("output", "output", "image output")
+    total = (
+        line("text") + output + line("image input") + audio + line("characters") + line("images")
+    )
     return total * entry.price_multiplier

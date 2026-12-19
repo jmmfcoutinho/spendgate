@@ -1,4 +1,4 @@
-"""A minimal, strict multipart/form-data parser for the transcription upload (protocol 2.5).
+"""A minimal, strict multipart/form-data parser for uploads: transcriptions and image edits.
 
 Why our own: Starlette's form parser needs the `python-multipart` package (a sixth runtime
 dependency) and spools files to temporary disk, after which the bytes would be read back into
@@ -76,7 +76,8 @@ def _head(data: bytes | bytearray, start: int, end: int) -> tuple[str, bool, int
 
 
 def parse_multipart(content_type: str, data: bytes | bytearray) -> Parsed | Refusal:
-    """Text fields (`name[]` repeated becomes a list) and file parts, or the refusal."""
+    """Text fields (`name[]` repeated becomes a list) and file parts (`name[]` repeated becomes
+    `name[0]`, `name[1]`, ...), or the refusal."""
     boundary = boundary_of(content_type)
     if boundary is None:
         return _bad("no boundary in Content-Type")
@@ -93,14 +94,23 @@ def parse_multipart(content_type: str, data: bytes | bytearray) -> Parsed | Refu
                 return head
             name, is_file, body_at = head
             if is_file:
-                if name in files:
+                key = _file_key(files, name)
+                if key in files:
                     return _bad("repeated file part", name)
-                files[name] = bytes(view[body_at:end])
+                files[key] = bytes(view[body_at:end])
             elif (refusal := _add_field(fields, name, view[body_at:end])) is not None:
                 return refusal
     finally:
         view.release()
     return fields, files
+
+
+def _file_key(files: dict[str, bytes], name: str) -> str:
+    """`name[]` may repeat (an image edit's reference images): `name[0]`, `name[1]`, in order."""
+    if not name.endswith("[]"):
+        return name
+    stem = name[:-2]
+    return f"{stem}[{sum(1 for k in files if k.startswith(stem + '['))}]"
 
 
 def _add_field(fields: dict[str, Json], name: str, raw: memoryview) -> Refusal | None:

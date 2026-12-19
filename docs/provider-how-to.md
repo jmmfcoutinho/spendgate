@@ -88,6 +88,14 @@ Rules the pipeline relies on:
   `core.media.inline_image` (pass the subset your provider documents) and refuse every other type:
   the estimate prices images only, at the entry's `limits.max_image_tokens` (M-14).
 
+- **Images are an endpoint of their own** (`/v1/images/generations`, `/v1/images/edits`, M-55,
+  [ADR-0065](adr/0065-image-generation.md)). An adapter that serves them reports reference images
+  and generated images in `Usage.image_input_tokens` and `Usage.image_output_tokens`, apart from the
+  text counters; where the answer does not split a total, the whole of it goes to the image counter
+  (the dearer meter). Refuse every request field that can bill beyond the images the hold counts
+  (partial images, animated or vector output). Edit files are checked with
+  `core.media.image_file_type`, and the name and type sent upstream come from their bytes.
+
 ## Steps
 
 1. **Slug and module.** Pick a lowercase slug (`my_provider`) and create

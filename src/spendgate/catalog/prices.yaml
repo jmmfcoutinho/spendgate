@@ -542,6 +542,69 @@ models:
     meters: { audio_input_per_minute: "0.006" }
     deprecation_date: "2027-02-26"
 
+  # --- OpenAI Images API (M-55, ADR-0065): /v1/images/generations and /v1/images/edits. Prices: pricing page, "Images"
+  # table, Standard (developers.openai.com/api/docs/pricing, read 2026-12-18): text input 5, image input 8, image output 30
+  # per 1M tokens for all five models; the cached rates apply only to the Responses image tool ("It doesn't apply to direct
+  # Images API requests"), so they are not encoded. No text output price is listed: text output in usage is unpriced and
+  # charges the hold. image_output_tokens: the guide's image-cost calculator publishes no table for GPT Image 2.5 and 2.6
+  # (developers.openai.com/api/docs/guides/image-generation, read 2026-12-18), so those entries list none and every call to
+  # them is refused (model_not_priced) until an operator lists tokens per size and quality in an override. gpt-image-2:
+  # the guide's "Historical output costs" table (USD per image, 3 decimals) at 1024x1024 / 1024x1536 / 1536x1024, as
+  # tokens at 30 per 1M with the half-cent rounding added (0.211 -> 0.2115 / 0.00003 = 7,050). Other sizes are refused.
+  # Reference images keep the estimator default (61,000 each): no page gives a GPT Image input count. Shutdown of
+  # gpt-image-2: 2027-02-10 (images reference). Data residency hosts are not priced (no regional entries): refused there.
+  - id: openai/gpt-image-2
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "Deprecated. 5 text in / 8 image in / 30 image out. Quality up to high; size must be one of the three listed."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+    limits:
+      image_output_tokens:
+        { "1024x1024/low": 217, "1024x1024/medium": 1784, "1024x1024/high": 7050, "1024x1536/low": 184,
+          "1024x1536/medium": 1384, "1024x1536/high": 5517, "1536x1024/low": 184, "1536x1024/medium": 1384,
+          "1536x1024/high": 5517 }
+    deprecation_date: "2027-02-10"
+  - id: openai/gpt-image-2.5-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out. No published tokens per size and quality: add them in an override."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+  - id: openai/gpt-image-2.5-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out. No published tokens per size and quality: add them in an override."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+  - id: openai/gpt-image-2.6-sunburst
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/models/gpt-image-2.6-sunburst
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out. No published tokens per size and quality: add them in an override."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+  - id: openai/gpt-image-2.6-flare
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://developers.openai.com/api/docs/models/gpt-image-2.6-flare
+    verified: true
+    checked_on: "2026-12-18"
+    note: "5 text in / 8 image in / 30 image out. No published tokens per size and quality: add them in an override."
+    meters: { input_per_mtok: "5", image_input_per_mtok: "8", image_output_per_mtok: "30" }
+
   # --- OpenAI data residency and FedRAMP hosts (ADR-0051). A deployment on <region>.api.openai.com is priced only by an
   # entry that lists that region. Pricing page (developers.openai.com/api/docs/pricing, read 2026-12-02): "Regional
   # processing (data residency) endpoints are charged a 10% uplift for models released on or after March 5, 2026" and
@@ -8705,6 +8768,54 @@ models:
     note: "Announced price from 2027-01-01 ($2 input, $0.20 cached, $10 output)."
     meters: { input_per_mtok: "2", cached_input_per_mtok: "0.2", output_per_mtok: "10" }
     limits: { max_output_tokens: 65536, context_window: 131072 }
+
+  # --- Gemini API image models (M-55, ADR-0065), served on /v1/images/generations and /v1/images/edits. Prices and limits:
+  # the model pages (aistudio.google.com/docs/models/<id>, Standard, Paid tier, read 2026-12-18): input (text and image),
+  # output "(text and thinking)", images per 1M image output tokens; image_output_tokens are the pages' tokens per image by
+  # imageSize. No free tier. The hold is the model's output token limit at the image price: a request cannot bound how many
+  # images the model makes, so the per-size tokens only say which sizes are priced (8K on gemini-nano-banana-3 is in the
+  # docs but not in the API reference's imageSize values: refused). max_image_tokens: 700 on gemini-3-pro-image ("Image
+  # input is set at 560 tokens", +25%); no count is published for the other two, which keep the estimator default.
+  - id: google/gemini-nano-banana-3
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "1.50 in / 7.50 text and thinking out / 30 images. Per image 1K 0.0336, 2K 0.0504, 4K 0.113."
+    meters: { input_per_mtok: "1.5", output_per_mtok: "7.5", image_output_per_mtok: "30" }
+    limits:
+      max_output_tokens: 65536
+      context_window: 131072
+      image_output_tokens: { "1K": 1120, "2K": 1680, "4K": 3780 }
+  - id: google/gemini-3.1-flash-image
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "0.50 in / 3 text and thinking out / 60 images. Per image 512 0.045, 1K 0.067, 2K 0.101, 4K 0.151."
+    meters: { input_per_mtok: "0.5", output_per_mtok: "3", image_output_per_mtok: "60" }
+    limits:
+      max_output_tokens: 32768
+      context_window: 131072
+      image_output_tokens: { "512": 747, "1K": 1120, "2K": 1680, "4K": 2520 }
+  - id: google/gemini-3-pro-image
+    mode: image
+    currency: USD
+    effective_from: "2026-12-18"
+    source_url: https://ai.google.dev/gemini-api/docs/pricing
+    verified: true
+    checked_on: "2026-12-18"
+    note: "2 in / 12 text and thinking out / 120 images. Per image 1K and 2K 0.134, 4K 0.24."
+    meters: { input_per_mtok: "2", output_per_mtok: "12", image_output_per_mtok: "120" }
+    limits:
+      max_output_tokens: 32768
+      context_window: 65536
+      max_image_tokens: 700
+      image_output_tokens: { "1K": 1120, "2K": 1120, "4K": 2000 }
 
   # >>> generated by scripts/vertex_prices.py: do not edit by hand
   # Vertex AI (google adapter with auth: bearer_token), generated from the Google Cloud Pricing

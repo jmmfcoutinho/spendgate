@@ -283,6 +283,8 @@ def test_gemini_long_context_is_the_200k_tier_where_the_page_lists_one() -> None
 
 def test_gemini_limits_follow_the_model_pages() -> None:
     for model, e in entries("google").items():
+        if e["mode"] == "image":
+            continue  # their own limits: test_image_generation_catalog.py
         assert e["limits"]["max_output_tokens"] == 65536, model
         # The media-resolution cap is applied to Gemini 4 only, as for gemini-4-carbon.
         assert ("max_image_tokens" in e["limits"]) == model.startswith("gemini-4-"), model

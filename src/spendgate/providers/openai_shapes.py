@@ -20,6 +20,7 @@ from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
 from spendgate.core.sent import Sent
 from spendgate.providers import openai_fields as fields
+from spendgate.providers import openai_images as images
 from spendgate.providers.cache_control import check_cache_control
 from spendgate.providers.port import (
     CleanRequest,
@@ -37,7 +38,7 @@ RESPONSES = "/v1/responses"
 EMBEDDINGS = "/v1/embeddings"
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
 SPEECH = "/v1/audio/speech"
-ENDPOINTS = frozenset({CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH})
+ENDPOINTS = frozenset({CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH}) | images.ENDPOINTS
 
 
 def _refuse(param: str, why: str) -> NoReturn:
@@ -380,6 +381,8 @@ def check(
         _transcription(body, files)
     elif endpoint == SPEECH:
         _speech(body)
+    elif endpoint in images.ENDPOINTS:
+        images.check(endpoint, body, files)
     else:
         _refuse("endpoint", "is not an OpenAI endpoint")
 
@@ -420,7 +423,7 @@ def rebuild(req: CleanRequest) -> dict[str, Json]:
 
 def render(req: CleanRequest) -> Sent:
     """The body of `rebuild`, measured: the values are the client's own, so the shape is too."""
-    fields = rebuild(req)
+    fields = images.rebuild(req) if req.endpoint in images.ENDPOINTS else rebuild(req)
     return Sent(fields, partial(wire_json, fields))
 
 
@@ -428,6 +431,8 @@ def encode(req: CleanRequest, model: str) -> tuple[str, bytes]:
     """Content type and bytes of the upstream body, shared by OpenAI and Azure OpenAI."""
     if req.endpoint == TRANSCRIPTIONS:
         return multipart({**rebuild(req), "model": model}, req.files["file"])
+    if req.endpoint == images.EDITS:
+        return images.edit_form({**images.rebuild(req), "model": model}, req.files)
     return "application/json", with_field(req.wire or render(req).wire, "model", model)
 
 

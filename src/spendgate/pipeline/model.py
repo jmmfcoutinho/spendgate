@@ -44,6 +44,8 @@ RESPONSES = Endpoint("/v1/responses", RequestKind.RESPONSES)
 EMBEDDINGS = Endpoint("/v1/embeddings", RequestKind.EMBEDDING)
 TRANSCRIPTIONS = Endpoint("/v1/audio/transcriptions", RequestKind.TRANSCRIPTION, multipart=True)
 SPEECH = Endpoint("/v1/audio/speech", RequestKind.SPEECH)
+IMAGE_GENERATIONS = Endpoint("/v1/images/generations", RequestKind.IMAGE)
+IMAGE_EDITS = Endpoint("/v1/images/edits", RequestKind.IMAGE, multipart=True)
 MESSAGES = Endpoint("/v1/messages", RequestKind.MESSAGES, "anthropic")
 COUNT_TOKENS = Endpoint(
     "/v1/messages/count_tokens", RequestKind.MESSAGES, "anthropic", billed=False
@@ -56,7 +58,18 @@ def models_endpoint(shape: Shape) -> Endpoint:
 
 
 ENDPOINTS = {
-    e.path: e for e in (CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH, MESSAGES, COUNT_TOKENS)
+    e.path: e
+    for e in (
+        CHAT,
+        RESPONSES,
+        EMBEDDINGS,
+        TRANSCRIPTIONS,
+        SPEECH,
+        IMAGE_GENERATIONS,
+        IMAGE_EDITS,
+        MESSAGES,
+        COUNT_TOKENS,
+    )
 }
 
 

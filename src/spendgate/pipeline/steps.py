@@ -13,6 +13,7 @@ from spendgate.core.catalog import ModelNotPriced, PriceEntry
 from spendgate.core.cost import Estimate, UnpricedUsage, worst_case
 from spendgate.core.errors import ErrorCode, LimitName, Refusal
 from spendgate.core.estimate import RequestKind, estimate, resolve_output_ceiling
+from spendgate.core.image_estimate import IMAGE_FILES
 from spendgate.core.limits import Admit, Deny, LimitKey, LimitStore
 from spendgate.core.modes import serves
 from spendgate.core.policy import (
@@ -119,8 +120,8 @@ def _set_ceiling(kind: RequestKind, body: dict[str, Json], ceiling: int) -> int 
     """One ceiling field, equal to the resolved one: injected when absent, the smaller kept when
     the client sent two (a provider that honours the larger would bill past the hold, M-15)."""
     names = _CEILING.get(kind)
-    if not names:
-        return None
+    if not names:  # an image call has no client field; a Gemini image model is sent it (M-55)
+        return ceiling if kind is RequestKind.IMAGE else None
     for name in names:
         body.pop(name, None)
     body[names[0]] = ceiling
@@ -327,7 +328,6 @@ def _price(
         worst,
         settings.catalog.in_ledger(prompt),
     )
-    tokens = estimated.input_tokens + estimated.max_output_tokens + estimated.audio_input_tokens
     return Prepared(
         route,
         ctx.providers[route.catalog_id.partition("/")[0]],
@@ -336,7 +336,7 @@ def _price(
         routed.labels,
         routed.user_label,
         routed.tags,
-        max(tokens, 1),
+        max(estimated.held_tokens, 1),
         key_limits(routed.plan.limits, settings),
         settings.catalog.free_statuses(route.catalog_id.partition("/")[0]),
         route_keys=route_keys(settings.routes, route.catalog_id),
@@ -344,10 +344,10 @@ def _price(
 
 
 def _estimate_body(inbound: Inbound, body: Mapping[str, Json]) -> Mapping[str, object]:
-    """Transcriptions are estimated from the file bytes plus the form fields."""
-    if inbound.files:
-        return {**body, "file": inbound.files.get("file", b"")}
-    return body
+    """Uploads are estimated from their files plus the form fields (image edits: M-55)."""
+    if inbound.endpoint.kind is RequestKind.IMAGE:
+        return {**body, IMAGE_FILES: tuple(inbound.files.values())}
+    return {**body, "file": inbound.files.get("file", b"")} if inbound.files else body
 
 
 def key_limits(key: Limits, settings: Settings) -> Limits:

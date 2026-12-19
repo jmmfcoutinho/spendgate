@@ -6,6 +6,31 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **Image generation** ([ADR-0065](docs/adr/0065-image-generation.md), M-55, #202).
+  `POST /v1/images/generations` and `POST /v1/images/edits` (multipart, reference images as
+  `image[]`) in the OpenAI Images shape, so `client.images.generate` and `client.images.edit` work
+  through `sg.openai(...)` unchanged. The `openai` adapter forwards them; the `google` adapter
+  translates them to a Gemini image model's `generateContent` (`size` 512, 1K, 2K or 4K;
+  `aspect_ratio`) and the answer back. Each call is held before it is sent and settled once from
+  the answer's usage, text and image tokens apart. Streaming, partial images, GIF and SVG output
+  and other fields that bill beyond the image are refused, never dropped.
+- **Catalog mode `image`**, meters `image_input_per_mtok` and `image_output_per_mtok`, and
+  `limits.image_output_tokens` (output tokens of one image by `<size>` or `<size>/<quality>`).
+  Bundled: `openai/gpt-image-2` (1024x1024, 1024x1536 and 1536x1024 at low, medium and high),
+  `openai/gpt-image-2.5-sunburst`, `-2.5-flare`, `-2.6-sunburst` and `-2.6-flare` (priced, but
+  OpenAI publishes no tokens per size for them, so they are refused until an override lists
+  them), and `google/gemini-nano-banana-3`, `gemini-3.1-flash-image` and `gemini-3-pro-image`, all
+  read 2026-12-18.
+
+**Upgrade note:** nothing to do; no migration. Image tokens are counted in the existing token
+columns of the ledger, reports and logs (`tokens_in`, `tokens_out`). A Gemini image call holds the
+model's whole output limit at the image price (about USD 1.97 for Nano Banana 3, 3.93 for Nano
+Banana Pro) and settles at its usage, so a key with a small `per_call_ceiling` or budget refuses
+it. A custom catalog entry of an existing mode that sets the new meters or `image_output_tokens`
+does not load.
+
 ## [0.10.0] - 2026-12-11
 
 A feature release for teams that run agents through a LiteLLM proxy. Upgrade if you want Anthropic's

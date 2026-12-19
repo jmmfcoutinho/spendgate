@@ -144,18 +144,19 @@ The cap lasts for the life of the ledger file and is shared by every script that
 Every row goes through the same hold, refusal and settlement rules. "stream" means the endpoint
 streams and the stream is settled from its usage.
 
-| Provider | Chat completions | Responses | Messages | Embeddings | Transcription | Speech |
-|---|---|---|---|---|---|---|
-| OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked |
-| Azure OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked |
-| Anthropic | | | yes, stream | | | |
-| AWS Bedrock | yes, stream (translated) | | | | | |
-| Google (Gemini API, Vertex AI) | yes, stream (translated) | | | | | |
-| Azure Speech | | | | | yes | |
-| ElevenLabs | | | | | | yes, chunked |
+| Provider | Chat completions | Responses | Messages | Embeddings | Transcription | Speech | Images |
+|---|---|---|---|---|---|---|---|
+| OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked | yes |
+| Azure OpenAI | yes, stream | yes, stream | | yes | yes | yes, chunked | |
+| Anthropic | | | yes, stream | | | | |
+| AWS Bedrock | yes, stream (translated) | | | | | | |
+| Google (Gemini API, Vertex AI) | yes, stream (translated) | | | | | | yes, Gemini API (translated) |
+| Azure Speech | | | | | yes | | |
+| ElevenLabs | | | | | | yes, chunked | |
 
 Endpoints are the OpenAI paths (`/v1/chat/completions`, `/v1/responses`, `/v1/embeddings`,
-`/v1/audio/transcriptions`, `/v1/audio/speech`) and Anthropic's `/v1/messages`. Fields outside the
+`/v1/audio/transcriptions`, `/v1/audio/speech`, `/v1/images/generations`, `/v1/images/edits`) and
+Anthropic's `/v1/messages`. Fields outside the
 allowlist are refused rather than forwarded; see the [wire protocol](https://github.com/jmmfcoutinho/spendgate/blob/main/docs/protocol.md). Realtime
 and hosted tools are not supported. Backends: SQLite (one host) and Postgres (shared).
 

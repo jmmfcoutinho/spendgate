@@ -26,6 +26,7 @@ from spendgate.core.cost import Estimate, Usage, worst_case
 from spendgate.core.errors import Refusal
 from spendgate.core.estimate import RequestKind, estimate
 from spendgate.core.held_meters import HELD_METERS
+from spendgate.core.image_estimate import IMAGE_FILES
 from tests.unit.audio_builders import wav
 from tests.unit.hold_bill import GROUP, NOT_A_PRICE, Sent, most_billed, quantities
 
@@ -66,6 +67,7 @@ BASES: Mapping[str, tuple[tuple[str, ...], ...]] = {
     "embedding": (("input_per_mtok",),),
     "transcription": (("audio_input_per_minute",), ("audio_input_per_mtok",)),
     "speech": (("per_1k_characters",), ("audio_output_per_mtok",)),
+    "image": (("input_per_mtok", "image_output_per_mtok"),),
 }
 PROVIDER = {"messages": "anthropic"}
 TIERS: tuple[dict[str, object] | None, ...] = (
@@ -126,6 +128,12 @@ DECIDED: Mapping[str, Mapping[str, str]] = {
             "audio_output_per_mtok": HELD,
             "per_1k_characters": HELD,
         },
+        "image": {
+            "input_per_mtok": HELD,
+            "output_per_mtok": HELD,
+            "image_input_per_mtok": HELD,
+            "image_output_per_mtok": HELD,
+        },
     }.items()
 }
 CEILING_FIELD = {
@@ -166,12 +174,14 @@ def request(mode: str, shape: Shape) -> dict[str, object]:
         return {"messages": [{"role": "user", "content": shape.text}]}
     if mode == "transcription":
         return {"file": WAVS[shape], "prompt": shape.text}
+    if mode == "image":
+        return {"prompt": shape.text, IMAGE_FILES: (b"one reference image",)}
     return {"input": shape.text}
 
 
 def sent(mode: str, shape: Shape, ceiling: int | None) -> Sent:
     seconds = shape.seconds if mode == "transcription" else Decimal(0)
-    return Sent(ceiling, shape.tokens, len(shape.text), seconds)
+    return Sent(ceiling, shape.tokens, len(shape.text), seconds, int(mode == "image"))
 
 
 def uncovered(mode: str, entry: PriceEntry) -> Iterator[str]:
@@ -241,11 +251,12 @@ def test_m25_every_mode_meter_and_counter_has_a_decided_hold() -> None:
         "input_tokens", "cached_input_tokens", "cache_write_tokens", "cache_write_5m_tokens",
         "cache_write_1h_tokens", "output_tokens",
         "reasoning_tokens", "audio_input_tokens", "cached_audio_input_tokens",
-        "audio_output_tokens", "audio_seconds", "characters", "images",
+        "audio_output_tokens", "audio_seconds", "characters", "images", "image_input_tokens",
+        "image_output_tokens",
     }  # fmt: skip
     assert {f.name for f in fields(Estimate)} == {
         "input_tokens", "input_tokens_bound", "max_output_tokens", "audio_input_tokens",
-        "unsplit_audio_tokens", "audio_seconds", "characters", "images",
+        "unsplit_audio_tokens", "audio_seconds", "characters", "images", "image_input_tokens",
     }  # fmt: skip
 
 
