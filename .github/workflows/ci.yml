@@ -261,7 +261,7 @@ jobs:
         with:
           persist-credentials: false
       - name: shellcheck
-        run: git ls-files -z '*.sh' | xargs -0 shellcheck --severity=warning
+        run: git ls-files -z '*.sh' | xargs -0 -r shellcheck --severity=warning  # -r: none to check is fine
       - name: actionlint
         run: docker run --rm -v "$PWD:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
