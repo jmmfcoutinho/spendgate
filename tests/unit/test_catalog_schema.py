@@ -255,8 +255,8 @@ MUTATIONS: dict[str, Mutation] = {
     "gemini image sizes on openai": gemini_with("openai/m"),
     "gemini image sizes on azure_openai": gemini_with("azure_openai/m"),
     "gpt image patches on google": gpt_image_then(lambda m: m.update(id="google/m")),
-    "gpt image room without sizes": gpt_image_then(
-        lambda m: m["limits"]["image_output"].__setitem__("extra_tokens", 0)
+    "gpt image room without sizes": image_with(
+        {"image_output": {"patches": {"low": 16}, "extra_tokens": 0}}
     ),
     "gemini image without text meter": gemini_with(
         meters={k: v for k, v in GEMINI.items() if k != "output_per_mtok"}
