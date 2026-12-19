@@ -10,9 +10,10 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import NamedTuple
 
-from spendgate.config.schema import DeploymentSpec, Provider
-from spendgate.config.settings import ResolvedDeployment, is_vertex, residency_region
+from spendgate.config.schema import Config, DeploymentSpec, Provider
+from spendgate.config.settings import ResolvedDeployment, Route, is_vertex, residency_region
 from spendgate.core.catalog import DEPRECATED, Catalog, ModelNotPriced, PriceEntry
+from spendgate.core.image_output import default_problem
 
 HINT = " (price it in a catalog.paths file, or draft a stand-in with `spendgate catalog draft`)"
 
@@ -222,3 +223,46 @@ def _at(
         return catalog.lookup(provider, model, ms, region, listed_only=region is not None)
     except ModelNotPriced:
         return None
+
+
+def image_default_issues(
+    routes: Mapping[str, Route], catalog: Catalog, now_ms: int | None
+) -> list[tuple[str, str]]:
+    """Each `image_defaults` value the route's entry would not hold (ADR-0065). Without a clock,
+    every entry of the id must accept it: any of them may be the one in force."""
+    issues = []
+    for alias, route in routes.items():
+        if not route.image_defaults:
+            continue
+        try:
+            entries = (
+                [route.price(catalog, now_ms)]
+                if now_ms is not None
+                else [e for e in catalog.entries() if e.id == route.catalog_id]
+            )
+        except ModelNotPriced:
+            continue  # already refused on its catalog_id
+        for field, value in route.image_defaults:
+            for entry in entries:
+                spec = entry.limits.image_output if entry.limits is not None else None
+                if (why := default_problem(spec, field, value)) is not None:
+                    issues.append((f"models.{alias}.image_defaults.{field}", why))
+                    break
+    return issues
+
+
+def shadowing_issues(cfg: Config) -> list[tuple[str, str]]:
+    """A route key that is another route's catalog id would take that id's callers (ADR-0057).
+
+    A name is looked up as a route key before it is looked up as a catalog id, so such a key
+    would send the callers of the other route's id to a route with another catalog id and price.
+    A key equal to its own route's catalog id names the same price and is allowed.
+    """
+    owners: dict[str, list[str]] = {}
+    for alias, route in cfg.models.items():
+        owners.setdefault(route.catalog_id, []).append(alias)
+    return [
+        (f"models.{alias}", f"is the catalog id of models.{owners[alias][0]}; rename the route")
+        for alias, route in cfg.models.items()
+        if alias in owners and route.catalog_id != alias
+    ]

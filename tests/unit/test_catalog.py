@@ -225,6 +225,9 @@ IMAGE_TOKEN_MINIMUM = {
     "google": 1_120,  # aistudio.google.com/docs/media-resolution: Gemini 4 and 3 default
 }
 LARGEST_DOCUMENTED_IMAGE_TOKENS = 48_169  # OpenAI vision guide: gpt-4o-mini, high detail
+# GPT Image documents no input rule: the most one reference picture billed in eleven measured edits
+# (docs/reviews/live-images-2026-12-18.md, ADR-0065).
+GPT_IMAGE_MEASURED_PICTURE_TOKENS = 1_536
 
 
 def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> None:
@@ -232,8 +235,22 @@ def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> N
     for e in catalog.entries():
         if e.mode in ("chat", "responses", "messages"):
             assert image_tokens(e) >= IMAGE_TOKEN_MINIMUM[e.provider], e.id
+        elif e.mode == "image":
+            assert image_tokens(e) >= GPT_IMAGE_MEASURED_PICTURE_TOKENS * 5 // 4, e.id
     assert DEFAULT_IMAGE_TOKENS >= LARGEST_DOCUMENTED_IMAGE_TOKENS
     assert max(IMAGE_TOKEN_MINIMUM.values()) <= DEFAULT_IMAGE_TOKENS
+
+
+def test_m55_every_bundled_image_entry_prices_every_quality_its_model_offers() -> None:
+    # A quality left to the model is held at the dearest one the entry lists. The Images API
+    # reference (read 2026-12-18): low, medium and high; GPT Image 2.6 and 2.5 also xhigh and max.
+    catalog = parse([yaml.safe_load(bundled_text())], SHA, ledger_currency="USD")
+    for e in catalog.entries():
+        if e.mode == "image":
+            assert e.limits is not None and e.limits.image_output is not None, e.id
+            wide = e.model.startswith(("gpt-image-2.6", "gpt-image-2.5"))
+            offered = {"low", "medium", "high"} | ({"xhigh", "max"} if wide else set())
+            assert set(e.limits.image_output.patches) == offered, e.id
 
 
 def test_bundled_free_statuses_follow_the_seed_blocks() -> None:

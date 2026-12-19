@@ -28,11 +28,22 @@ from spendgate.pipeline.model import ENDPOINTS
 from tests.fakes import FakeUsage, Script
 from tests.integration.harness import CHAT, NOW_MS, Stack, async_test, open_stack
 from tests.unit.audio_builders import wav
-from tests.unit.hold_bill import PROVIDER_AUDIO_TOKENS_PER_SECOND, Sent, most_billed
+from tests.unit.hold_bill import (
+    PICTURE_INPUT_TOKENS,
+    PROVIDER_AUDIO_TOKENS_PER_SECOND,
+    Sent,
+    calculator_tokens,
+    most_billed,
+)
 
 RESPONSES, MESSAGES = "/v1/responses", "/v1/messages"
 EMBEDDINGS, SPEECH = "/v1/embeddings", "/v1/audio/speech"
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
+IMAGES, IMAGE_EDITS = "/v1/images/generations", "/v1/images/edits"
+# GPT Image 2.6's calculator parameters (`core.image_output`); the yardstick works them its own way.
+PATCHES = {"low": 16, "medium": 24, "high": 48, "xhigh": 64, "max": 96}
+MULTIPLIERS = {"low": "4.2", "medium": "3.3"}
+PICTURE = b"\x89PNG\r\n\x1a\n" + bytes(64)  # what an edit's upload must start with
 WORDS = 100
 TEXT = " ".join(["word"] * WORDS)
 SECONDS = Decimal(4)
@@ -77,6 +88,7 @@ class Case:
 MSGS: dict[str, object] = {"messages": [{"role": "user", "content": TEXT}]}
 INPUT: dict[str, object] = {"input": TEXT}
 SAY: dict[str, object] = {"input": TEXT, "voice": "alloy"}
+EDIT: dict[str, object] = {"prompt": TEXT, "size": "1536x1024", "quality": "medium", "n": 2}
 CHARS = frozenset({"per_1k_characters"})
 UTTERED = HELD_METERS["speech"] - CHARS
 CASES = [
@@ -98,6 +110,9 @@ CASES = [
     Case("azure_openai", SPEECH, "speech", meters=CHARS, body=SAY),
     Case("elevenlabs", SPEECH, "speech", meters=UTTERED, body=SAY | {"voice": VOICE_ID}),
     Case("elevenlabs", SPEECH, "speech", meters=CHARS, body=SAY | {"voice": VOICE_ID}),
+    # Size and quality left to the model: held at the largest picture at the dearest quality.
+    Case("openai", IMAGES, "image", body={"prompt": TEXT}),
+    Case("openai", IMAGE_EDITS, "image", body=EDIT),
 ]
 REGION = "eu-west-1"  # the Region-scoped entries price it, at ten times the entry without Regions
 
@@ -119,6 +134,8 @@ def _entry(case: Case, *, regional: bool, tier: bool) -> str:
         "price_multiplier": "15" if regional else "1.5",
         "limits": {"max_output_tokens": LIMIT},
     }
+    if case.mode == "image":
+        raw["limits"] = {"image_output": {"patches": PATCHES, "multipliers": MULTIPLIERS}}
     if regional:
         raw["regions"] = [REGION]
     if tier:
@@ -149,20 +166,38 @@ def _models(regional: bool, default: int | None) -> str:
 
 
 async def _post(s: Stack, case: Case, key: str, extra: Mapping[str, object]) -> int:
-    if case.path != TRANSCRIPTIONS:
+    if case.path not in (TRANSCRIPTIONS, IMAGE_EDITS):
         body = dict(case.body) | {"model": case.alias} | dict(extra)
         response = await s.post(case.path, body, key=key)
     else:
         form = {"model": case.alias} | {
             k: str(v) for k, v in (dict(case.body) | dict(extra)).items()
         }
+        files = (
+            [("image[]", ("a.png", PICTURE, "image/png"))] * 2
+            if case.path == IMAGE_EDITS
+            else [("file", ("a.wav", wav(float(SECONDS)), "audio/wav"))]
+        )
         response = await s.client.post(
-            case.path,
-            files={"file": ("a.wav", wav(float(SECONDS)), "audio/wav")},
-            data=form,
-            headers={"Authorization": f"Bearer {key}"},
+            case.path, files=files, data=form, headers={"Authorization": f"Bearer {key}"}
         )
     return response.status_code
+
+
+def _pictures(case: Case) -> tuple[int, int]:
+    """The pictures an image case sends, and the output tokens of those it asks for."""
+    if case.mode != "image":
+        return 0, 0
+    size, quality = str(case.body.get("size", "2880x2880")), case.body.get("quality")
+    width, height = (int(edge) for edge in size.split("x"))
+    qualities = PATCHES if quality is None else [str(quality)]
+    each = max(
+        calculator_tokens(PATCHES[q], float(MULTIPLIERS.get(q, "1")), width, height)
+        for q in qualities
+    )
+    count = case.body.get("n", 1)
+    assert isinstance(count, int)
+    return (2 if case.path == IMAGE_EDITS else 0), count * each
 
 
 def _forwarded_ceiling(s: Stack, case: Case) -> int | None:
@@ -178,8 +213,13 @@ def _forwarded_ceiling(s: Stack, case: Case) -> int | None:
 def _answers(case: Case, ceiling: int | None) -> list[Script]:
     """Answers whose usage is as large as what was sent allows."""
     out = LIMIT if ceiling is None else ceiling
+    pictures, made = _pictures(case)
     usage = FakeUsage(
-        input_tokens=WORDS, output_tokens=out, audio_seconds=SECONDS, characters=len(TEXT)
+        input_tokens=WORDS,
+        output_tokens=made or out,
+        audio_seconds=SECONDS,
+        characters=len(TEXT),
+        image_input_tokens=pictures * PICTURE_INPUT_TOKENS,
     )
     if case.path != TRANSCRIPTIONS or case.provider == "azure_speech":
         return [Script(usage=usage)]
@@ -206,11 +246,14 @@ async def _covered(  # noqa: PLR0913, PLR0917 - one case row
         settled = s.observer.settled[-1]
         assert 0 < settled.charged.nano <= settled.hold.nano, (case.alias, extra)
         assert _forwarded_ceiling(s, case) == ceiling, (case.alias, extra)
+    pictures, made = _pictures(case)
     sent = Sent(
         ceiling,
         text_tokens=WORDS if case.body else 0,
         characters=len(TEXT),
         audio_seconds=SECONDS if case.mode == "transcription" else Decimal(0),
+        pictures=pictures,
+        picture_tokens=made,
     )
     held = Decimal(s.observer.settled[-1].hold.nano) / 10**9
     assert held >= most_billed(entry, sent), (case.alias, extra)

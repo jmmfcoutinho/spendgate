@@ -10,7 +10,6 @@ lives here.
 
 import json
 import re
-import secrets
 from collections.abc import Collection, Mapping
 from functools import partial
 from typing import NoReturn
@@ -20,7 +19,9 @@ from spendgate.core.cost import Usage
 from spendgate.core.errors import Refusal
 from spendgate.core.sent import Sent
 from spendgate.providers import openai_fields as fields
+from spendgate.providers import openai_images as images
 from spendgate.providers.cache_control import check_cache_control
+from spendgate.providers.forms import form
 from spendgate.providers.port import (
     CleanRequest,
     Json,
@@ -37,7 +38,7 @@ RESPONSES = "/v1/responses"
 EMBEDDINGS = "/v1/embeddings"
 TRANSCRIPTIONS = "/v1/audio/transcriptions"
 SPEECH = "/v1/audio/speech"
-ENDPOINTS = frozenset({CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH})
+ENDPOINTS = frozenset({CHAT, RESPONSES, EMBEDDINGS, TRANSCRIPTIONS, SPEECH, *images.ENDPOINTS})
 
 
 def _refuse(param: str, why: str) -> NoReturn:
@@ -380,6 +381,8 @@ def check(
         _transcription(body, files)
     elif endpoint == SPEECH:
         _speech(body)
+    elif endpoint in images.ENDPOINTS:
+        images.check(endpoint, body, files)
     else:
         _refuse("endpoint", "is not an OpenAI endpoint")
 
@@ -389,6 +392,7 @@ def check(
 _ALLOWED: Mapping[str, frozenset[str]] = {
     CHAT: _CHAT_KEYS, RESPONSES: _RESPONSES_KEYS, EMBEDDINGS: _EMBEDDING_KEYS,
     TRANSCRIPTIONS: _TRANSCRIPTION_KEYS, SPEECH: _SPEECH_KEYS,
+    images.GENERATIONS: images.GENERATION_KEYS, images.EDITS: images.EDIT_KEYS,
 }  # fmt: skip
 
 
@@ -428,6 +432,8 @@ def encode(req: CleanRequest, model: str) -> tuple[str, bytes]:
     """Content type and bytes of the upstream body, shared by OpenAI and Azure OpenAI."""
     if req.endpoint == TRANSCRIPTIONS:
         return multipart({**rebuild(req), "model": model}, req.files["file"])
+    if req.endpoint == images.EDITS:
+        return form({**rebuild(req), "model": model}, images.edit_parts(req.files))
     return "application/json", with_field(req.wire or render(req).wire, "model", model)
 
 
@@ -444,21 +450,7 @@ def multipart(fields: Body, audio: bytes) -> tuple[str, bytes]:
         container = measure(audio).container
     except AudioError as exc:
         raise Untranslatable(str(exc), "file") from exc
-    boundary = secrets.token_hex(16)
-    chunks: list[bytes] = []
-    for name, value in fields.items():
-        for v in _as_list(value):
-            text = str(v).lower() if isinstance(v, bool) else str(v)
-            chunks.append(_part(boundary, name, "", text.encode()))
-    file_head = f'; filename="audio.{container}"\r\nContent-Type: application/octet-stream'
-    chunks.append(_part(boundary, "file", file_head, audio))
-    chunks.append(f"--{boundary}--\r\n".encode())
-    return f"multipart/form-data; boundary={boundary}", b"".join(chunks)
-
-
-def _part(boundary: str, name: str, extra: str, data: bytes) -> bytes:
-    head = f'--{boundary}\r\nContent-Disposition: form-data; name="{name}"{extra}\r\n\r\n'
-    return head.encode() + data + b"\r\n"
+    return form(fields, [("file", f"audio.{container}", "application/octet-stream", audio)])
 
 
 def speech_usage(body: Body) -> Usage | None:

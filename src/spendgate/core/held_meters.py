@@ -22,12 +22,16 @@ INPUT_METERS = (
 OUTPUT_METERS = ("output_per_mtok", "reasoning_per_mtok", "audio_output_per_mtok")
 AUDIO_TOKEN_METERS = ("audio_input_per_mtok", "cached_audio_input_per_mtok")
 TEXT_MODES = ("chat", "responses", "messages")
+# Mode image only (ADR-0065): the hold prices input at the dearest of these and the input meters,
+# and the pictures it makes, counted from `limits.image_output`, at the dearest of the output ones.
+IMAGE_INPUT_METERS = ("image_input_per_mtok",)
+IMAGE_OUTPUT_METERS = ("image_output_per_mtok",)
 
 _AUDIO_METERS = frozenset({*AUDIO_TOKEN_METERS, "audio_input_per_minute"})
 _TEXT = frozenset({*INPUT_METERS, *OUTPUT_METERS}) | _AUDIO_METERS
 _SPEECH_TOKENS = frozenset({*INPUT_METERS, *OUTPUT_METERS})
-# `per_image` is in no mode: no adapter reads a billed image count back, and the hold counts only
-# the images a request carries, never the ones a model generates.
+# `per_image` is in no mode: no adapter reads a billed image count back. Pictures a model makes are
+# billed by token (mode image).
 HELD_METERS: Mapping[str, frozenset[str]] = {
     "chat": _TEXT,
     "responses": _TEXT,
@@ -35,6 +39,7 @@ HELD_METERS: Mapping[str, frozenset[str]] = {
     "embedding": frozenset(INPUT_METERS),
     "transcription": _TEXT,
     "speech": _SPEECH_TOKENS | {"per_1k_characters"},
+    "image": frozenset({"input_per_mtok", *IMAGE_INPUT_METERS, *IMAGE_OUTPUT_METERS}),
 }
 
 

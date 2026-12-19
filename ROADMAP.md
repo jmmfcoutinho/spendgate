@@ -10,7 +10,9 @@ would change public behaviour gets an ADR first (see [CONTRIBUTING.md](CONTRIBUT
   OpenAI-shaped endpoint needs catalog entries and configuration rather than a new adapter.
 - More dedicated providers where the OpenAI shape does not fit, such as Mistral.
 - OpenAI Realtime speech adapter, with its catalog entries.
-- Batch APIs and image-generation pricing.
+- Batch APIs.
+- Image generation with Gemini's image models (issue #202), through the OpenAI Images shape that
+  GPT Image already uses (ADR-0065).
 - Cross-model fallback (hold on the union of budgets at the dearest price). Failover today is only
   between deployments of the same catalog id.
 - Image ceilings per `detail` level (low, high, original), so a low-detail image is not held at

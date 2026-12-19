@@ -91,6 +91,36 @@ def by_mode(mode: str, meters: dict[str, str], *, keep_limits: bool = False) -> 
     return apply
 
 
+IMAGE = {"input_per_mtok": "5", "image_input_per_mtok": "8", "image_output_per_mtok": "30"}
+IMAGE_LIMITS: dict[str, object] = {
+    "ok": {"image_output": {"patches": {"low": 16, "max": 96}, "multipliers": {"low": "4.2"}}},
+    "no multipliers": {"image_output": {"patches": {"high": 96}}},
+    "no limits": None,
+    "no patches": {"image_output": {"multipliers": {"low": "2"}}},
+    "empty patches": {"image_output": {"patches": {}}},
+    "unknown quality": {"image_output": {"patches": {"ultra": 16}}},
+    "auto quality": {"image_output": {"patches": {"auto": 16}}},
+    "zero patches": {"image_output": {"patches": {"low": 0}}},
+    "string patches": {"image_output": {"patches": {"low": "16"}}},
+    "zero multiplier": {"image_output": {"patches": {"low": 16}, "multipliers": {"low": "0"}}},
+    "float multiplier": {"image_output": {"patches": {"low": 16}, "multipliers": {"low": 4.2}}},
+    "extra key": {"image_output": {"patches": {"low": 16}, "sizes": ["1024x1024"]}},
+    "with a text ceiling": {"max_output_tokens": 5, "image_output": {"patches": {"low": 16}}},
+}
+
+
+def image_with(limits: object) -> Mutation:
+    def apply(d: dict[str, object]) -> None:
+        model(d).update(mode="image", meters=dict(IMAGE))
+        model(d).pop("long_context")
+        if limits is None:
+            model(d).pop("limits")
+        else:
+            model(d)["limits"] = limits
+
+    return apply
+
+
 MUTATIONS: dict[str, Mutation] = {
     "unchanged": lambda d: None,
     "version 2": lambda d: d.__setitem__("catalog_version", 2),
@@ -188,6 +218,12 @@ MUTATIONS: dict[str, Mutation] = {
     "speech per chars": by_mode("speech", {"per_1k_characters": "1"}),
     "speech per audio token": by_mode("speech", {"audio_output_per_mtok": "1"}),
     "speech neither": by_mode("speech", {"input_per_mtok": "1"}),
+    **{f"image {name}": image_with(limits) for name, limits in IMAGE_LIMITS.items()},
+    "image without prompt meter": by_mode("image", {"image_output_per_mtok": "1"}),
+    "image without picture meter": by_mode("image", {"input_per_mtok": "1"}),
+    "chat with image_output": put(
+        "limits", {"max_output_tokens": 5, "image_output": {"patches": {"low": 16}}}
+    ),
     "long_context missing key": lambda d: sub(d, "long_context").pop("output_multiplier"),
     "long_context zero threshold": lambda d: sub(d, "long_context").__setitem__(
         "threshold_input_tokens", 0
@@ -211,6 +247,7 @@ BASES: dict[str, dict[str, str]] = {
     "transcription": {"audio_input_per_minute": "1"},
     "speech": {"per_1k_characters": "1"},
     "speech ": {"audio_output_per_mtok": "1"},
+    "image": {"input_per_mtok": "1", "image_output_per_mtok": "1"},
 }
 # Every mode with every meter, with and without a ceiling (M-25, M-26), on both kinds of id (M-27).
 MUTATIONS |= {
@@ -282,6 +319,11 @@ def test_the_models_are_deliberately_stricter_on_provider_slugs_and_duplicates()
     put("id", "vertex/m")(doc)
     assert schema_accepts(doc)
     assert not models_accept(doc)
+    # Nor which qualities a multiplier may name: only those with patches.
+    stray = base()
+    image_with({"image_output": {"patches": {"low": 16}, "multipliers": {"high": "2"}}})(stray)
+    assert schema_accepts(stray)
+    assert not models_accept(stray)
     twice = base()
     twice["models"] = [copy.deepcopy(model(base())), copy.deepcopy(model(base()))]
     assert schema_accepts(twice)

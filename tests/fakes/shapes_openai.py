@@ -167,3 +167,33 @@ class Speech(Embeddings):
     def reply(self, ctx: Ctx) -> Reply:
         # Raw audio bytes, no usage: speech is billed by characters measured by the gateway.
         return Reply("audio/mpeg", b"ID3\x00fake-audio")
+
+
+class Images(Embeddings):
+    """Both Images endpoints: one picture per `n` (1 for a form), usage split as OpenAI reports it
+    (`input_tokens_details`), every output token a picture's."""
+
+    name = "openai_images"
+    suffix = "/images/generations"
+
+    def matches(self, path: str) -> bool:
+        return path.endswith(("/images/generations", "/images/edits"))
+
+    def reply(self, ctx: Ctx) -> Reply:
+        u = _usage(ctx)
+        n = ctx.body.get("n", 1)
+        body: dict[str, object] = {
+            "created": 1,
+            "data": [{"b64_json": "iVBORw0KGgo="} for _ in range(n if isinstance(n, int) else 1)],
+        }
+        if ctx.script.final_usage:
+            body["usage"] = {
+                "input_tokens": u.input_tokens + u.image_input_tokens,
+                "input_tokens_details": {
+                    "text_tokens": u.input_tokens,
+                    "image_tokens": u.image_input_tokens,
+                },
+                "output_tokens": u.output_tokens,
+                "total_tokens": u.input_tokens + u.image_input_tokens + u.output_tokens,
+            }
+        return Reply(JSON, dumps(body))

@@ -6,7 +6,7 @@
     "transcription usage (tokens and duration), speech fields": "https://developers.openai.com/api/reference/resources/audio",
     "responses usage": "OpenAI Responses reference; same fields as tests/fakes/shapes_openai.py",
     "errors": "OpenAI error object {error:{message,type,param,code}}",
-  "service_tier": "added 2026-12-02 (M-46) as the live captures below carry it: on a plain answer, on every chat chunk, `auto` on response.created and the tier used on the terminal Responses event"
+    "service_tier": "added 2026-12-02 (M-46) as the live captures below carry it: on a plain answer, on every chat chunk, `auto` on response.created and the tier used on the terminal Responses event"
   },
   "live": {
     "recorded_on": "2026-11-25",
@@ -20,5 +20,13 @@
     },
     "scrubbed": "response, item and message ids replaced with fakes of the same format; the reasoning item's encrypted_content replaced with a placeholder; no request or organisation ids were kept (response headers were not recorded)"
   },
-  "secrets": "none; all ids and text are placeholders or the model's 'OK'"
+  "secrets": "none; all ids and text are placeholders or the model's 'OK'",
+  "live_images": {
+    "recorded_on": "2026-12-18",
+    "kind": "captured from the live API (api.openai.com, issue #202) with a direct request, not through the gateway",
+    "files": {
+      "images_generation_live.json": "gpt-image-2.6-flare, POST /v1/images/generations, a short prompt (14 text tokens), quality low, size 1024x1024, n 1"
+    },
+    "scrubbed": "the picture's b64_json cut to the PNG signature, encrypted_edit_state and generation_id replaced with placeholders; response headers were not recorded"
+  }
 }

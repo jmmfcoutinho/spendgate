@@ -15,6 +15,7 @@ from spendgate.core.outcomes import Least
 from spendgate.core.sent import Sent
 from spendgate.providers import billing
 from spendgate.providers import openai_fields as fields
+from spendgate.providers import openai_images as images
 from spendgate.providers import openai_shapes as shapes
 from spendgate.providers import openai_usage as wire
 from spendgate.providers.cache_control import ONE_HOUR_PRICE
@@ -27,6 +28,7 @@ from spendgate.providers.port import (
     UpstreamError,
     UpstreamRequest,
     UpstreamResponse,
+    load_json,
     never_raises_error,
     never_raises_least,
     never_raises_response,
@@ -111,6 +113,7 @@ class OpenAIWire:
 
     name: str  # the provider slug, set by each adapter
     _takes_thinking = True  # `thinking` on chat; Azure OpenAI does not take it
+    _serves_images = True  # the Images API; Azure OpenAI image prices are not read (ADR-0065)
 
     def __init__(self, *, remote_ok: bool = False) -> None:
         self._remote_ok = remote_ok  # config: may image parts be remote URLs (provider fetches)
@@ -127,6 +130,8 @@ class OpenAIWire:
 
     def _check(self, req: CleanRequest) -> None:
         """The allowlist, which `translate` checks again; raises `Untranslatable`."""
+        if req.endpoint in images.ENDPOINTS and not self._serves_images:
+            raise Untranslatable(f"images are not served by {self.name}", "endpoint")
         shapes.check(req.endpoint, req.body, req.files, remote_ok=self._remote_ok)
         if "thinking" in req.body and not self._takes_thinking:
             raise Untranslatable(f"thinking is not supported by {self.name}", "thinking")
@@ -160,6 +165,9 @@ class OpenAIWire:
         if req.endpoint == shapes.SPEECH:  # audio bytes carry no usage: billed by input characters
             ok = HTTPStatus.OK <= response.status < HTTPStatus.MULTIPLE_CHOICES
             return shapes.speech_usage(req.body) if ok else None
+        if req.endpoint in images.ENDPOINTS:  # pictures: their own usage shape (ADR-0065)
+            body = load_json(response.body)
+            return images.usage(body.get("usage")) if isinstance(body, Mapping) else None
         return wire.usage_of(response, req.endpoint)
 
     @never_raises_error

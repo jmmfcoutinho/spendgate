@@ -26,7 +26,8 @@ out, no HTTP client.
 Rules the pipeline relies on:
 
 - **Usage is normalised into core `Usage`:** cached and cache-write tokens are subsets of
-  `input_tokens`, reasoning tokens a subset of `output_tokens`, audio counters separate. If you
+  `input_tokens`, reasoning tokens a subset of `output_tokens`, audio counters separate, and so
+  are picture counters (`image_input_tokens`, `image_output_tokens`, mode `image`, ADR-0065). If you
   cannot tell, resolve to the dearer meter. Return `None` when usage is missing: the pipeline then
   charges the full hold. Never invent a number: a required counter (input and output tokens, or
   whatever the meter bills) that is absent makes the usage `None`, not 0. Optional counters

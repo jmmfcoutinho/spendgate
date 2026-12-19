@@ -10,6 +10,7 @@ from datetime import UTC, date, datetime
 from typing import Protocol, Unpack, runtime_checkable
 
 from spendgate.config import Settings
+from spendgate.core.cost import Usage
 from spendgate.core.errors import ErrorCode
 from spendgate.core.outcomes import Outcome
 from spendgate.gateway.logs import KEY_PREFIX_LEN, log_call, log_event, log_internal
@@ -40,6 +41,15 @@ _OTHER = "other"
 # mint unbounded series.
 LEDGER_OPS = frozenset({"hold", "settle", "release", "renew"})
 HEARTBEAT_STEPS = frozenset({"renew_leases", "watch_streams", "sweep"})
+
+
+def _tokens_in(usage: Usage) -> int:
+    """Input tokens as the ledger records them: a picture's with the text (ADR-0065)."""
+    return usage.input_tokens + usage.image_input_tokens
+
+
+def _tokens_out(usage: Usage) -> int:
+    return usage.output_tokens + usage.image_output_tokens
 
 
 class GatewayObserver:
@@ -77,7 +87,7 @@ class GatewayObserver:
         if event.charged.nano > event.hold.nano:
             m.record_overrun(scope=scope)
         if usage is not None:
-            tokens = {"input": usage.input_tokens, "output": usage.output_tokens}
+            tokens = {"input": _tokens_in(usage), "output": _tokens_out(usage)}
             for kind, n in (*tokens.items(), ("cached", usage.cached_input_tokens)):
                 if n:
                     m.tokens.inc(n, kind=kind)
@@ -104,8 +114,8 @@ class GatewayObserver:
             model=event.model,
             deployment=event.deployment,
             outcome=event.outcome,
-            input_tokens=usage.input_tokens if usage else 0,
-            output_tokens=usage.output_tokens if usage else 0,
+            input_tokens=_tokens_in(usage) if usage else 0,
+            output_tokens=_tokens_out(usage) if usage else 0,
             cost=event.charged,
             latency_ms=event.latency_ms,
             http_status=event.http_status,
