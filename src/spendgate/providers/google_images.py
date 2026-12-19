@@ -170,18 +170,29 @@ def answer(chunk: Mapping[str, Json], created: int, usage: Usage | None) -> Json
     return body
 
 
-def _text_made(meta: Mapping[str, Json]) -> int | None:
-    """Candidate tokens the details call TEXT; None when the details are malformed."""
+def _text_made(meta: Mapping[str, Json], candidates: int) -> int | None:
+    """Candidate tokens the details call TEXT; None when the details are malformed or add up to
+    more than the candidates (one of the two counts is wrong, so neither is trusted)."""
     details = meta.get("candidatesTokensDetails", [])
     if not isinstance(details, list):
         return None
-    text = 0
+    text = total = 0
     for item in details:
         count = count_of(dig(item, "tokenCount"))
         if count is None or not isinstance(dig(item, "modality"), str):
             return None
         text += count if dig(item, "modality") == "TEXT" else 0
-    return text
+        total += count
+    return None if total > candidates else text
+
+
+def _thought_picture(chunk: Mapping[str, Json]) -> bool:
+    """Whether a thought part carries a picture (an interim one the model made while thinking)."""
+    return any(
+        dig(part, "thought") is True and dig(part, "inlineData") is not None
+        for candidate in as_list(chunk.get("candidates"))
+        for part in as_list(dig(candidate, "content", "parts"))
+    )
 
 
 def usage(chunk: Mapping[str, Json]) -> Usage | None:
@@ -189,23 +200,24 @@ def usage(chunk: Mapping[str, Json]) -> Usage | None:
 
     The prompt, pictures included, is input. Of the candidates, only what the details call TEXT is
     text output; the rest, unattributed output included, is picture output (the dearer meter).
-    Thoughts are text output and reasoning, as on chat (M-56).
+    Thoughts are text output and reasoning, as on chat, unless a thought carries a picture: then
+    they are charged at the picture price, which Google's pages do not rule out (M-56).
     """
     meta = chunk.get("usageMetadata")
     base = read_usage(meta, output_seen=has_billed_output(chunk), thinking_seen=has_thinking(chunk))
     if base is None or not isinstance(meta, Mapping):
         return None
-    text = _text_made(meta)
+    candidates = base.output_tokens - base.reasoning_tokens
+    text = _text_made(meta, candidates)
     if text is None:
         return None
-    candidates = base.output_tokens - base.reasoning_tokens
-    text = min(text, candidates)
+    thoughts = 0 if _thought_picture(chunk) else base.reasoning_tokens
     return bounded(
         Usage(
             input_tokens=base.input_tokens,
-            output_tokens=text + base.reasoning_tokens,
+            output_tokens=text + thoughts,
             cached_input_tokens=base.cached_input_tokens,
-            reasoning_tokens=base.reasoning_tokens,
-            image_output_tokens=candidates - text,
+            reasoning_tokens=thoughts,
+            image_output_tokens=candidates - text + base.reasoning_tokens - thoughts,
         )
     )

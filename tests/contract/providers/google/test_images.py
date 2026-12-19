@@ -238,13 +238,44 @@ def test_m56_only_output_the_details_call_text_is_charged_at_the_text_price() ->
     meta: dict[str, Json] = {
         "promptTokenCount": 9,
         "candidatesTokenCount": 1200,
-        "candidatesTokensDetails": [
-            {"modality": "IMAGE", "tokenCount": 1120},
-            {"modality": "TEXT", "tokenCount": 5000},  # more than the candidates: capped
-        ],
+        "candidatesTokensDetails": [{"modality": "TEXT", "tokenCount": 30}],
     }
     got = provider().usage(image_request({"prompt": "x"}), _answer(meta))
-    assert got == Usage(input_tokens=9, output_tokens=1200, image_output_tokens=0)
-    meta["candidatesTokensDetails"] = [{"modality": "TEXT", "tokenCount": 30}]
-    got = provider().usage(image_request({"prompt": "x"}), _answer(meta))
     assert got == Usage(input_tokens=9, output_tokens=30, image_output_tokens=1170)
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        [{"modality": "IMAGE", "tokenCount": 1120}, {"modality": "TEXT", "tokenCount": 5000}],
+        [{"modality": "IMAGE", "tokenCount": 1300}],  # more pictures than candidates
+    ],
+)
+def test_m56_details_that_add_up_to_more_than_the_candidates_cost_the_full_hold(
+    details: list[Json],
+) -> None:
+    meta: dict[str, Json] = {
+        "promptTokenCount": 9,
+        "candidatesTokenCount": 1200,
+        "candidatesTokensDetails": details,
+    }
+    assert provider().usage(image_request({"prompt": "x"}), _answer(meta)) is None
+
+
+def test_m56_thoughts_that_carry_a_picture_are_charged_at_the_picture_price() -> None:
+    thought = {"inlineData": {"mimeType": "image/png", "data": "AAAA"}, "thought": True}
+    final = {"inlineData": {"mimeType": "image/png", "data": "BBBB"}}
+    chunk = {
+        "candidates": [{"content": {"parts": [thought, final]}, "finishReason": "STOP"}],
+        "usageMetadata": {
+            "promptTokenCount": 9,
+            "candidatesTokenCount": 1120,
+            "thoughtsTokenCount": 700,
+            "candidatesTokensDetails": [{"modality": "IMAGE", "tokenCount": 1120}],
+        },
+    }
+    raw = UpstreamResponse(200, {}, json.dumps(chunk).encode())
+    got = provider().usage(image_request({"prompt": "x"}), raw)
+    assert got == Usage(input_tokens=9, image_output_tokens=1820)
+    body = json.loads(provider().response(image_request({"prompt": "x"}), raw).body)
+    assert body["data"] == [{"b64_json": "BBBB"}]  # the thought picture is not the answer
