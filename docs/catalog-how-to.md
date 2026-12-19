@@ -46,7 +46,7 @@ The rules that trip people up:
   the key sets.
 - **Only meters the hold counts.** A meter the mode does not hold is a load error, even at price
   `"0"`: output meters on an embedding, characters outside speech, minutes on speech, `per_image`
-  anywhere, or speech priced per character and per token at once
+  anywhere, image meters outside mode `image`, or speech priced per character and per token at once
   ([catalog schema](catalog-schema.md#meters)).
 - **Anthropic entries price cache writes.** `cache_write_per_mtok` is required there. Only its
   presence is checked: give the 1-hour price (twice the input price), because callers choose the

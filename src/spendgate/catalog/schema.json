@@ -81,16 +81,40 @@
         "audio_input_per_minute": { "$ref": "#/$defs/decimal" },
         "audio_granularity_seconds": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "default": 1, "description": "Audio duration is rounded UP to a multiple of this many seconds (min one unit)." },
         "per_1k_characters": { "$ref": "#/$defs/decimal" },
-        "per_image": { "$ref": "#/$defs/decimal" }
+        "per_image": { "$ref": "#/$defs/decimal" },
+        "image_input_per_mtok": { "$ref": "#/$defs/decimal", "description": "Mode image: the tokens of a reference picture or mask (ADR-0065)." },
+        "image_output_per_mtok": { "$ref": "#/$defs/decimal", "description": "Mode image: the tokens of the pictures made (ADR-0065)." }
       }
     },
+    "image_output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["patches"],
+      "description": "Mode image: the parameters of OpenAI's GPT Image token calculator for this model (M-55, ADR-0065). A quality without patches is refused.",
+      "properties": {
+        "patches": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/quality" },
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+          "description": "Patches along the longer edge, by quality."
+        },
+        "multipliers": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/quality" },
+          "additionalProperties": { "$ref": "#/$defs/multiplier" },
+          "description": "What the calculator multiplies a quality's count by, rounding up; absent means 1. Only qualities with patches."
+        }
+      }
+    },
+    "quality": { "enum": ["low", "medium", "high", "xhigh", "max"] },
     "entry": {
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "mode", "currency", "effective_from", "source_url", "verified", "meters"],
       "properties": {
         "id": { "type": "string", "pattern": "^[a-z][a-z0-9_]*/[A-Za-z0-9][A-Za-z0-9._:/-]*$", "description": "provider-slug/model, as the caller names it." },
-        "mode": { "enum": ["chat", "responses", "messages", "embedding", "transcription", "speech"] },
+        "mode": { "enum": ["chat", "responses", "messages", "embedding", "transcription", "speech", "image"] },
         "currency": { "enum": ["USD", "EUR"] },
         "effective_from": { "$ref": "#/$defs/date" },
         "source_url": { "type": "string", "format": "uri", "pattern": "^https://" },
@@ -121,7 +145,8 @@
           "properties": {
             "max_output_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
             "context_window": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
-            "max_image_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." }
+            "max_image_tokens": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807, "description": "Input tokens held per image part: the most the model bills for one image, from a cited provider page. Unset means the estimator's default, 61000 (the largest documented per-image cost plus 25 percent); a value may only lower it with a source." },
+            "image_output": { "$ref": "#/$defs/image_output" }
           }
         },
         "deprecation_date": { "$ref": "#/$defs/date", "description": "First day the model is refused (the provider's shutdown date). Unset means no known end." }
@@ -199,6 +224,26 @@
         {
           "if": { "properties": { "mode": { "const": "speech" } } },
           "then": { "properties": { "meters": { "anyOf": [{ "required": ["per_1k_characters"] }, { "required": ["audio_output_per_mtok"] }] } } }
+        },
+        {
+          "description": "Mode image prices the prompt, the pictures read and the pictures made, and nothing else (M-55, ADR-0065); no other mode prices pictures by the token.",
+          "if": { "properties": { "mode": { "const": "image" } } },
+          "then": {
+            "required": ["limits"],
+            "properties": {
+              "limits": { "required": ["image_output"] },
+              "meters": {
+                "required": ["input_per_mtok", "image_output_per_mtok"],
+                "propertyNames": { "enum": ["input_per_mtok", "image_input_per_mtok", "image_output_per_mtok", "audio_granularity_seconds"] }
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "meters": { "properties": { "image_input_per_mtok": false, "image_output_per_mtok": false } },
+              "limits": { "properties": { "image_output": false } }
+            }
+          }
         }
       ]
     }
