@@ -7,6 +7,7 @@ import pytest
 from spendgate.core.catalog import PriceEntry
 from spendgate.core.catalog_types import Strict
 from spendgate.core.errors import ErrorCode, Refusal
+from spendgate.core.estimate import RequestKind, estimate
 from spendgate.core.image_output import (
     LARGEST,
     QUALITIES,
@@ -155,3 +156,28 @@ def test_m55_an_image_entry_does_not_load_without_its_calculator_parameters() ->
         PriceEntry.model_validate(
             entry | {"mode": "chat", "meters": chat, "limits": {"max_output_tokens": 5}}
         )
+
+
+def test_m55_an_edit_holds_its_prompt_and_pictures_once_per_picture_made() -> None:
+    # OpenAI bills an edit's input once per picture made (one picture, n 2: twice its picture
+    # tokens and twice the prompt's text, 2026-12-18). A long prompt makes the text count.
+    entry = PriceEntry.model_validate(
+        {
+            "id": "openai/gpt-image-test", "mode": "image", "currency": "USD",
+            "effective_from": "2026-12-18", "source_url": "https://example.test/p",
+            "verified": True, "meters": {"input_per_mtok": "5", "image_input_per_mtok": "8",
+                                         "image_output_per_mtok": "30"},
+            "limits": {"image_output": {"patches": {"low": 16}}, "max_image_tokens": 1920},
+        }
+    )  # fmt: skip
+    body: dict[str, object] = {
+        "prompt": "a blue house by a river " * 400, "size": "1024x1024", "quality": "low",
+        "image": b"\x89PNG\r\n\x1a\n" + bytes(64), "mask": b"\x89PNG\r\n\x1a\n" + bytes(64),
+    }  # fmt: skip
+    once, twice = (estimate(RequestKind.IMAGE, body | {"n": n}, entry=entry) for n in (1, 2))
+    assert not isinstance(once, Refusal) and not isinstance(twice, Refusal)
+    pictures = 2 * 1920  # the picture and the mask
+    assert once.input_tokens > pictures + 2_000  # the prompt is most of it
+    # All of it twice but the request's fixed allowance (a few tokens, held once): the prompt held
+    # once would leave `twice` thousands of tokens short.
+    assert twice.input_tokens >= 2 * once.input_tokens - 32

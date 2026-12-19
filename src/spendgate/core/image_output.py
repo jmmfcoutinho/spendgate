@@ -3,12 +3,13 @@
 OpenAI bills GPT Image output per token and publishes no table of tokens per size and quality: the
 image generation guide computes them in a calculator (developers.openai.com/api/docs/guides/
 image-generation, "Calculating costs", its script `GptImageTokenCalculator`, read 2026-12-18). A
-quality's patch count `o` runs along the longer edge and `round(o * short / long)` (half to even)
-along the shorter; their product times `(2,000,000 + width * height) / 4,000,000`, rounded up, is
-the count, which GPT Image 2.6 multiplies per quality and rounds up again. The patch counts and the
-multipliers are catalog data per model (`limits.image_output`); the rule and the sizes the Images
-API accepts are here. The guide calls the count an estimate ("The models can use different token
-counts for the same quality setting"), so the hold adds the safety margin to it. Pure: no I/O.
+quality's patch count `o` runs along the longer edge and `round(o * short / long)` along the
+shorter (the API rounds an exact half to even; the hold rounds it up, at or above either reading);
+their product times `(2,000,000 + width * height) / 4,000,000`, rounded up, is the count, which GPT
+Image 2.6 multiplies per quality and rounds up again. The patch counts and the multipliers are
+catalog data per model (`limits.image_output`); the rule and the sizes the Images API accepts are
+here. The guide calls the count an estimate ("The models can use different token counts for the
+same quality setting"), so the hold adds the safety margin to it. Pure: no I/O.
 """
 
 import re

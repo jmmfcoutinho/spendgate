@@ -237,6 +237,8 @@ def test_m14_every_bundled_entry_holds_at_least_the_documented_image_cost() -> N
             assert image_tokens(e) >= IMAGE_TOKEN_MINIMUM[e.provider], e.id
         elif e.mode == "image":
             assert image_tokens(e) >= GPT_IMAGE_MEASURED_PICTURE_TOKENS * 5 // 4, e.id
+    assert DEFAULT_IMAGE_TOKENS >= LARGEST_DOCUMENTED_IMAGE_TOKENS
+    assert max(IMAGE_TOKEN_MINIMUM.values()) <= DEFAULT_IMAGE_TOKENS
 
 
 def test_m55_every_bundled_image_entry_prices_every_quality_its_model_offers() -> None:
@@ -249,8 +251,6 @@ def test_m55_every_bundled_image_entry_prices_every_quality_its_model_offers() -
             wide = e.model.startswith(("gpt-image-2.6", "gpt-image-2.5"))
             offered = {"low", "medium", "high"} | ({"xhigh", "max"} if wide else set())
             assert set(e.limits.image_output.patches) == offered, e.id
-    assert DEFAULT_IMAGE_TOKENS >= LARGEST_DOCUMENTED_IMAGE_TOKENS
-    assert max(IMAGE_TOKEN_MINIMUM.values()) <= DEFAULT_IMAGE_TOKENS
 
 
 def test_bundled_free_statuses_follow_the_seed_blocks() -> None:

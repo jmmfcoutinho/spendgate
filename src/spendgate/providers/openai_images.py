@@ -60,8 +60,8 @@ def _only(body: Body, allowed: frozenset[str]) -> None:
 
 
 def _compression(value: Json) -> None:
-    if isinstance(value, str) and value.isascii() and value.isdigit():
-        value = int(value)  # a form field
+    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 3:  # noqa: PLR2004
+        value = int(value)  # a form field; more digits are out of range, and `int` caps digits
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 100:  # noqa: PLR2004
         _refuse("output_compression", "must be an integer from 0 to 100")
 

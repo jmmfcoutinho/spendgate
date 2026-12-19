@@ -54,6 +54,7 @@ def refused(
         ({"prompt": "x" * 32_001}, "prompt"),
         ({"background": ["opaque"]}, "background"),  # a list is refused, not a crash
         ({"output_format": {"png": 1}}, "output_format"),
+        ({"output_compression": "9" * 5_000}, "output_compression"),  # past `int`'s digit cap
     ],
 )
 def test_m55_a_field_outside_the_allowlist_or_its_range_is_refused_before_the_hold(
