@@ -294,11 +294,30 @@ class DeploymentSpec(_Strict):
         return self.upstream or provider.upstream, tuple(relayed)
 
 
+ImageChoice = Annotated[str, Field(strict=True, min_length=1, max_length=16)]
+
+
+class ImageDefaults(_Strict):
+    """What an image request that leaves `size` or `quality` to the model (unset or `auto`) is sent
+    with and held at, in place of the largest size and dearest quality (ADR-0065). Load checks
+    each against the route's entry."""
+
+    size: ImageChoice | None = None
+    quality: ImageChoice | None = None
+
+    @model_validator(mode="after")
+    def _some(self) -> Self:
+        if self.size is None and self.quality is None:
+            raise ValueError("give size, quality or both")
+        return self
+
+
 class ModelRoute(_Strict):
     """An alias: one catalog id served by ordered deployments (fallback only within the id)."""
 
     catalog_id: Annotated[str, Field(strict=True, pattern=r"^[a-z][a-z0-9_]*/.+$")]
     deployments: Annotated[list[DeploymentSpec], Field(min_length=1)]
+    image_defaults: ImageDefaults | None = None  # image models only
 
 
 # Calls in flight per key when neither the key nor `defaults.limits` says otherwise: it bounds

@@ -2,12 +2,14 @@
 
 The model: one token per common word, 32 audio tokens a second, the characters of the input, the
 output up to the forwarded ceiling or else the entry's limit, one generated image, a minute of
-generated speech. A provider that counts otherwise is not modelled. Written apart from `core.cost`
-and `core.estimate` on purpose, from what was sent and the entry's prices alone, so a mistake there
-is not repeated here. Every meter of the catalog must be in
-`GROUP`; the tests that use this fail until a new one is (M-25).
+generated speech, `PICTURE_INPUT_TOKENS` per picture an image edit sends, and the output tokens
+of the pictures asked for by OpenAI's calculator (`calculator_tokens`). A provider that counts
+otherwise is not modelled. Written apart from `core.cost` and `core.estimate` on purpose, from
+what was sent and the entry's prices alone, so a mistake there is not repeated here. Every meter
+of the catalog must be in `GROUP`; the tests that use this fail until a new one is (M-25).
 """
 
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import ROUND_CEILING, Decimal
@@ -30,6 +32,8 @@ GROUP: Mapping[str, str] = {
     "audio_input_per_minute": "audio minutes",
     "per_1k_characters": "characters",
     "per_image": "images",
+    "image_input_per_mtok": "pictures in",
+    "image_output_per_mtok": "pictures out",
 }
 NOT_A_PRICE = frozenset({"audio_granularity_seconds"})
 PROVIDER_AUDIO_TOKENS_PER_SECOND = 32  # Gemini audio input, the higher of two documented rates
@@ -37,6 +41,20 @@ UNKNOWN_OUTPUT_TOKENS = (
     100_000  # a model's own limit when neither the request nor the entry has one
 )
 GENERATED_SECONDS = Decimal(60)  # audio a speech call may produce: no request field bounds it
+# A GPT Image input picture: the most the images-vision guide gives for one (gpt-image-1 at high
+# fidelity, 6,240 tokens, read 2026-12-18), rounded up. No figure is published for later models.
+PICTURE_INPUT_TOKENS = 6_500
+
+
+def calculator_tokens(patches: int, multiplier: float, width: int, height: int) -> int:
+    """Output tokens of one picture as the script of OpenAI's image cost calculator works them out
+    (`GptImageTokenCalculator`, read 2026-12-18), in its own floating point."""
+    longer, shorter = max(width, height), min(width, height)
+    s = patches / (longer / shorter)
+    whole = math.floor(s)
+    across = whole + whole % 2 if s - whole == 0.5 else math.floor(s + 0.5)
+    count = math.ceil(patches * across * (2e6 + width * height) / 4e6)
+    return math.ceil(count * multiplier)
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,6 +65,8 @@ class Sent:
     text_tokens: int
     characters: int
     audio_seconds: Decimal = Decimal(0)
+    pictures: int = 0  # pictures an image edit sends
+    picture_tokens: int = 0  # output tokens of the pictures asked for (`calculator_tokens`)
 
 
 def _ceil(value: Decimal) -> Decimal:
@@ -66,6 +86,8 @@ def quantities(entry: PriceEntry, sent: Sent) -> Mapping[str, Decimal]:
         "audio minutes": _ceil(audio / step) * step / 60,
         "characters": Decimal(sent.characters),
         "images": Decimal(1),  # one the model may generate; none has to be sent
+        "pictures in": Decimal(sent.pictures * PICTURE_INPUT_TOKENS),
+        "pictures out": Decimal(sent.picture_tokens),
     }
 
 
@@ -96,4 +118,5 @@ def most_billed(entry: PriceEntry, sent: Sent) -> Decimal:
     unsplit = ("audio tokens", "text") if sent.audio_seconds else ("audio tokens",)
     audio = max(line("audio minutes"), line("audio tokens", *unsplit))
     total = line("text") + line("output") + audio + line("characters") + line("images")
+    total += line("pictures in") + line("pictures out")
     return total * entry.price_multiplier

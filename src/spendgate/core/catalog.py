@@ -13,12 +13,23 @@ from decimal import Decimal
 from types import MappingProxyType
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError, model_validator
+from pydantic import Field, ValidationError, model_validator
 
 from spendgate.core.catalog_fit import merged_problem
+from spendgate.core.catalog_types import (
+    REGION,
+    IsoDate,
+    Multiplier,
+    PosInt,
+    Price,
+    RegionSlug,
+    Strict,
+    Text,
+)
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.held_meters import TEXT_MODES, meters_problem, write_fallback_problem
-from spendgate.core.money import INT64_MAX, FxSnapshot, Money, convert_to
+from spendgate.core.image_output import ImageOutput
+from spendgate.core.money import FxSnapshot, Money, convert_to
 from spendgate.core.outcomes import (
     ProviderRuleError,
     provider_free_statuses,
@@ -31,37 +42,8 @@ PROVIDERS = (
     "openai", "azure_openai", "anthropic", "bedrock", "google", "azure_speech", "elevenlabs",
 )  # fmt: skip
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-# Same patterns as schema.json, so both validators accept exactly the same strings. Pydantic's
-# `pattern` is unanchored, hence the explicit ^...$ where one is used as a field pattern.
-_DECIMAL = re.compile(r"(0|[1-9][0-9]*)(\.[0-9]+)?")
-_MULTIPLIER = re.compile(r"(0\.[0-9]*[1-9][0-9]*|[1-9][0-9]*(\.[0-9]+)?)")
 _ID = re.compile(r"[a-z][a-z0-9_]*/[A-Za-z0-9][A-Za-z0-9._:/-]*")
-_REGION = re.compile(r"[a-z0-9-]+")
 
-
-def _decimal_string(pattern: re.Pattern[str]) -> BeforeValidator:
-    def check(value: object) -> Decimal:
-        # YAML floats are rejected on purpose: 0.1 as a float is not 0.1.
-        if not isinstance(value, str) or not pattern.fullmatch(value):
-            raise ValueError("must be a quoted decimal string such as '0.012'")
-        return Decimal(value)
-
-    return BeforeValidator(check)
-
-
-def _iso_date(value: object) -> date:
-    if not isinstance(value, str) or not _DATE.fullmatch(value):
-        raise ValueError("must be a quoted YYYY-MM-DD date")
-    return date.fromisoformat(value)
-
-
-Price = Annotated[Decimal, _decimal_string(_DECIMAL)]
-Multiplier = Annotated[Decimal, _decimal_string(_MULTIPLIER)]
-IsoDate = Annotated[date, BeforeValidator(_iso_date)]
-PosInt = Annotated[int, Field(strict=True, ge=1, le=INT64_MAX)]
-Text = Annotated[str, Field(strict=True)]
-RegionSlug = Annotated[str, Field(strict=True, pattern=f"^{_REGION.pattern}$")]
 DeploymentType = Literal[
     "global", "data_zone", "regional", "standard", "batch", "flex", "priority", "provisioned"
 ]
@@ -74,7 +56,7 @@ def is_catalog_id(text: str) -> bool:
 
 def is_region_slug(text: str) -> bool:
     """A Region as `regions` and `region` must spell it (`swedencentral`, `eu-west-1`)."""
-    return _REGION.fullmatch(text) is not None
+    return REGION.fullmatch(text) is not None
 
 
 class CatalogError(ValueError):
@@ -105,11 +87,7 @@ class ModelNotPriced(LookupError):
         )
 
 
-class _Strict(BaseModel):
-    model_config = ConfigDict(frozen=True, extra="forbid")
-
-
-class Meters(_Strict):
+class Meters(Strict):
     """Per-unit prices; the unit is in the field name."""
 
     input_per_mtok: Price | None = None
@@ -126,6 +104,8 @@ class Meters(_Strict):
     audio_granularity_seconds: PosInt = 1
     per_1k_characters: Price | None = None
     per_image: Price | None = None
+    image_input_per_mtok: Price | None = None  # input pictures (ADR-0065)
+    image_output_per_mtok: Price | None = None  # pictures made
 
     @model_validator(mode="after")
     def _not_empty(self) -> Self:
@@ -140,7 +120,7 @@ class Meters(_Strict):
         return {name: price for name in prices if (price := getattr(self, name)) is not None}
 
 
-class LongContext(_Strict):
+class LongContext(Strict):
     """Whole-request multipliers once `input_tokens` strictly exceed the threshold."""
 
     threshold_input_tokens: PosInt
@@ -148,18 +128,19 @@ class LongContext(_Strict):
     output_multiplier: Multiplier
 
 
-class Limits(_Strict):
+class Limits(Strict):
     max_output_tokens: PosInt | None = None
     context_window: PosInt | None = None
     # Input tokens held per image part; unset means the estimator's conservative default.
     max_image_tokens: PosInt | None = None
+    image_output: ImageOutput | None = None  # mode image: tokens per picture (ADR-0065)
 
 
-class PriceEntry(_Strict):
+class PriceEntry(Strict):
     """One priced model version."""
 
     id: Annotated[str, Field(strict=True, pattern=f"^{_ID.pattern}$")]
-    mode: Literal["chat", "responses", "messages", "embedding", "transcription", "speech"]
+    mode: Literal["chat", "responses", "messages", "embedding", "transcription", "speech", "image"]
     currency: Literal["USD", "EUR"]
     effective_from: IsoDate
     source_url: Annotated[str, Field(strict=True, pattern=r"^https://")]
@@ -235,13 +216,20 @@ class PriceEntry(_Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
+        elif self.mode == "image":
+            if m.input_per_mtok is None or m.image_output_per_mtok is None:
+                raise ValueError("image needs input_per_mtok and image_output_per_mtok")
+            if self.limits is None or self.limits.image_output is None:
+                raise ValueError("image needs limits.image_output")  # no other bound (M-55)
+        if self.mode != "image" and self.limits is not None and self.limits.image_output:
+            raise ValueError("limits.image_output is for mode image only")
         problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
         if found := problem or write_fallback_problem(m.priced):
             raise ValueError(found)
         return self
 
 
-class _Settlement(_Strict):
+class _Settlement(Strict):
     free_statuses: tuple[Annotated[int, Field(strict=True)], ...] | None = None
 
     @model_validator(mode="after")
@@ -253,7 +241,7 @@ class _Settlement(_Strict):
         return self
 
 
-class _Document(_Strict):
+class _Document(Strict):
     catalog_version: Literal[1]
     updated: IsoDate | None = None
     providers: dict[Text, _Settlement] = Field(default_factory=dict)

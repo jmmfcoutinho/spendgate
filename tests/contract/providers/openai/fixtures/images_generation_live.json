@@ -1,0 +1,29 @@
+{
+  "created": 1797614831,
+  "background": "opaque",
+  "data": [
+    {
+      "b64_json": "iVBORw0KGgo=",
+      "encrypted_edit_state": "gAAAAAB-placeholder",
+      "generation_id": "00000000-0000-4000-8000-000000000001"
+    }
+  ],
+  "model": "gpt-image-2.6-flare",
+  "output_format": "png",
+  "quality": "low",
+  "safety_identifier": null,
+  "size": "1024x1024",
+  "usage": {
+    "input_tokens": 14,
+    "input_tokens_details": {
+      "image_tokens": 0,
+      "text_tokens": 14
+    },
+    "output_tokens": 824,
+    "output_tokens_details": {
+      "image_tokens": 824,
+      "text_tokens": 0
+    },
+    "total_tokens": 838
+  }
+}

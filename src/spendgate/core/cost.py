@@ -10,7 +10,13 @@ from decimal import ROUND_CEILING, Context, Decimal, DivisionByZero, InvalidOper
 from typing import Literal
 
 from spendgate.core.catalog import PriceEntry
-from spendgate.core.held_meters import AUDIO_TOKEN_METERS, INPUT_METERS, OUTPUT_METERS
+from spendgate.core.held_meters import (
+    AUDIO_TOKEN_METERS,
+    IMAGE_INPUT_METERS,
+    IMAGE_OUTPUT_METERS,
+    INPUT_METERS,
+    OUTPUT_METERS,
+)
 from spendgate.core.money import Money
 from spendgate.core.service_tiers import STANDARD, UNKNOWN
 
@@ -41,6 +47,8 @@ class Usage:
     "" where one was due and none could be read. `cache_write_5m_tokens` and
     `cache_write_1h_tokens` are the writes the answer says were made for 5 minutes and for 1 hour,
     together at most `cache_write_tokens`; the rest of the writes is unsplit (M-54).
+    `image_input_tokens` and `image_output_tokens` are the pictures a GPT Image call read and made,
+    apart from its text tokens (ADR-0065).
     """
 
     input_tokens: int = 0
@@ -58,6 +66,8 @@ class Usage:
     # Last, so that positional construction keeps its meaning.
     cache_write_5m_tokens: int = 0
     cache_write_1h_tokens: int = 0
+    image_input_tokens: int = 0
+    image_output_tokens: int = 0
 
     def __post_init__(self) -> None:
         _require_counts(self)
@@ -73,9 +83,10 @@ class Usage:
 
     @property
     def tokens(self) -> int:
-        """Every token, text and audio, each once (M-34). 0: billed by other units, not counted."""
+        """Every token, text, audio and image, each once (M-34). 0: billed by other units."""
         audio = self.audio_input_tokens + self.cached_audio_input_tokens + self.audio_output_tokens
-        return self.input_tokens + self.output_tokens + audio
+        images = self.image_input_tokens + self.image_output_tokens
+        return self.input_tokens + self.output_tokens + audio + images
 
 
 @dataclass(frozen=True, slots=True)
@@ -151,6 +162,8 @@ _RULES = (
     _Rule("audio_seconds", "audio_input_per_minute", _SECONDS_PER_MINUTE, None),
     _Rule("characters", "per_1k_characters", 1000, None),
     _Rule("images", "per_image", 1, None),
+    _Rule("image_input_tokens", "image_input_per_mtok", _MTOK, None),
+    _Rule("image_output_tokens", "image_output_per_mtok", _MTOK, None),
 )
 _BY_FIELD = {rule.field: rule for rule in _RULES}
 # Worst case bills each group's units at the dearest meter present in the entry.
@@ -340,9 +353,11 @@ def _audio_line(entry: PriceEntry, est: Estimate, long_tier: bool) -> list[_Line
 
 def _worst_lines(entry: PriceEntry, est: Estimate, long_tier: bool) -> list[_Line]:
     lines = _audio_line(entry, est, long_tier)
+    # The image meters are priced in mode image alone, where a picture read or made is held at
+    # the dearest of them and the text meters (ADR-0065).
     text: tuple[tuple[int, tuple[str, ...], Side], ...] = (
-        (est.input_tokens, INPUT_METERS, "in"),
-        (est.max_output_tokens, OUTPUT_METERS, "out"),
+        (est.input_tokens, INPUT_METERS + IMAGE_INPUT_METERS, "in"),
+        (est.max_output_tokens, OUTPUT_METERS + IMAGE_OUTPUT_METERS, "out"),
     )
     for count, group, side in text:
         if count == 0:

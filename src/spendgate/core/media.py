@@ -50,3 +50,16 @@ def is_remote(url: str) -> bool:
     """An http(s) URL, admitted only with `allow_remote_media`: the provider fetches it and treats
     it as an image. spendgate never fetches it, so it cannot check what the URL serves."""
     return _REMOTE.match(url) is not None
+
+
+# The picture formats the Images API takes for an edit (API reference, read 2026-12-18), by their
+# leading bytes: an upload is what its bytes are, never what its file name or part header says.
+_PICTURES = ((b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8\xff", "jpeg"))
+
+
+def picture_type(data: bytes) -> str | None:
+    """`png`, `jpeg` or `webp` from a file's leading bytes; None for anything else."""
+    for magic, kind in _PICTURES:
+        if data.startswith(magic):
+            return kind
+    return "webp" if data[:4] == b"RIFF" and data[8:12] == b"WEBP" else None
