@@ -1,0 +1,42 @@
+{
+  "_note": "Captured from the Gemini API on 2026-12-19 (issue #202), gemini-nano-banana-2.1, generateContent with responseModalities [IMAGE]; picture bytes, thought signatures and ids replaced with fakes. docs/reviews/live-gemini-images-2026-12-19.md.",
+  "candidates": [
+    {
+      "content": {
+        "parts": [
+          {
+            "inlineData": {
+              "mimeType": "image/jpeg",
+              "data": "/9j/4AAQSkZJRgABAQAAAQABAAD/2Q=="
+            },
+            "thoughtSignature": "Zml4dHVyZS10aG91Z2h0LXNpZ25hdHVyZS0x"
+          }
+        ],
+        "role": "model"
+      },
+      "finishReason": "STOP",
+      "index": 0
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 9,
+    "candidatesTokenCount": 1256,
+    "totalTokenCount": 2000,
+    "promptTokensDetails": [
+      {
+        "modality": "TEXT",
+        "tokenCount": 9
+      }
+    ],
+    "candidatesTokensDetails": [
+      {
+        "modality": "IMAGE",
+        "tokenCount": 1120
+      }
+    ],
+    "thoughtsTokenCount": 735,
+    "serviceTier": "standard"
+  },
+  "modelVersion": "gemini-nano-banana-2.1",
+  "responseId": "Fixture000000000000003"
+}

@@ -100,7 +100,7 @@ Used at `models.<name>`.
 |---|---|---|---|
 | `catalog_id` | catalog id `provider/model` | required | Catalog id, `provider/model`. One price entry prices every deployment; no entry in force means `model_not_priced`. Deployments whose Regions resolve to different entries are refused at start: route them as separate models. A route with a Vertex AI deployment or on an OpenAI data residency or FedRAMP host is priced only by entries that list its Regions. |
 | `deployments` | list of [DeploymentSpec](#deploymentspec) | required | Candidates in preference order. A throttled or unreachable one is skipped for the next, at no cost. |
-| `image_defaults` | [ImageDefaults](#imagedefaults) (optional) | unset | Image models only. What an image request that leaves `size` or `quality` to the model (unset or `auto`) is sent with and held at. Unset means such a request is held at the largest size and the dearest quality the entry prices (about 0.89 USD a picture on GPT Image 2.6). A value the client names is kept (ADR-0065). |
+| `image_defaults` | [ImageDefaults](#imagedefaults) (optional) | unset | Image models only. What an image request that leaves `size` or `quality` to the model (unset or `auto`) is sent with and held at. Unset means such a request is held at the largest size and the dearest quality the entry prices (about 0.89 USD a picture on GPT Image 2.6). A value the client names is kept (ADR-0065). Gemini image models take a size only (ADR-0066). |
 
 ## Defaults
 
@@ -228,8 +228,8 @@ Used at `models.<name>.image_defaults`.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `size` | string (optional) | unset | `WIDTHxHEIGHT` sent for a size left to the model: edges multiples of 16 and at most 3840, 655,360 to 8,294,400 pixels, a ratio of at most 3:1. Checked at start. |
-| `quality` | string (optional) | unset | Quality sent for a quality left to the model: one the route's catalog entry prices (`low`, `medium`, `high`, and on GPT Image 2.6 and 2.5 `xhigh` and `max`). Checked at start. |
+| `size` | string (optional) | unset | Size sent for a size left to the model. GPT Image: `WIDTHxHEIGHT`, edges multiples of 16 and at most 3840, 655,360 to 8,294,400 pixels, a ratio of at most 3:1. Gemini: `512`, `1K`, `2K` or `4K`, one the entry prices. Checked at start. |
+| `quality` | string (optional) | unset | Quality sent for a quality left to the model: one the route's catalog entry prices (`low`, `medium`, `high`, and on GPT Image 2.6 and 2.5 `xhigh` and `max`); none on Gemini image models. Checked at start. |
 
 ## DefaultLimits
 

@@ -13,6 +13,10 @@ All notable changes to this project are documented here. The format follows
   No key can make pictures until you add a `models:` route to a GPT Image model; a key's
   `allowed_models` then applies as usual. Consider `image_defaults` on that route: without it, a
   request that leaves size or quality to the model is held at about 0.89 USD a picture.
+- **Gemini image routes.** A `google` route may now point at a Gemini image model; until you add
+  one, nothing changes. Clients that send OpenAI's `size` must use Gemini's labels (`1K`, not
+  `1024x1024`) and leave `n` and `quality` out. A Vertex AI deployment on such a route stops the
+  start: only the Gemini API is served.
 
 ### Added
 
@@ -30,13 +34,29 @@ All notable changes to this project are documented here. The format follows
   `azure_openai` refuses both paths. Picture tokens are counted with the text tokens in the ledger's
   input and output tokens, the `call` log line and `spendgate_tokens_total` (M-55,
   [ADR-0065](docs/adr/0065-image-generation-mode.md)).
+- **Image generation with Gemini's image models (issue #202).** The same two paths on a `google`
+  route to the Gemini API, for `gemini-3.1-flash-lite-image`, `gemini-3.1-flash-image` and
+  `gemini-nano-banana-2.1`: the OpenAI request becomes one `generateContent` call for picture
+  output, and the pictures come back as `data[].b64_json` (JPEG) with an OpenAI-shaped `usage`.
+  Each call is held at one picture's tokens at the requested `size` (`512`, `1K`, `2K` or `4K`, as
+  the model takes them; the largest the entry prices when the size is left to the model) plus room
+  for the model's thinking, and that ceiling is sent as `maxOutputTokens`, which Google enforces on
+  the whole output: a 1K picture on Flash Lite Image holds about 0.064 USD. Reference pictures are
+  held at 1,400 tokens each, from measured bills. It is charged from
+  `usageMetadata`, output the answer does not call text at the picture price, and at the full hold
+  when usage cannot be read. `n` above 1, `quality`, a mask, streaming and GPT Image fields Gemini
+  does not take are refused before anything is held or sent; `aspect_ratio` (Gemini's 14 ratios)
+  is passed on. An answer without a picture (stopped at the cap, or for safety) has an empty
+  `data` list and is charged its usage. Vertex AI is not served: such a route does not load (M-56,
+  [ADR-0066](docs/adr/0066-gemini-image-models.md)).
 - **`models.<alias>.image_defaults`** (`size`, `quality` or both): on an image route, a request
   that leaves size or quality to the model (unset or `auto`) is sent with the route's value and
   held at it, not at the largest size and dearest quality; a value the client names is kept. Start
   refuses a value the route's catalog entry could not hold (M-55,
   [ADR-0065](docs/adr/0065-image-generation-mode.md)).
 - **Catalog: mode `image`**, meters `image_input_per_mtok` and `image_output_per_mtok`, and
-  `limits.image_output` (the calculator's patches and multipliers by quality); `schema.json` and
+  `limits.image_output` (the calculator's patches and multipliers by quality, or, for Gemini,
+  `sizes` and `extra_tokens`, with `output_per_mtok` for text and thinking); `schema.json` and
   [catalog-schema.md](docs/catalog-schema.md) describe them.
 - **Bundled prices for GPT Image** (OpenAI's pricing page, read 2026-12-18): `gpt-image-2.6-sunburst`,
   `gpt-image-2.6-flare`, `gpt-image-2.5-sunburst`, `gpt-image-2.5-flare` and their 2026-09-08
@@ -45,6 +65,11 @@ All notable changes to this project are documented here. The format follows
   residency and FedRAMP hosts. Their `max_image_tokens` of 1,920 comes from eleven measured edits
   (OpenAI publishes no input rule for GPT Image): no reference picture billed more than 1,536
   tokens, and a mask billed none.
+- **Bundled prices for three Gemini image models** (Google's pricing page, read 2026-12-19):
+  `gemini-3.1-flash-lite-image` (0.25 input, 1.50 text and thinking, 30 picture output per 1M
+  tokens), `gemini-3.1-flash-image` (0.50, 3, 60) and `gemini-nano-banana-2.1` (1.50, 7.50, 30),
+  with Google's tokens per picture by size. The room for thinking and the reference-picture bound
+  come from 33 measured calls (`docs/reviews/live-gemini-images-2026-12-19.md`).
 
 ### Security
 

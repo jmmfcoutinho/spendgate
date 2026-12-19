@@ -39,7 +39,11 @@ HELD_METERS: Mapping[str, frozenset[str]] = {
     "embedding": frozenset(INPUT_METERS),
     "transcription": _TEXT,
     "speech": _SPEECH_TOKENS | {"per_1k_characters"},
-    "image": frozenset({"input_per_mtok", *IMAGE_INPUT_METERS, *IMAGE_OUTPUT_METERS}),
+    # `output_per_mtok`: the text and thinking a Gemini image model bills beside its picture
+    # (ADR-0066), held with the picture at the dearer output meter.
+    "image": frozenset(
+        {"input_per_mtok", "output_per_mtok", *IMAGE_INPUT_METERS, *IMAGE_OUTPUT_METERS}
+    ),
 }
 
 
@@ -64,7 +68,8 @@ def meters_problem(
     if "per_1k_characters" in priced and priced & _SPEECH_TOKENS:
         return "speech is priced per character or per token, not both"
     # No request field bounds a transcript or an utterance: the hold rests on this limit alone.
-    if priced & frozenset(OUTPUT_METERS) and not has_ceiling:
+    # An image entry's output is bounded by `limits.image_output`, which it must set (M-55, M-56).
+    if mode != "image" and priced & frozenset(OUTPUT_METERS) and not has_ceiling:
         return f"{mode} with an output meter needs limits.max_output_tokens"
     return None
 

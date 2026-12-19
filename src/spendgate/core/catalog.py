@@ -28,7 +28,7 @@ from spendgate.core.catalog_types import (
 )
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.held_meters import TEXT_MODES, meters_problem, write_fallback_problem
-from spendgate.core.image_output import ImageOutput
+from spendgate.core.image_output import ImageOutput, image_entry_problem
 from spendgate.core.money import FxSnapshot, Money, convert_to
 from spendgate.core.outcomes import (
     ProviderRuleError,
@@ -216,17 +216,16 @@ class PriceEntry(Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
-        elif self.mode == "image":
-            if m.input_per_mtok is None or m.image_output_per_mtok is None:
-                raise ValueError("image needs input_per_mtok and image_output_per_mtok")
-            if self.limits is None or self.limits.image_output is None:
-                raise ValueError("image needs limits.image_output")  # no other bound (M-55)
-        if self.mode != "image" and self.limits is not None and self.limits.image_output:
-            raise ValueError("limits.image_output is for mode image only")
+        self._image_rules()
         problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
         if found := problem or write_fallback_problem(m.priced):
             raise ValueError(found)
         return self
+
+    def _image_rules(self) -> None:
+        spec = self.limits.image_output if self.limits is not None else None
+        if found := image_entry_problem(self.mode, self.provider, self.meters.priced, spec):
+            raise ValueError(found)
 
 
 class _Settlement(Strict):

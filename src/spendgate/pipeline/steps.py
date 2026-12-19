@@ -117,10 +117,11 @@ def _body_user(body: Mapping[str, Json]) -> str | None:
 
 def _set_ceiling(kind: RequestKind, body: dict[str, Json], ceiling: int) -> int | None:
     """One ceiling field, equal to the resolved one: injected when absent, the smaller kept when
-    the client sent two (a provider that honours the larger would bill past the hold, M-15)."""
+    the client sent two (a provider that honours the larger would bill past the hold, M-15).
+    Images take no field: an adapter that converts them sends the ceiling (ADR-0066)."""
     names = _CEILING.get(kind)
     if not names:
-        return None
+        return ceiling if kind is RequestKind.IMAGE else None
     for name in names:
         body.pop(name, None)
     body[names[0]] = ceiling
@@ -345,9 +346,7 @@ def _price(
 
 def _estimate_body(inbound: Inbound, body: Mapping[str, Json]) -> Mapping[str, object]:
     """An upload is estimated from its file bytes plus the form fields (an audio clip, pictures)."""
-    if inbound.files:
-        return {**body, **inbound.files}
-    return body
+    return {**body, **inbound.files} if inbound.files else body
 
 
 def key_limits(key: Limits, settings: Settings) -> Limits:
