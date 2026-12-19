@@ -8747,7 +8747,7 @@ models:
   # (docs/reviews/live-gemini-images-2026-12-19.md). Measured beside a 1K picture: lite 328, 3.1 Flash Image 283 (512),
   # Nano Banana 2.1 871 (136 + 735 thoughts); extra_tokens is about three to five times that. max_image_tokens: measured,
   # each reference picture billed a fixed count whatever its size (256x256 to 4000x1000): 1,120 on lite and 2.1, 258 on
-  # 3.1 Flash Image; plus 25 percent. Sizes each model takes, from the API's answers: lite 1K only; 3.1 Flash Image 512,
+  # 3.1 Flash Image; plus 25 percent, and 1,400 on 3.1 Flash Image too (its 258 was measured with 1K output only). Sizes each model takes, from the API's answers: lite 1K only; 3.1 Flash Image 512,
   # 1K, 2K, 4K; 2.1 1K, 2K, 4K. Not encoded: gemini-nano-banana-3 (refuses maxOutputTokens, so nothing bounds its thinking
   # below its 65,536-token output limit), gemini-3-pro-image and gemini-2.5-flash-image (prices not read word for word;
   # not measured), the -preview ids, and Vertex AI.
@@ -8774,7 +8774,7 @@ models:
     meters: { input_per_mtok: "0.5", output_per_mtok: "3", image_output_per_mtok: "60" }
     limits:
       image_output: { sizes: { "512": 747, 1K: 1120, 2K: 1680, 4K: 2520 }, extra_tokens: 1024 }
-      max_image_tokens: 323
+      max_image_tokens: 1400
   - id: google/gemini-nano-banana-2.1
     mode: image
     currency: USD

@@ -47,13 +47,14 @@ documentation; remove it in the last commit before the pull request merges.
 ### Plan
 
 1. Read Google's pages (pricing, image generation, tokens), 2026-12-19. **Done.**
-2. Live measurements (cap 1.00 USD in all). **Done**: 0.169047 USD (see Log).
-3. Design: `limits.image_output.sizes` (tokens per picture by `imageSize`) plus `extra_tokens`
+2. Live measurements (cap 1.00 USD in all). **Done**: 0.329605 USD (see Spend).
+3. **Done** (commits 3d234c8..64472af). Design: `limits.image_output.sizes` (tokens per picture by `imageSize`) plus `extra_tokens`
    (thinking, text, unattributed output), sent as `maxOutputTokens`; ADR-0066, rule M-56.
 4. Adapter: `/v1/images/generations` and `/v1/images/edits` on `google` (Gemini API only),
    translated to `generateContent`; answer as OpenAI `data[].b64_json` + `usage`.
 5. Catalog: gemini-3.1-flash-lite-image, gemini-3.1-flash-image, gemini-nano-banana-2.1.
-6. Tests, docs, changelog; `make check`; draft PR on base `feat/gpt-image-generation`.
+6. Tests, docs, changelog; `make check`; draft PR on base `feat/gpt-image-generation`. Code,
+   tests and docs done; review record of the live calls in docs/reviews/live-gemini-images-2026-12-19.md.
 7. Independent security-focused review; record it on the PR; report to the parent session.
 
 ### Findings (live, 2026-12-19)
@@ -71,4 +72,5 @@ documentation; remove it in the last commit before the pull request merges.
 
 ### Spend (live, list prices, unattributed output at the image price)
 
-Running total: **0.169047 USD** of 1.00.
+Direct calls: 0.169047 USD. Through the gateway (2K generate, 2-picture edit): 0.160558 USD.
+Running total: **0.329605 USD** of 1.00. No more live calls planned.

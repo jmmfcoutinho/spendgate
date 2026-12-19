@@ -210,7 +210,7 @@ models:
       image_output:
         sizes: { "512": 747, 1K: 1120, 2K: 1680, 4K: 2520 }
         extra_tokens: 1024
-      max_image_tokens: 323
+      max_image_tokens: 1400
 
   # --- Text-to-speech, per 1,000 characters (ElevenLabs API pay as you go) ---------------------
   - id: elevenlabs/eleven_v4

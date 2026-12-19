@@ -59,7 +59,12 @@ So it was measured on `generateContent`, the API the Google adapter already uses
    `512`, `1K`, `2K`, `4K`) and `extra_tokens` (the output allowed beside the picture: thinking,
    text and the unattributed rest). An entry gives either `patches` (GPT Image, ADR-0065) or `sizes`,
    never both. An entry with `sizes` must price `output_per_mtok` (text and thinking), and only
-   such an entry may: mode `image` may now price `output_per_mtok`.
+   such an entry may: mode `image` may now price `output_per_mtok`. Each form is held safely only by
+   the adapter that enforces it, so `sizes` loads only on a `google` entry and `patches` only on an
+   `openai` one: an `openai` route to Gemini behind another proxy would send no output cap. A `sizes`
+   entry prices no `image_input_per_mtok` (prompt pictures are charged at `input_per_mtok`) and no
+   `output_per_mtok` above `image_output_per_mtok` (unattributed output is charged at the picture
+   price).
 
 3. **The hold (M-56):** the ceiling is one picture's tokens at the requested size, or at the largest
    size the entry prices when the size is left to the model (unset or `auto`, and then not sent),
@@ -80,13 +85,17 @@ So it was measured on `generateContent`, the API the Google adapter already uses
    are input at `input_per_mtok`, as Google prices both alike. Of the candidate tokens, those
    `candidatesTokensDetails` calls TEXT are text output, and the rest, pictures and the unattributed
    tokens, are picture output at `image_output_per_mtok`, the dearer meter. Thoughts are text output
-   (and reasoning, as on chat). A malformed details list means the full hold.
+   (and reasoning, as on chat), unless a thought part carries a picture: then the thoughts are
+   charged at the picture price, since Google's pages do not say how an interim picture is billed.
+   A malformed details list, or one that adds up to more than the candidate count, means the full
+   hold.
 
 5. **The bundled entries** are the three models whose prices were read word for word and whose
    bounds were measured: `gemini-3.1-flash-lite-image`, `gemini-3.1-flash-image` and
    `gemini-nano-banana-2.1`, with Google's picture tokens as `sizes`, `extra_tokens` 1,024, 1,024
    and 4,096 (three to five times what was measured beside one picture), and `max_image_tokens`
-   1,400, 323 and 1,400 (the measured count plus 25 percent). A test checks each against those
+   1,400 on all three (1,120, the most measured, plus 25 percent; 3.1 Flash Image's 258 was
+   measured with 1K output only, so it is not relied on). A test checks each against those
    figures.
 
 6. **Vertex AI is left for later.** Its image prices and behaviour were neither read nor measured.

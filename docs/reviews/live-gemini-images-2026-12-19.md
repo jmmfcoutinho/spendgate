@@ -8,7 +8,7 @@ image generation page says the Interactions API takes no `max_output_tokens` for
 not through the gateway), measured what `maxOutputTokens` does, what a reference picture costs,
 and which sizes and aspect ratios each model takes. The ids are Google's `responseId`s.
 
-**Total spend: 0.169047 USD** at list prices (aistudio.google.com/docs/pricing, read 2026-12-19),
+**Spend on the direct calls: 0.169047 USD** at list prices (aistudio.google.com/docs/pricing, read 2026-12-19),
 computed from each answer's `usageMetadata` the way spendgate charges it: candidate tokens that
 `candidatesTokensDetails` does not call TEXT at the picture price, thoughts at the text price.
 The cap for the whole task was 1.00 USD.
@@ -80,7 +80,8 @@ Pillow, sent inline as PNG.
   reach the cap and come back without a picture, billed at most the cap.
 - **Reference pictures cost a fixed count each, whatever their size:** 1,120 tokens on lite and on
   2.1, 258 on 3.1 Flash Image, from 256x256 to 4000x1000; two cost twice one (rows 21 to 32). The
-  bundled `max_image_tokens` is that plus 25 percent: 1,400, 323 and 1,400.
+  bundled `max_image_tokens` is 1,400 on all three: 1,120 plus 25 percent. On 3.1 Flash Image
+  the 258 was measured with 1K output only, so it is held as the other two are.
 - **Sizes and aspect ratios, from the API's own answers:** lite takes 1K only (row 18); 3.1 Flash
   Image takes 512, 1K, 2K and 4K ("Supported values are: 1K, 2K, 4K, 512, 512P, 512PX", rows 11 and
   16); 2.1 takes 1K, 2K and 4K, not 512 (row 20). The aspect ratios the API accepts are listed in
@@ -93,6 +94,117 @@ Pillow, sent inline as PNG.
 
 Rows 2, 9, 10 and 33 are kept, with the picture bytes, thought signatures and ids replaced by fakes,
 as `tests/contract/providers/google/fixtures/gemini_image_*_live_20261219.json`.
+
+## Through the gateway (same day)
+
+The issue asks for a Gemini call at 2K held at the 2K ceiling and settled at the reported usage.
+So the change's working tree (commit `64472af`) was run as a local `spendgate serve` (SQLite ledger
+in USD, one budget of 1 USD, the bundled catalog), and OpenAI's Python SDK (3.46.0, `images.generate` and
+`images.edit`) called it with a spendgate key. The Gemini key was in the gateway's environment.
+
+**Spend: 0.160557500 USD** (ledger, 2 calls), nothing left held. **Total for the task: 0.329605 USD.**
+
+| Call | Request id | Hold (USD) | Usage | Charged (USD) |
+|---|---|---|---|---|
+| generate, `gemini-3.1-flash-image`, `size` 2K, `aspect_ratio` 1:1 | `sg_req_01ma7v72x2bh1645mnb3txjkfy` | 0.1623185 | 11 in, 2,016 out | 0.1209655 |
+| edit, `gemini-3.1-flash-lite-image`, two reference pictures (1024x1024 and 512x768), size left to the model | `sg_req_01ma7v7e9eyxhmn8nfjjhdkcz3` | 0.0650613 | 2,248 in (2,240 pictures), 1,301 out | 0.0395920 |
+
+The holds: (1,680 + 1,024) x 60 USD per 1M = 0.16224 USD plus the prompt; (1,120 + 1,024) x 30
+USD per 1M = 0.06432 USD plus two pictures at 1,400 tokens and the prompt at 0.25 USD per 1M. The
+charges, by hand: 11 x 0.0000005 + 2,016 x 0.00006 = 0.1209655 USD; 2,248 x 0.00000025 + 1,301 x
+0.00003 = 0.039592 USD. Both match the `X-Spendgate-Cost` header, the `call` log line and the
+ledger to the nano-unit. Both answers came back as one JPEG picture (`output_format` `jpeg`).
+`spendgate usage --local --by model` printed:
+
+```text
+MODEL                               CALLS  CACHE_HITS  TOKENS_IN  TOKENS_OUT  COST
+google/gemini-3.1-flash-image       1      0           11         2016        0.120965500 USD
+google/gemini-3.1-flash-lite-image  1      0           2248       1301        0.039592000 USD
+
+total 0.160557500 USD (charged)
+```
+
+Then, refused before contact and free (the log kept 2 calls):
+
+| Request | Result |
+|---|---|
+| `lite-image`, `size` 2K | 404 `model_not_priced`, `param` `size` |
+| `flash-image`, `n` 2 | 400 `invalid_request`, `param` `n` |
+| `flash-image`, `quality` high | 400 `invalid_request`, `param` `quality` |
+| `flash-image`, `size` 4K, after the budget's cap was lowered to 0.30 USD (0.139 USD left) | 402 `budget_exhausted` (hold 0.2126985 USD) |
+
+Config (the pepper and the Gemini key from the environment):
+
+```yaml
+server:
+  listen: 127.0.0.1:8099
+  key_pepper: env:SPENDGATE_KEY_PEPPER
+ledger:
+  currency: USD
+  backend: { kind: sqlite, path: ./live.db }
+providers:
+  google:
+    base_url: https://generativelanguage.googleapis.com
+    credential: env:GEMINI_API_KEY
+models:
+  flash-image:
+    catalog_id: google/gemini-3.1-flash-image
+    deployments: [{ provider: google }]
+  lite-image:
+    catalog_id: google/gemini-3.1-flash-lite-image
+    deployments: [{ provider: google }]
+bootstrap:
+  scopes: ["org:acme", "org:acme/project:images"]
+  budgets:
+    - { id: images-total, scope: "org:acme/project:images", period: none, cap: "1 USD" }
+```
+
+Then `spendgate check-config`, `spendgate migrate --bootstrap`, `spendgate keys create --local
+--scope org:acme/project:images --json > key.json`, `spendgate serve`, and this script:
+
+```python
+"""Live check for issue #202: a Gemini generation at 2K and an edit with two reference pictures,
+through spendgate, with OpenAI's SDK."""
+
+import base64
+import json
+import sys
+from pathlib import Path
+
+import openai
+
+here = Path(sys.argv[1])
+secret = json.loads((here / "key.json").read_text())["secret"]
+client = openai.OpenAI(base_url="http://127.0.0.1:8099/v1", api_key=secret, max_retries=0, timeout=300)
+out: dict[str, object] = {}
+
+
+def record(name: str, raw: "openai._legacy_response.LegacyAPIResponse") -> bytes:
+    parsed = raw.parse()
+    out[name] = {
+        "usage": parsed.usage.model_dump() if parsed.usage else None,
+        "pictures": len(parsed.data or []),
+        "output_format": getattr(parsed, "output_format", None),
+        "cost_header": raw.headers.get("x-spendgate-cost"),
+        "request_id": raw.headers.get("x-request-id"),
+    }
+    return base64.b64decode(parsed.data[0].b64_json or "") if parsed.data else b""
+
+
+gen = client.images.with_raw_response.generate(
+    model="flash-image", prompt="A flat red circle on a plain white background.", size="2K",
+    extra_body={"aspect_ratio": "1:1"},
+)
+picture = record("generate_2k", gen)
+(here / "generated.jpg").write_bytes(picture)
+edit = client.images.with_raw_response.edit(
+    model="lite-image", prompt="Put both pictures side by side.",
+    image=[("a.png", (here / "a.png").read_bytes(), "image/png"),
+           ("b.png", (here / "b.png").read_bytes(), "image/png")],
+)
+record("edit_two_pictures", edit)
+print(json.dumps(out, indent=1))
+```
 
 ## Script
 

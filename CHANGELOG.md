@@ -42,7 +42,7 @@ All notable changes to this project are documented here. The format follows
   the model takes them; the largest the entry prices when the size is left to the model) plus room
   for the model's thinking, and that ceiling is sent as `maxOutputTokens`, which Google enforces on
   the whole output: a 1K picture on Flash Lite Image holds about 0.064 USD. Reference pictures are
-  held at 1,400 tokens each (323 on 3.1 Flash Image), from measured bills. It is charged from
+  held at 1,400 tokens each, from measured bills. It is charged from
   `usageMetadata`, output the answer does not call text at the picture price, and at the full hold
   when usage cannot be read. `n` above 1, `quality`, a mask, streaming and GPT Image fields Gemini
   does not take are refused before anything is held or sent; `aspect_ratio` (Gemini's 14 ratios)
