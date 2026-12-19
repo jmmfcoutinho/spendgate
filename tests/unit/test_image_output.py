@@ -24,7 +24,7 @@ V2_6 = ImageOutput(
     patches={"low": 16, "medium": 24, "high": 48, "xhigh": 64, "max": 96},
     multipliers={"low": "4.2", "medium": "3.3"},  # type: ignore[dict-item]
 )
-V2_5 = ImageOutput(patches=dict(V2_6.patches))
+V2_5 = ImageOutput(patches=dict(V2_6.patches or {}))
 V2 = ImageOutput(patches={"low": 16, "medium": 48, "high": 96})
 # gpt-image-2's per-image prices in USD (image generation guide, "Calculating costs", read
 # 2026-12-18), at 30 USD per 1M output tokens.
@@ -69,7 +69,7 @@ def test_m55_an_exact_half_is_rounded_up_so_the_hold_covers_either_reading() -> 
 
 @pytest.mark.parametrize("spec", [V2_6, V2_5, V2], ids=["2.6", "2.5", "2"])
 def test_m55_no_size_holds_more_tokens_than_the_largest(spec: ImageOutput) -> None:
-    for quality in spec.patches:
+    for quality in spec.patches or {}:
         held = tokens(spec, *LARGEST, quality)
         assert all(tokens(spec, w, h, quality) <= held for w, h in _sizes()), quality
 
@@ -84,9 +84,9 @@ def test_m55_a_named_size_and_quality_is_held_at_its_count_plus_the_margin() -> 
 
 
 def test_m55_a_size_or_quality_left_to_the_model_is_held_at_the_dearest() -> None:
-    dearest = max(tokens(V2_6, *LARGEST, q) for q in V2_6.patches)
+    dearest = max(tokens(V2_6, *LARGEST, q) for q in V2_6.patches or {})
     assert _held({}) == _held({"size": "auto", "quality": "auto"}) == -(-dearest * 125 // 100)
-    for quality in V2_6.patches:
+    for quality in V2_6.patches or {}:
         assert _held({"quality": quality}) == -(-tokens(V2_6, *LARGEST, quality) * 125 // 100)
 
 

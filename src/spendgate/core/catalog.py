@@ -216,17 +216,26 @@ class PriceEntry(Strict):
             m.per_1k_characters is None and m.audio_output_per_mtok is None
         ):
             raise ValueError("speech needs per_1k_characters or audio_output_per_mtok")
-        elif self.mode == "image":
-            if m.input_per_mtok is None or m.image_output_per_mtok is None:
-                raise ValueError("image needs input_per_mtok and image_output_per_mtok")
-            if self.limits is None or self.limits.image_output is None:
-                raise ValueError("image needs limits.image_output")  # no other bound (M-55)
-        if self.mode != "image" and self.limits is not None and self.limits.image_output:
-            raise ValueError("limits.image_output is for mode image only")
+        self._image_rules()
         problem = meters_problem(self.mode, self.provider, m.priced, has_ceiling=has_ceiling)
         if found := problem or write_fallback_problem(m.priced):
             raise ValueError(found)
         return self
+
+    def _image_rules(self) -> None:
+        m, spec = self.meters, self.limits.image_output if self.limits is not None else None
+        if self.mode != "image":
+            if spec is not None:
+                raise ValueError("limits.image_output is for mode image only")
+            return
+        if m.input_per_mtok is None or m.image_output_per_mtok is None:
+            raise ValueError("image needs input_per_mtok and image_output_per_mtok")
+        if spec is None:
+            raise ValueError("image needs limits.image_output")  # no other bound (M-55)
+        # Gemini bills thinking and text beside the picture, inside its output cap (ADR-0066,
+        # M-56); GPT Image bills no text output, and its hold counts pictures only.
+        if (spec.sizes is not None) != (m.output_per_mtok is not None):
+            raise ValueError("output_per_mtok goes with limits.image_output.sizes, and only there")
 
 
 class _Settlement(Strict):

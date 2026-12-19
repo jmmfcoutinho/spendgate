@@ -89,9 +89,23 @@
     "image_output": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["patches"],
-      "description": "Mode image: the parameters of OpenAI's GPT Image token calculator for this model (M-55, ADR-0065). A quality without patches is refused.",
+      "oneOf": [{ "required": ["patches"] }, { "required": ["sizes"] }],
+      "dependentRequired": { "extra_tokens": ["sizes"], "multipliers": ["patches"] },
+      "description": "Mode image: the parameters of OpenAI's GPT Image token calculator for this model (patches, M-55, ADR-0065), or the tokens of one Gemini picture by image size plus an allowance for thinking and text (sizes, M-56, ADR-0066). A quality without patches, or a size without tokens, is refused.",
       "properties": {
+        "sizes": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "enum": ["512", "1K", "2K", "4K"] },
+          "additionalProperties": { "type": "integer", "minimum": 1, "maximum": 9223372036854775807 },
+          "description": "Gemini: output tokens of one picture by imageSize, from Google's pricing page."
+        },
+        "extra_tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000,
+          "description": "Gemini, with sizes: output tokens allowed beside the picture (thinking, text). The picture's tokens plus these are sent as maxOutputTokens and held."
+        },
         "patches": {
           "type": "object",
           "minProperties": 1,
@@ -226,7 +240,7 @@
           "then": { "properties": { "meters": { "anyOf": [{ "required": ["per_1k_characters"] }, { "required": ["audio_output_per_mtok"] }] } } }
         },
         {
-          "description": "Mode image prices the prompt, the pictures read and the pictures made, and nothing else (M-55, ADR-0065); no other mode prices pictures by the token.",
+          "description": "Mode image prices the prompt, the pictures read, the pictures made and (Gemini) the text and thinking beside them, and nothing else (M-55, M-56, ADR-0065, ADR-0066); no other mode prices pictures by the token.",
           "if": { "properties": { "mode": { "const": "image" } } },
           "then": {
             "required": ["limits"],
@@ -234,7 +248,7 @@
               "limits": { "required": ["image_output"] },
               "meters": {
                 "required": ["input_per_mtok", "image_output_per_mtok"],
-                "propertyNames": { "enum": ["input_per_mtok", "image_input_per_mtok", "image_output_per_mtok", "audio_granularity_seconds"] }
+                "propertyNames": { "enum": ["input_per_mtok", "output_per_mtok", "image_input_per_mtok", "image_output_per_mtok", "audio_granularity_seconds"] }
               }
             }
           },

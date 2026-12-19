@@ -9,7 +9,12 @@ their product times `(2,000,000 + width * height) / 4,000,000`, rounded up, is t
 Image 2.6 multiplies per quality and rounds up again. The patch counts and the multipliers are
 catalog data per model (`limits.image_output`); the rule and the sizes the Images API accepts are
 here. The guide calls the count an estimate ("The models can use different token counts for the
-same quality setting"), so the hold adds the safety margin to it. Pure: no I/O.
+same quality setting"), so the hold adds the safety margin to it.
+
+Gemini image models (ADR-0066) are held another way: Google publishes the tokens of one picture per
+image size (`sizes`), and the generateContent API stops a picture's output, thinking included, at
+`maxOutputTokens`, which the adapter sends equal to the ceiling held here: one picture at its size
+plus `extra_tokens` for thinking and text. Pure: no I/O.
 """
 
 import re
@@ -24,6 +29,10 @@ from spendgate.core.errors import ErrorCode, Refusal
 
 Quality = Literal["low", "medium", "high", "xhigh", "max"]
 QUALITIES: tuple[str, ...] = get_args(Quality)
+# Gemini's `imageConfig.imageSize` values that an entry may price (the API's own 400 message lists
+# 1K, 2K, 4K and 512, read 2026-12-19; 8K is Nano Banana 3's, which takes no output cap).
+SizeLabel = Literal["512", "1K", "2K", "4K"]
+SIZE_LABELS: tuple[str, ...] = get_args(SizeLabel)
 AUTO = "auto"  # the request leaves the choice to the model
 MAX_PICTURES = 10  # `n`, both endpoints (Images API reference, read 2026-12-18)
 # The sizes the calculator and the Images API reference accept (read 2026-12-18): each edge a
@@ -42,21 +51,28 @@ _COUNT = re.compile(r"[1-9][0-9]?")
 
 
 class ImageOutput(Strict):
-    """`limits.image_output`: the calculator's parameters for one model."""
+    """`limits.image_output`: the calculator's parameters (GPT Image), or the tokens per picture by
+    image size and the allowance for thinking and text (Gemini, ADR-0066). One or the other."""
 
-    patches: Annotated[dict[Quality, PosInt], Field(min_length=1)]
+    patches: Annotated[dict[Quality, PosInt], Field(min_length=1)] | None = None
     multipliers: dict[Quality, Multiplier] = Field(default_factory=dict)  # absent: 1
+    sizes: Annotated[dict[SizeLabel, PosInt], Field(min_length=1)] | None = None
+    extra_tokens: Annotated[int, Field(strict=True, ge=0, le=1_000_000)] = 0
 
     @model_validator(mode="after")
     def _known(self) -> Self:
-        if unknown := sorted(set(self.multipliers) - set(self.patches)):
+        if (self.patches is None) == (self.sizes is None):
+            raise ValueError("give patches (GPT Image) or sizes (Gemini), not both")
+        if unknown := sorted(set(self.multipliers) - set(self.patches or {})):
             raise ValueError(f"multipliers names qualities without patches: {', '.join(unknown)}")
+        if self.extra_tokens and self.sizes is None:
+            raise ValueError("extra_tokens goes with sizes")
         return self
 
 
 def tokens(spec: ImageOutput, width: int, height: int, quality: Quality) -> int:
     """The calculator's output tokens for one picture; `quality` must be one of `spec.patches`."""
-    patches = spec.patches[quality]  # a quality the entry prices: `held_output` checks it
+    patches = (spec.patches or {})[quality]  # a quality the entry prices: `held_output` checks it
     longer, shorter = max(width, height), min(width, height)
     # The API rounds an exact half to even (672x1024 at low billed 454, 2026-12-18); rounding it up
     # holds at least that and what a half-up reading of the calculator gives (ADR-0065).
@@ -90,11 +106,12 @@ def _size(value: object) -> tuple[int, int] | Refusal:
 
 def _qualities(value: object, spec: ImageOutput, model: str) -> tuple[Quality, ...] | Refusal:
     """The qualities the picture may be made at: every priced one for a choice left to the model."""
+    patches = spec.patches or {}
     if value is None or value == AUTO:
-        return tuple(spec.patches)
+        return tuple(patches)
     if not isinstance(value, str) or value not in QUALITIES:
         return _invalid("quality", f"must be auto or one of {', '.join(QUALITIES)}")
-    if value not in spec.patches:
+    if value not in patches:
         return Refusal(
             ErrorCode.MODEL_NOT_PRICED,
             f"{model} has no image output price for quality {value}",
@@ -113,7 +130,10 @@ def default_problem(spec: ImageOutput | None, field: str, value: str) -> str | N
         return "needs a catalog entry of mode image (with limits.image_output)"
     if value == AUTO:
         return "must name a size or quality, not auto"
-    found = _size(value) if field == "size" else _qualities(value, spec, "the route's entry")
+    if spec.sizes is not None:
+        found: object = _sized(spec.sizes, {field: value}, "the route's entry")
+    else:
+        found = _size(value) if field == "size" else _qualities(value, spec, "the route's entry")
     return found.message if isinstance(found, Refusal) else None
 
 
@@ -136,6 +156,9 @@ def held_output(
     if spec is None:
         why = f"{model} sets no limits.image_output, so its pictures cannot be held"
         return Refusal(ErrorCode.MODEL_NOT_PRICED, why)
+    if spec.sizes is not None:
+        tokens_each = _sized(spec.sizes, body, model)
+        return tokens_each if isinstance(tokens_each, Refusal) else tokens_each + spec.extra_tokens
     count = picture_count(body.get("n"))
     if isinstance(count, Refusal):
         return count
@@ -147,3 +170,32 @@ def held_output(
         return qualities
     each = max(tokens(spec, *size, q) for q in qualities)
     return count * -(-each * (100 + safety) // 100)
+
+
+def _sized(sizes: Mapping[SizeLabel, int], body: Mapping[str, object], model: str) -> int | Refusal:
+    """The tokens of the one picture a Gemini image model makes (M-56): at the requested size, or
+    the largest the entry prices when the size is left to the model. `n` above 1 and a `quality`
+    are refused: generateContent makes one picture per call and takes no quality."""
+    if (refused := _one_picture(body)) is not None:
+        return refused
+    size = body.get("size")
+    if size is None or size == AUTO:
+        return max(sizes.values())
+    if not isinstance(size, str) or size not in SIZE_LABELS:
+        return _invalid("size", f"must be auto or one of {', '.join(SIZE_LABELS)} for this model")
+    found = next((tokens for label, tokens in sizes.items() if label == size), None)
+    if found is None:
+        why = f"{model} has no image output price for size {size}"
+        return Refusal(ErrorCode.MODEL_NOT_PRICED, why, param="size")
+    return found
+
+
+def _one_picture(body: Mapping[str, object]) -> Refusal | None:
+    count = picture_count(body.get("n"))
+    if isinstance(count, Refusal):
+        return count
+    if count != 1:
+        return _invalid("n", "must be 1 for this model")
+    if body.get("quality") not in (None, AUTO):
+        return _invalid("quality", "is not taken by this model (only auto)")
+    return None
