@@ -19,7 +19,7 @@ plus `extra_tokens` for thinking and text. Pure: no I/O.
 
 import re
 from collections.abc import Mapping
-from decimal import ROUND_CEILING
+from decimal import ROUND_CEILING, Decimal
 from typing import Annotated, Literal, Self, get_args
 
 from pydantic import Field, model_validator
@@ -200,4 +200,36 @@ def _one_picture(body: Mapping[str, object]) -> Refusal | None:
         return _invalid("n", "must be 1 for this model")
     if body.get("quality") not in (None, AUTO):
         return _invalid("quality", "is not taken by this model (only auto)")
+    return None
+
+
+def image_entry_problem(
+    mode: str, provider: str, prices: Mapping[str, Decimal], spec: ImageOutput | None
+) -> str | None:
+    """Why a catalog entry's image rules fail (M-55, M-56), or None."""
+    if mode != "image":
+        return "limits.image_output is for mode image only" if spec is not None else None
+    if "input_per_mtok" not in prices or "image_output_per_mtok" not in prices:
+        return "image needs input_per_mtok and image_output_per_mtok"
+    if spec is None:
+        return "image needs limits.image_output"  # no other bound (M-55)
+    gemini = spec.sizes is not None
+    # Gemini bills thinking and text beside the picture, inside its output cap (ADR-0066); GPT
+    # Image bills no text output, and its hold counts pictures only.
+    if gemini != ("output_per_mtok" in prices):
+        return "output_per_mtok goes with limits.image_output.sizes, and only there"
+    # Each form's hold is enforced by one adapter: OpenAI's calculator for `patches`, the
+    # `maxOutputTokens` the Google adapter sends for `sizes`. Another provider sends no cap.
+    if provider != ("google" if gemini else "openai"):
+        return "limits.image_output.sizes is for google, patches for openai"
+    return _gemini_meters_problem(prices) if gemini else None
+
+
+def _gemini_meters_problem(prices: Mapping[str, Decimal]) -> str | None:
+    """Gemini's usage charges prompt pictures as input and unattributed output as pictures: the
+    meters must not price either above what the charge applies (M-56)."""
+    if "image_input_per_mtok" in prices:
+        return "image with sizes prices its input pictures at input_per_mtok"
+    if prices["output_per_mtok"] > prices["image_output_per_mtok"]:
+        return "image with sizes needs image_output_per_mtok >= output_per_mtok"
     return None

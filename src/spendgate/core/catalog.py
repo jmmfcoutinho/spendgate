@@ -28,7 +28,7 @@ from spendgate.core.catalog_types import (
 )
 from spendgate.core.errors import ErrorCode, Refusal
 from spendgate.core.held_meters import TEXT_MODES, meters_problem, write_fallback_problem
-from spendgate.core.image_output import ImageOutput
+from spendgate.core.image_output import ImageOutput, image_entry_problem
 from spendgate.core.money import FxSnapshot, Money, convert_to
 from spendgate.core.outcomes import (
     ProviderRuleError,
@@ -223,34 +223,9 @@ class PriceEntry(Strict):
         return self
 
     def _image_rules(self) -> None:
-        m, spec = self.meters, self.limits.image_output if self.limits is not None else None
-        if self.mode != "image":
-            if spec is not None:
-                raise ValueError("limits.image_output is for mode image only")
-            return
-        if m.input_per_mtok is None or m.image_output_per_mtok is None:
-            raise ValueError("image needs input_per_mtok and image_output_per_mtok")
-        if spec is None:
-            raise ValueError("image needs limits.image_output")  # no other bound (M-55)
-        # Gemini bills thinking and text beside the picture, inside its output cap (ADR-0066,
-        # M-56); GPT Image bills no text output, and its hold counts pictures only.
-        if (spec.sizes is not None) != (m.output_per_mtok is not None):
-            raise ValueError("output_per_mtok goes with limits.image_output.sizes, and only there")
-        # Each form's hold is enforced by one adapter: OpenAI's calculator for `patches`, the
-        # `maxOutputTokens` the Google adapter sends for `sizes`. Another provider sends no cap.
-        if self.provider != ("google" if spec.sizes is not None else "openai"):
-            raise ValueError("limits.image_output.sizes is for google, patches for openai")
-        if spec.sizes is not None:
-            self._gemini_meters()
-
-    def _gemini_meters(self) -> None:
-        """Gemini's usage charges prompt pictures as input and unattributed output as pictures, so
-        the meters must not price either above what the charge applies (M-56)."""
-        m = self.meters
-        if m.image_input_per_mtok is not None:
-            raise ValueError("image with sizes prices its input pictures at input_per_mtok")
-        if (m.output_per_mtok or 0) > (m.image_output_per_mtok or 0):
-            raise ValueError("image with sizes needs image_output_per_mtok >= output_per_mtok")
+        spec = self.limits.image_output if self.limits is not None else None
+        if found := image_entry_problem(self.mode, self.provider, self.meters.priced, spec):
+            raise ValueError(found)
 
 
 class _Settlement(Strict):
