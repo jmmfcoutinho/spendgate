@@ -1,5 +1,5 @@
 # Local hooks so tool versions come from uv.lock, not a second pin list.
-default_install_hook_types: [pre-commit, commit-msg]
+default_install_hook_types: [pre-commit]
 repos:
   - repo: local
     hooks:
@@ -29,22 +29,6 @@ repos:
         language: system
         types: [python]
         pass_filenames: false
-      - id: commit-message-check
-        name: commit message check
-        entry: scripts/check-commit-message.sh
-        language: system
-        stages: [commit-msg]
-      - id: commit-identity-check
-        name: commit identity check
-        entry: scripts/check-commit-identity.sh
-        language: system
-        stages: [commit-msg]
-      - id: no-ai-traces
-        name: no assistant traces
-        entry: scripts/check-no-ai-traces.sh
-        language: system
-        pass_filenames: false
-        always_run: true
   # gitleaks is not a Python tool, so it comes from its own repository, pinned to a commit.
   - repo: https://github.com/gitleaks/gitleaks
     rev: 83d9cd684c87d95d656c1458ef04895a7f1cbd8e # frozen: v8.30.1  # pragma: allowlist secret

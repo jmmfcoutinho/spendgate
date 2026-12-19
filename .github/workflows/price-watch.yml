@@ -133,16 +133,14 @@ jobs:
       - name: Commit the regenerated catalog on top of that commit
         run: |
           set -euo pipefail
-          # The platform's bot identity: scripts/check-commit-identity.sh accepts it, and the
-          # maintainer's squash merge is the commit that lands, signed by GitHub.
+          # The platform's bot identity; the maintainer's squash merge is the commit that lands,
+          # signed by GitHub.
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git switch -c "$BRANCH"
           cp "$RUNNER_TEMP/proposal/prices.yaml" src/spendgate/catalog/prices.yaml
           git add src/spendgate/catalog/prices.yaml
           git commit -q -F "$RUNNER_TEMP/proposal/commit.txt"
-          scripts/check-commit-message.sh "$RUNNER_TEMP/proposal/commit.txt"
-          scripts/check-commit-message.sh "$RUNNER_TEMP/proposal/body.md"
       - name: Force-push the bot branch (unless it already proposes the same)
         id: push
         env:

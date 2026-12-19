@@ -98,7 +98,6 @@ Raising a limit needs an ADR.
 ## 4. Change management
 
 - **Conventional Commits**: `feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `build:`, `ci:`, `chore:`; `!` or a `BREAKING CHANGE:` footer for breaking changes. Small commits in logical blocks.
-- **Commit as yourself.** Commit messages, pull request titles and descriptions carry no assistant trailers, session links or generated-content markers, and a commit's author and committer are people, never a coding assistant's own git identity. `scripts/check-commit-message.sh` and `scripts/check-commit-identity.sh` enforce this in CI and as commit-msg hooks.
 - **Pull requests** use `.github/pull_request_template.md`: what and why; the rule or target affected; tests added (named for the rule); gate output (including the lightweight report delta, and whatever failed or was not run); ADR link if public behaviour changed; documents (the change table below); checklist (CHANGELOG, no new runtime dependency without justification, no secrets, the security scope).
 - **ADR** (`docs/adr/NNNN-title.md`) for any public behaviour change: config format, error codes, endpoints, ledger schema, default policy, a new runtime dependency, a raised size limit.
 - **SemVer**: 0.x while the API settles (minor = may break, patch = fixes); 1.0 freezes the SDK, config, error codes and migrations. Migrations are append-only and follow expand/contract ([operations](docs/operations.md#upgrades-and-rollbacks), ADR-0018).
@@ -176,7 +175,7 @@ what could not be tested before the next release.
 ### What CI checks here, and what it does not
 
 - `tests/docs/test_change_process.py`: every ADR is in the index, and the changelog is well formed.
-- `scripts/check_pull_request.py`, in the `commit-messages` job: the description has every section of the
+- `scripts/check_pull_request.py`, in the `pull-request-text` job: the description has every section of the
   template filled in; every checklist line is ticked or ends with `(n/a: <reason>)`, three words or more
   on the same line, and the secrets and security lines are ticked; a change under `src/` adds a changelog
   entry or says on that line why not. Descriptions by Dependabot and the price watch are not checked,

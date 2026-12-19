@@ -71,6 +71,15 @@ All notable changes to this project are documented here. The format follows
   with Google's tokens per picture by size. The room for thinking and the reference-picture bound
   come from 33 measured calls (`docs/reviews/live-gemini-images-2026-12-19.md`).
 
+### Changed
+
+- **For contributors: assistant markers and assistant commit identities are allowed again.** CI no
+  longer rejects commit messages or pull request text that carry an assistant's trailer, session
+  link or "generated with" footer, tracked assistant-tool files, or a commit made under an
+  assistant's git identity; the three check scripts, their git hooks and the `no-ai-traces` job are
+  gone, and the `commit-messages` job is now `pull-request-text` (it still checks the description).
+  Nothing changes for anyone running spendgate.
+
 ### Security
 
 - Container image: shadow's `login.defs` and `passwd` are upgraded to Debian's fix for

@@ -4,7 +4,6 @@ No network and no importer runs: a fake runner stands in for the importers, git 
 """
 
 import importlib.util
-import shutil
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -15,7 +14,6 @@ from typing import Any
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
-BASH = shutil.which("bash") or "/bin/bash"
 CATALOG = """\
 catalog_version: 1
 models:
@@ -211,21 +209,3 @@ def test_litellm_summary_is_the_summary_block_only() -> None:
         "failing findings:     1",
     ]
     assert pw.litellm_summary("no summary here\n") == ""
-
-
-def test_the_pull_request_text_and_commit_message_pass_the_ci_message_check() -> None:
-    change = pw.Change(added=["bedrock/x"], changed=["bedrock/y"], removed=["bedrock/z"])
-    litellm = pw.LiteLLM("c" * 40, 1, "failing findings: 1")
-    texts = [
-        pw.render_body({"bedrock_prices.py": change}, " prices.yaml | 9 +++--\n", litellm),
-        pw.render_commit("prices: daily price watch 2026-11-27", {"bedrock_prices.py": change}),
-    ]
-    for text in texts:
-        run = subprocess.run(  # noqa: S603 - fixed script, test-controlled input on stdin
-            [BASH, str(REPO / "scripts/check-commit-message.sh"), "-"],
-            input=text,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert run.returncode == 0, run.stderr
