@@ -6,14 +6,14 @@ documentation; remove it in the last commit before the pull request merges.
 ## Plan
 
 1. OpenAI GPT Image: `/v1/images/generations` and `/v1/images/edits`, catalog mode `image`,
-   M-55, ADR-0065. **Done**; first in draft #203, now in a new draft pull request from
+   M-55, ADR-0065. **Done**; first in draft #203, now in draft #205 from
    `feat/gpt-image-generation` (the old branch name failed the `branch-name` check).
 2. Lower the two cautious holds. **Done**: reference pictures held at a measured 1,920 tokens;
    `models.<alias>.image_defaults` for size and quality left to the model.
 3. CI green on #203. **In progress**, see Open below.
 4. Independent security-focused review of #203 (CONTRIBUTING.md section 4), findings fixed or
    reported. **Review done**; fixes in 50e72ed, f266d85 and 93e42ba (an edit's input held once
-   per picture made). A second independent review of those fixes is running.
+   per picture made). A second independent review of those fixes found no new money path; its small findings are fixed.
 5. Gemini image models, on the same mode, through `/v1/images/generations` translated by the
    Google adapter (ADR-0065 point 7). **Not started**: waits for #203's review, since review may
    change the mode. Needs a new session, which can read `GEMINI_API_KEY` from the environment.
@@ -39,3 +39,5 @@ documentation; remove it in the last commit before the pull request merges.
   maintainer). Independent review received; fixes in 50e72ed and f266d85.
 - 2026-12-19: maintainer chose to fix the edit-input finding as an ordinary pre-merge fix
   (93e42ba) and to move to `feat/gpt-image-generation`; all gates passed on 93e42ba.
+- 2026-12-19: #203 closed, #205 opened from `feat/gpt-image-generation` (the old branch could not be
+  deleted from the session). Second review's findings fixed; review record posted on #205.
