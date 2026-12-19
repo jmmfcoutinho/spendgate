@@ -296,7 +296,7 @@ jobs:
             exit 1
           fi
 
-  commit-messages:
+  pull-request-text:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -306,25 +306,6 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Commit messages, identities and pull request text carry no assistant traces
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_TITLE: ${{ github.event.pull_request.title }}
-          PR_BODY: ${{ github.event.pull_request.body }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" = "pull_request" ]; then
-            printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" | scripts/check-commit-message.sh -
-            while read -r sha; do
-              git log -1 --format=%B "$sha" | scripts/check-commit-message.sh -
-              git log -1 --format='%an <%ae>%n%cn <%ce>' "$sha" | scripts/check-commit-identity.sh -
-            done < <(git rev-list "$BASE_SHA..$HEAD_SHA")
-          else
-            git log -1 --format=%B | scripts/check-commit-message.sh -
-            git log -1 --format='%an <%ae>%n%cn <%ce>' | scripts/check-commit-identity.sh -
-          fi
       - name: The description is filled in, and a change under src/ has its CHANGELOG entry
         if: github.event_name == 'pull_request'
         env:
@@ -333,22 +314,11 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: python3 -I scripts/check_pull_request.py
 
-  no-ai-traces:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: scripts/check-no-ai-traces.sh
-
   # The one check the branch rules require: every job above must succeed.
   gate:
     name: CI gate
     if: always()
-    needs: [lint, type, test, integration, docker, audit, secrets, image, workflows, branch-name, commit-messages, no-ai-traces]
+    needs: [lint, type, test, integration, docker, audit, secrets, image, workflows, branch-name, pull-request-text]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

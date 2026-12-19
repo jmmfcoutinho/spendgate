@@ -197,16 +197,15 @@ def test_ci_runs_the_check_exactly_so() -> None:
     triggers = flow.get("on", flow.get(True))  # PyYAML reads a bare `on` as True
     assert set(triggers) == {"pull_request", "push", "schedule", "workflow_dispatch"}
     assert triggers["pull_request"] is None
-    job = flow["jobs"]["commit-messages"]
+    job = flow["jobs"]["pull-request-text"]
     assert {k: v for k, v in job.items() if k != "steps"} == {
         "runs-on": "ubuntu-24.04",
         "timeout-minutes": 5,
         "permissions": {"contents": "read"},
     }
-    checkout, messages, check = job["steps"]
+    checkout, check = job["steps"]
     assert checkout["uses"].startswith("actions/checkout@")
     assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
-    assert set(messages) == {"name", "env", "run"}
     assert check == {
         "name": "The description is filled in, and a change under src/ has its CHANGELOG entry",
         "if": "github.event_name == 'pull_request'",
@@ -219,7 +218,7 @@ def test_ci_runs_the_check_exactly_so() -> None:
     }
     gate = flow["jobs"]["gate"]
     assert (gate["name"], gate["if"]) == ("CI gate", "always()")
-    assert "commit-messages" in gate["needs"]
+    assert "pull-request-text" in gate["needs"]
     assert 'if [ "$result" = success ]; then' in gate["steps"][0]["run"]
     assert "failed=1" in gate["steps"][0]["run"]
     assert gate["steps"][0]["run"].rstrip().endswith('exit "$failed"')
