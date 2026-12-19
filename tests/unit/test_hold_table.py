@@ -181,6 +181,14 @@ def build(
             else {"patches": PATCHES, "multipliers": MULTIPLIERS}
         )
         raw["limits"] = {"image_output": spec} if limit is not None else {}
+        if gemini:  # its adapter enforces the cap; text output is never dearer than a picture
+            raw["id"] = "google/m"
+            out, made = (
+                Decimal(prices.get(k, "0")) for k in ("output_per_mtok", "image_output_per_mtok")
+            )
+            raw["meters"] = dict(prices) | (
+                {"image_output_per_mtok": str(out)} if out > made else {}
+            )
     try:
         return PriceEntry.model_validate(raw)
     except ValidationError:

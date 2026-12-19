@@ -258,6 +258,20 @@
               "limits": { "properties": { "image_output": false } }
             }
           }
+        },
+        {
+          "description": "Gemini's form (sizes) is for google entries, which price text and thinking (output_per_mtok) and no picture input of their own; GPT Image's (patches) is for openai entries, which price no text output (M-56, ADR-0066). That output_per_mtok is at most image_output_per_mtok is checked on load, not here.",
+          "if": { "required": ["limits"], "properties": { "limits": { "required": ["image_output"], "properties": { "image_output": { "required": ["sizes"] } } } } },
+          "then": {
+            "properties": {
+              "id": { "pattern": "^google/" },
+              "meters": { "required": ["output_per_mtok"], "properties": { "image_input_per_mtok": false } }
+            }
+          },
+          "else": {
+            "if": { "required": ["limits"], "properties": { "limits": { "required": ["image_output"] } } },
+            "then": { "properties": { "id": { "pattern": "^openai/" }, "meters": { "properties": { "output_per_mtok": false } } } }
+          }
         }
       ]
     }

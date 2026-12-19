@@ -65,7 +65,9 @@ class ImageOutput(Strict):
             raise ValueError("give patches (GPT Image) or sizes (Gemini), not both")
         if unknown := sorted(set(self.multipliers) - set(self.patches or {})):
             raise ValueError(f"multipliers names qualities without patches: {', '.join(unknown)}")
-        if self.extra_tokens and self.sizes is None:
+        if "multipliers" in self.model_fields_set and self.patches is None:
+            raise ValueError("multipliers goes with patches")  # as schema.json says
+        if "extra_tokens" in self.model_fields_set and self.sizes is None:
             raise ValueError("extra_tokens goes with sizes")
         return self
 

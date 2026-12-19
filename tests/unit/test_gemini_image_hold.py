@@ -102,3 +102,41 @@ def test_m56_the_hold_covers_the_cap_at_the_dearer_output_price_and_the_pictures
     # output tokens, all at the picture price, plus the input.
     most = held.max_output_tokens * 60_000 + held.input_tokens * 500
     assert worst_case(entry, held).nano >= most
+
+
+def test_m56_each_form_loads_only_for_the_provider_whose_adapter_enforces_its_hold() -> None:
+    # `sizes` is safe only because the Google adapter sends the ceiling as maxOutputTokens; the
+    # OpenAI adapter sends no cap for pictures (a Gemini model behind an OpenAI-shaped proxy).
+    with pytest.raises(ValueError, match="sizes is for google"):
+        PriceEntry.model_validate(BASE | {"id": "openai/gemini-3.1-flash-image"})
+    gpt = BASE | {
+        "meters": {"input_per_mtok": "5", "image_output_per_mtok": "30"},
+        "limits": {"image_output": {"patches": {"low": 16}}},
+    }
+    with pytest.raises(ValueError, match="patches for openai"):
+        PriceEntry.model_validate(gpt)
+    assert PriceEntry.model_validate(gpt | {"id": "openai/gpt-image-test"}).limits is not None
+
+
+@pytest.mark.parametrize(
+    "meters",
+    [
+        # Prompt pictures are charged at input_per_mtok: a dearer picture input is not applied.
+        {"input_per_mtok": "0.5", "image_input_per_mtok": "1", "output_per_mtok": "3",
+         "image_output_per_mtok": "60"},
+        # Unattributed output is charged at the picture price: it must be the dearer one.
+        {"input_per_mtok": "0.5", "output_per_mtok": "90", "image_output_per_mtok": "60"},
+    ],
+)  # fmt: skip
+def test_m56_a_gemini_entry_prices_nothing_the_charge_would_apply_below(
+    meters: dict[str, str],
+) -> None:
+    with pytest.raises(ValueError, match="image with sizes"):
+        PriceEntry.model_validate(BASE | {"meters": meters})
+
+
+def test_m56_the_two_forms_take_only_their_own_keys_even_at_their_defaults() -> None:
+    with pytest.raises(ValueError, match="extra_tokens goes with sizes"):
+        ImageOutput(patches={"low": 16}, extra_tokens=0)
+    with pytest.raises(ValueError, match="multipliers goes with patches"):
+        ImageOutput(sizes={"1K": 1120}, multipliers={})
