@@ -85,6 +85,9 @@ Rules the pipeline relies on:
   sends nothing (fail closed).
 - **Refuse, never drop.** A request field you cannot translate is `invalid_request` with `param`,
   not silently ignored.
+- **A converted image call carries the hold's cap.** An adapter that turns an image request into
+  its provider's own shape sends `req.output_ceiling` as that provider's output cap, and serves
+  only models whose provider enforces it (the Google adapter's `maxOutputTokens`, M-56).
 - **Inline media is an image or nothing.** Accept inline images only through
   `core.media.inline_image` (pass the subset your provider documents) and refuse every other type:
   the estimate prices images only, at the entry's `limits.max_image_tokens` (M-14).

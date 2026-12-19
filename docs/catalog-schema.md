@@ -46,7 +46,7 @@ uvx check-jsonschema --schemafile src/spendgate/catalog/schema.json docs/catalog
 | Limits | `limits.max_output_tokens` | int | **yes** for chat, responses, messages, and for a transcription or speech entry with an output meter (`output_per_mtok`, `reasoning_per_mtok` or `audio_output_per_mtok`) | Last link of the output-ceiling precedence (request, key, catalog; none means refuse, protocol 2.1); used by worst-case estimation. A token-billed transcription or speech call is held at this value alone: no request field bounds the transcript or the audio, so it must be the model's documented output limit ([ADR-0031](adr/0031-transcription-output-ceiling.md), M-19; [ADR-0042](adr/0042-hold-covers-every-meter.md), M-26). |
 | | `limits.context_window` | int | no | Request validation |
 | | `limits.max_image_tokens` | int | no | Input tokens the hold assumes for each image part: the most the model bills for one image at any detail level a client can request, plus a margin. Unset means the conservative default of 61,000 (the largest per-image cost a provider documents, 48,169, plus 25 percent). Set it only to lower the hold, citing the provider page and the date it was read in the entry's `note` or a comment above the entry (M-14). Where the provider documents no rule (GPT Image), a measurement recorded under `docs/reviews/`, with its script and request ids, may stand in ([ADR-0065](adr/0065-image-generation-mode.md)). `tests/unit/test_catalog.py` keeps a per-provider minimum table that every bundled entry must meet |
-| | `limits.image_output` | `patches` (quality to int, at least one), `multipliers` (quality to decimal string, optional) | **yes** for image, refused elsewhere | The parameters of OpenAI's GPT Image token calculator for this model: patches along the longer edge by quality (`low`, `medium`, `high`, `xhigh`, `max`), and what a quality's count is multiplied by, rounded up (absent: 1; only qualities that have patches). A quality without patches is refused as `model_not_priced` (M-55, [ADR-0065](adr/0065-image-generation-mode.md)) |
+| | `limits.image_output` | either `patches` (quality to int, at least one) and `multipliers` (quality to decimal string, optional), or `sizes` (`512`, `1K`, `2K`, `4K` to int, at least one) and `extra_tokens` (int, 0 to 1,000,000, default 0) | **yes** for image, refused elsewhere | GPT Image: the parameters of OpenAI's token calculator for this model: patches along the longer edge by quality (`low`, `medium`, `high`, `xhigh`, `max`), and what a quality's count is multiplied by, rounded up (absent: 1; only qualities that have patches). A quality without patches is refused as `model_not_priced` (M-55, [ADR-0065](adr/0065-image-generation-mode.md)). Gemini: the output tokens of one picture by `imageSize`, from Google's pricing page, and the output allowed beside it (thinking, text); the picture's tokens plus `extra_tokens` are sent as `maxOutputTokens` and held. A size without tokens is refused as `model_not_priced`; such an entry must price `output_per_mtok` (M-56, [ADR-0066](adr/0066-gemini-image-models.md)) |
 | Lifecycle | `deprecation_date` | date | no | First day the model is refused (set it to the provider's shutdown date) |
 
 ### Meters
@@ -89,7 +89,7 @@ Mode rules (enforced by the schema): chat/responses/messages need `input_per_mto
 embedding needs `input_per_mtok`; transcription needs `audio_input_per_minute` or `audio_input_per_mtok`,
 and `limits.max_output_tokens` when it has an output meter (the transcript is billed per token, M-19);
 speech needs `per_1k_characters` or `audio_output_per_mtok`, not both, and `limits.max_output_tokens` when
-it has an output meter (M-26); image needs `input_per_mtok`, `image_output_per_mtok` and `limits.image_output` (M-55). An `anthropic` entry needs `cache_write_per_mtok` (M-27; presence only, the price is not checked).
+it has an output meter (M-26); image needs `input_per_mtok`, `image_output_per_mtok` and `limits.image_output` (M-55), and `output_per_mtok` when, and only when, `limits.image_output` gives `sizes` (M-56). An `anthropic` entry needs `cache_write_per_mtok` (M-27; presence only, the price is not checked).
 
 **An entry prices only the meters its mode's hold counts** ([ADR-0042](adr/0042-hold-covers-every-meter.md),
 M-25); any other meter, even at price `"0"`, is a load error:
@@ -100,10 +100,10 @@ M-25); any other meter, even at price `"0"`, is a load error:
 | embedding | input, cached input, cache write |
 | speech per character | `per_1k_characters` |
 | speech per token | input, cached input, cache write, output, reasoning, audio output |
-| image | input, image input, image output (`_per_mtok`) |
+| image | input, image input, image output (`_per_mtok`); output (`output_per_mtok`) only with `limits.image_output.sizes` (Gemini) |
 
 `per_image` is in no mode: no adapter reads a billed image count. GPT Image bills pictures by the token, and
-the hold counts them with OpenAI's calculator (`limits.image_output`), whose `patches` must list every quality the model offers: a quality left to the model is held at the dearest one listed. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
+the hold counts them with OpenAI's calculator (`limits.image_output`), whose `patches` must list every quality the model offers: a quality left to the model is held at the dearest one listed. Gemini bills a picture by the token too, at a count per size (`limits.image_output.sizes`); a size left to the model is held at the largest one listed. An image in a request is held as input tokens (`limits.max_image_tokens`). A transcription model with both minute
 and token meters (gpt-4o-transcribe) uses tokens when the reply reports usage and the minute rate for
 the reservation and when usage is missing.
 
